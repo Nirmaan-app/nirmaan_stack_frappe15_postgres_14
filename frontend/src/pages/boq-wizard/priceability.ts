@@ -12,7 +12,8 @@
  *     (1) isPriceableType(node_type)  [node_type in {Preamble, Line Item}], AND
  *     (2) it is QTY-BEARING: a non-blank, non-zero qty in AT LEAST ONE pricing area.
  *   A Preamble/Line-Item row that is zero-qty in every area is NOT a priceable line -- it
- *   drops out of the population (not counted, not flagged "needs a rate").
+ *   drops out of the population (not counted, not flagged "needs a rate"). Nor is a MERGED row
+ *   (spec #1773, `merged_into_row` set): its rate belongs to its merge's top row.
  *
  *   FILLED (never a bare zero-check): a rate cell is FILLED when it is editor-priced
  *   (isCellPriced -- a marker, incl. a deliberate 0) OR its committed value is a non-zero
@@ -34,6 +35,7 @@ import {
   lookupOperandValue,
 } from "./PricingGrid";
 import { pickFormula } from "./amountFormula";
+import { isMergedRow } from "./mergedRows";
 import { resolveDescriptorValue, ROW_TYPE_LABEL } from "./reviewRender";
 import { buildReconChoiceMap, reconChoiceKey, resolveDivergence } from "./reconcile";
 import type {
@@ -136,8 +138,10 @@ export function qtyBearingAreas(row: PricedRow, descriptors: ColumnDescriptor[])
   return pricingAreas(descriptors).filter((a) => isAreaQtyBearing(row, a));
 }
 
-/** node_type in {Preamble, Line Item} AND qty-bearing in >=1 pricing area. THE population spine. */
+/** node_type in {Preamble, Line Item} AND qty-bearing in >=1 pricing area, and NOT a merged row
+ *  (spec #1773: its rate belongs to its merge's top row). THE population spine. */
 export function isPriceableLine(row: PricedRow, descriptors: ColumnDescriptor[]): boolean {
+  if (isMergedRow(row)) return false;
   return isPriceableType(row.node_type) && qtyBearingAreas(row, descriptors).length > 0;
 }
 

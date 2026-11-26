@@ -84,6 +84,20 @@ describe("priceability -- the shared spine", () => {
     expect(isPriceableLine(row, SCALAR_CDS)).toBe(true);
   });
 
+  it("a MERGED row (spec #1773) is not a priceable line: no count, no flag, never incomplete", () => {
+    // A Line Item with qty and no rate would need a rate -- unless it is a merged row, whose
+    // rate belongs to its merge's top row.
+    const top = prow({ row_index: 1, source_row_number: 7, node_type: "Line Item", qty_total: 2 });
+    const merged = prow({
+      row_index: 2, source_row_number: 8, node_type: "Line Item", qty_total: 2, merged_into_row: 7,
+    });
+    expect(isPriceableLine(merged, SCALAR_CDS)).toBe(false);
+    expect(computePricedCount([top, merged], SCALAR_CDS)).toEqual({ priced: 0, total: 1 });
+    expect(computeRowFlags(merged, SCALAR_CDS, []).needsRate).toBe(false);
+    expect(isRowIncomplete(merged, SCALAR_CDS, [])).toBe(false);
+    expect(buildFlagEntries([merged], SCALAR_CDS, []).map((e) => e.kind)).toEqual([]);
+  });
+
   it("a non-priceable node_type is never a priceable line, even with qty", () => {
     const row = prow({
       row_index: 1, source_row_number: 11, node_type: "Other", qty_total: 10,

@@ -1281,6 +1281,16 @@ describe("isRateEditableRow (the asymmetric Preamble/Line-Item gate)", () => {
     expect(isRateEditableRow(prow({ node_type: "Other", qty_total: 0, qty_by_area: null }), true)).toBe(true);
     expect(isRateEditableRow(prow({ node_type: null, qty_total: 0, qty_by_area: null }), true)).toBe(true);
   });
+  it("a MERGED row (spec #1773) is never editable, not even with the override", () => {
+    const merged = { merged_into_row: 7, qty_total: 3, qty_by_area: null };
+    for (const node_type of ["Line Item", "Preamble", "Other"] as const) {
+      expect(isRateEditableRow(prow({ ...merged, node_type }), false)).toBe(false);
+      expect(isRateEditableRow(prow({ ...merged, node_type }), true)).toBe(false);
+    }
+  });
+  it("merged_into_row 0 is not a merged row", () => {
+    expect(isRateEditableRow(prow({ node_type: "Line Item", merged_into_row: 0 }), false)).toBe(true);
+  });
 });
 
 // ── The MANDATORY formula gate composition (override can NOT bypass it) ────────────

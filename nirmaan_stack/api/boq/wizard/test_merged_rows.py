@@ -153,7 +153,8 @@ class TestMergedRowsAtParse(_ParsedFixture):
         self.assertEqual(self._marks(self._review_rows()), _MERGED)
 
 
-class TestMergedRowsAtCommit(_ParsedFixture):
+class _CommittedFixture(_ParsedFixture):
+    """The parsed fixture BoQ, committed once per class (the pricing editor's committed tier)."""
 
     @classmethod
     def setUpClass(cls):
@@ -166,6 +167,9 @@ class TestMergedRowsAtCommit(_ParsedFixture):
         with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
                           side_effect=_fetch_boq_file_to_tempfile):
             cls.commit_result = commit_pipeline.commit_boq(cls.boq_name, [fx.SHEET_NAME])
+
+
+class TestMergedRowsAtCommit(_CommittedFixture):
 
     def _nodes(self):
         nodes = frappe.get_all(

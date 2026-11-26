@@ -51,6 +51,7 @@ from nirmaan_stack.api.boq.wizard import committed_carry
 from nirmaan_stack.services.boq_category.persist import (
     blank_category_eligible_rows,
     node_is_qty_bearing,
+    node_merged_into_row,
 )
 from nirmaan_stack.services.boq_revision.normalize import normalize_n2
 
@@ -741,9 +742,19 @@ def _node_priceable_without_override(node_type, node_name, qty) -> bool:
     return False
 
 
+def _guard_not_merged_row(node_name) -> None:
+    """Refuse a rate on a merged row (spec #1773), naming the top row that carries its rate."""
+    top = node_merged_into_row(node_name)
+    if top:
+        frappe.throw(
+            f"This row is merged with row {top} in the client's file. Price it on row {top}.",
+            title="Merged row",
+        )
+
+
 def _resolve_and_guard_cell(boq_name, sheet_name, excel_row, committed_version, allow_non_priceable):
-    """Resolve the committed cell + run the FOUR write-gates in order (deliberate lock, mandatory
-    amount-formula, category, priceability) -- everything save_cell_price does BEFORE the single-
+    """Resolve the committed cell + run the FIVE write-gates in order (deliberate lock, mandatory
+    amount-formula, category, merged row, priceability) -- everything save_cell_price does BEFORE the single-
     editor lock acquire. Returns the resolved node dict ({name, node_type, qty}); throws on any gate
     failure (reject-mutates-nothing). Factored out of save_cell_price (UNCHANGED order/behaviour).
     NO lock acquire, NO write, NO commit.
@@ -777,6 +788,11 @@ def _resolve_and_guard_cell(boq_name, sheet_name, excel_row, committed_version, 
     # override can never reach past it (owner ruling). The ONLY escape is the admin category
     # override (set_category_override). Reject-mutates-nothing.
     _guard_categories_complete(boq_name, sheet_name, committed_version)
+
+    # MERGED-ROW GATE (spec #1773) -- a merged row's rate belongs to its merge's top row. Placed
+    # OUTSIDE the priceability override block below, like the formula and category gates, so
+    # "Price any row" can never reach past it. Reject-mutates-nothing.
+    _guard_not_merged_row(node_name)
 
     # PRICEABILITY GUARD (ASYMMETRIC, owner-locked) -- shares _node_priceable_without_override with
     # the copy-forward plan classifier so the client UX, this boundary, and the plan never drift.

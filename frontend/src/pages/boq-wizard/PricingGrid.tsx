@@ -62,7 +62,7 @@ import {
   type SetStateAction,
 } from "react";
 import { debounce, type DebouncedFunc } from "lodash";
-import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox } from "lucide-react";
+import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -92,6 +92,8 @@ import {
 } from "./reviewRender";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
+import { isBlankMergedFigure, isMergedRow, mergedRowLockText } from "./mergedRows";
+import { MergedRowPill } from "./MergedRowPill";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
 import {
@@ -849,8 +851,14 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  * without override) -> read-only. The Preamble/Line-Item asymmetry is a DELIBERATE owner-
  * locked rule -- do NOT "fix" it into uniformity. The descriptor's is-rate-cell test is
  * applied SEPARATELY at the call site (this is the ROW axis only). Pure -- unit-tested.
+ *
+ * A MERGED row (spec #1773, `merged_into_row` set) is tested FIRST, before the override: its rate
+ * belongs to its merge's top row, so "Price any row" never unlocks it. Every rate-write path (typing,
+ * paste, cut, fill, the menu, undo/redo, the rate helper) reaches this predicate, and the server's
+ * save gate refuses the same rows.
  */
 export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
+  if (isMergedRow(row)) return false;
   if (override) return true;
   if (row.node_type === "Line Item") return true;
   return row.node_type === "Preamble" && isRowQtyBearing(row);
@@ -2619,7 +2627,7 @@ function RowChevron({ rowIndex }: { rowIndex: number }) {
 // stays byte-identical (one source, no drifting copy -- the A10 compat mechanism). The extra
 // fan-out columns render a simpler span (no indent, no chevron, no fallback) inline.
 function DescriptionAnchorInner({
-  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem,
+  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem, mergedIntoRow,
 }: {
   text: string | null;
   depth: number;
@@ -2631,6 +2639,8 @@ function DescriptionAnchorInner({
   rowIndex: number;
   isPreamble: boolean;
   isLineItem: boolean;
+  /** Spec #1773: the row's top row when it is a merged row (0 / null on any other row). */
+  mergedIntoRow?: number | null;
 }) {
   // ONE description span, whether or not a section line sits above it -- a second copy would drift
   // (this is the shared inner precisely so the legacy anchor and the MC-5 fan-out cannot).
@@ -2665,7 +2675,16 @@ function DescriptionAnchorInner({
           is gone (owner ruling 2026-08-07, replaced by filtering in place), and with it the only
           caller that ever passed a section, so this is the bare description again -- which is what
           every sheet in the product was already getting. */}
-      {description}
+      {/* Spec #1773: a merged row's pill flows INLINE before the text (one block, as on the review
+          screen), so the description keeps the cell's width instead of wrapping beside it. */}
+      {mergedIntoRow ? (
+        <span className="min-w-0">
+          <MergedRowPill mergedIntoRow={mergedIntoRow} />
+          {description}
+        </span>
+      ) : (
+        description
+      )}
     </div>
   );
 }
@@ -3086,6 +3105,9 @@ const PricingGridRow = memo(function PricingGridRow({
         .filter(Boolean)
         .join("; ") || undefined
     : undefined;
+  // Spec #1773: a merged row's lock (gutter icon + tooltip + grey row tint). Its rate is locked by
+  // isRateEditableRow; this only shows why.
+  const mergedLock = mergedRowLockText(row);
 
   return (
     <tr
@@ -3109,7 +3131,9 @@ const PricingGridRow = memo(function PricingGridRow({
           ? "bg-blue-100 dark:bg-blue-900/40"
           : isCurrentHit
             ? "bg-yellow-100 dark:bg-yellow-900/40"
-            : "hover:bg-muted/30",
+            : mergedLock
+              ? "bg-muted/60 text-muted-foreground"
+              : "hover:bg-muted/30",
       )}
       // Frozen-left Slice 1: the captured row height (both panes share it -> aligned). undefined
       // when not frozen -> no attribute -> natural height (byte-for-byte). data-rowidx tags the
@@ -3132,7 +3156,7 @@ const PricingGridRow = memo(function PricingGridRow({
       <td
         {...tdFocusProps(0)}
         data-colkey="a0"
-        title={hasFlag ? flagTitle : undefined}
+        title={mergedLock ?? (hasFlag ? flagTitle : undefined)}
         className={cn(
           "relative px-2 py-1.5 text-muted-foreground align-top border-r border-border tabular-nums",
           flagCritical && "border-l-4 border-l-rose-500 dark:border-l-rose-600",
@@ -3169,6 +3193,13 @@ const PricingGridRow = memo(function PricingGridRow({
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-amber-600 dark:text-amber-400",
               )}
+            />
+          )}
+          {mergedLock && (
+            <Lock
+              role="img"
+              aria-label={mergedLock}
+              className="h-3 w-3 shrink-0 text-muted-foreground"
             />
           )}
           {row.source_row_number}
@@ -3272,6 +3303,7 @@ const PricingGridRow = memo(function PricingGridRow({
                     rowIndex={row.row_index}
                     isPreamble={isPreamble}
                     isLineItem={isLineItem}
+                    mergedIntoRow={row.merged_into_row}
                   />
                 ) : (
                   <div
@@ -3315,6 +3347,7 @@ const PricingGridRow = memo(function PricingGridRow({
               rowIndex={row.row_index}
               isPreamble={isPreamble}
               isLineItem={isLineItem}
+              mergedIntoRow={row.merged_into_row}
             />
           </td>
         )}
@@ -3613,6 +3646,21 @@ const PricingGridRow = memo(function PricingGridRow({
                   grid's rate-editable condition (onSaveRate && formulasComplete && categoryGateOpen &&
                   isRateDescriptor && isRateEditableRow), so the mark shares it exactly. */}
               {pendingRateMark(pendingLabel, value)}
+            </td>
+          );
+        }
+
+        // ── Spec #1773: a merged row's quantity, rate and amount cells show BLANK (its figures belong
+        //    to its merge's top row). Reached only read-only: isRateEditableRow refused the rate above. ──
+        if (isBlankMergedFigure(row, d)) {
+          return (
+            <td
+              key={d.col}
+              {...tdFocusProps(colIndex)}
+              data-colkey={columnWidthKey("descriptor", d.col)}
+              className={cn("group relative px-2 py-1.5 align-top", colorBorderClass, cellNavClass(colIndex))}
+            >
+              {colorPicker}
             </td>
           );
         }

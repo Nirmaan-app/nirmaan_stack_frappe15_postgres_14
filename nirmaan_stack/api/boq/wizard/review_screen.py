@@ -1675,6 +1675,8 @@ _COMMITTED_NODE_FIELDS = [
     "supply_rate", "install_rate", "combined_rate",
     "supply_amount", "install_amount", "total_amount",
     "notes", "append_notes_raw", "description_parts_raw",
+    # Spec #1773: the top Excel row a merged row sits below (0 = not merged).
+    "merged_into_row",
 ]
 # Per-area child fields (BOQ Node Qty By Area) re-collapsed into the nested *_by_area dicts.
 _COMMITTED_CHILD_FIELDS = [
@@ -1781,6 +1783,11 @@ def _committed_node_to_row(node: dict, children: list, sortorder_by_name: dict) 
         # gate (Slice 3e) keys on the SAME field the server guard uses, and so a price on a
         # non-priceable row is DERIVABLE later (4b) -- node_type + the priced flag.
         "node_type": node.get("node_type"),
+        # Spec #1773: the top Excel row this merged row sits below (0 = not merged). Read with the
+        # node in the batch above rather than through persist.merged_into_row_by_node (one more
+        # unchunked IN query); the rule is the same field, and the client's isMergedRow reads it as
+        # persist does (a set top row = merged). The save gate calls persist.node_merged_into_row.
+        "merged_into_row": node.get("merged_into_row") or 0,
         "effective_parent_index": eff_parent,
         # identity / text (commit_pipeline: sl_no_value->code, row_notes->notes)
         "sl_no_value": node.get("code"),

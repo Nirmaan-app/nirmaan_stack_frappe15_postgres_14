@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mergedRowBadge, shownCellValue } from "./mergedRows";
+import { isBlankMergedFigure, isMergedRow, mergedRowBadge, mergedRowLockText, shownCellValue } from "./mergedRows";
 
 describe("mergedRowBadge", () => {
   it("names the top row a merged row sits below", () => {
@@ -32,5 +32,47 @@ describe("shownCellValue", () => {
 
   it("leaves a merged row's other columns as they are", () => {
     expect(shownCellValue({ merged_into_row: 7 }, rate, 0)).toBe(0);
+  });
+});
+
+describe("mergedRowLockText (the pricing editor)", () => {
+  it("tells the pricer where the merged row's rate goes", () => {
+    expect(mergedRowLockText({ merged_into_row: 9 })).toBe(
+      "Merged with row 9 in the client's file. Price it on row 9.",
+    );
+  });
+
+  it("says nothing for a row that is not merged", () => {
+    expect(mergedRowLockText({ merged_into_row: 0 })).toBeNull();
+    expect(mergedRowLockText({})).toBeNull();
+  });
+});
+
+describe("isBlankMergedFigure (the pricing editor)", () => {
+  const cols = [
+    { value_field: "qty_total" },
+    { value_field: "qty_by_area" },
+    { value_field: "rate_combined" },
+    { value_field: "rate_by_area" },
+    { value_field: "amount_total" },
+    { value_field: "amount_by_area" },
+  ];
+
+  it("shows a merged row's quantity, rate and amount blank, not 0", () => {
+    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 7 }, d)).toBe(true);
+  });
+
+  it("keeps a merged row's description and every unmerged row's figures", () => {
+    expect(isBlankMergedFigure({ merged_into_row: 7 }, { value_field: "description" })).toBe(false);
+    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 0 }, d)).toBe(false);
+  });
+});
+
+describe("isMergedRow", () => {
+  it("is true only when merged_into_row names a top row", () => {
+    expect(isMergedRow({ merged_into_row: 7 })).toBe(true);
+    expect(isMergedRow({ merged_into_row: 0 })).toBe(false);
+    expect(isMergedRow({ merged_into_row: null })).toBe(false);
+    expect(isMergedRow({})).toBe(false);
   });
 });
