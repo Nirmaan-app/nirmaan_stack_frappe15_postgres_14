@@ -222,3 +222,93 @@ class TestTheRescanWrite(_CommittedTheOldWay):
                                     committed_version=plan["committed_version"], rows="[]")
         self.assertEqual((again["rows_marked"], again["values_superseded"]), (0, 0))
         self.assertEqual(frappe.db.get_value("BOQ Nodes", self._node_name(8), "modified"), modified_before)
+
+
+class TestTheRescanRefuses(_CommittedTheOldWay):
+    """Every refusal leaves the sheet exactly as it was: rows unmarked, every value current."""
+
+    def _apply(self, plan):
+        return apply_merged_rescan(boq_name=self.boq_name, sheet_name=_SHEET,
+                                   committed_version=plan["committed_version"],
+                                   rows=frappe.as_json(plan["rows"]))
+
+    def _assert_nothing_changed(self):
+        frappe.db.rollback()
+        nodes = self._nodes()
+        self.assertEqual({r: nodes[r].merged_into_row for r in _MERGED}, {r: 0 for r in _MERGED})
+        self.assertEqual(nodes[8].combined_rate, 100000)
+        for layer, doctype in (("rate", "BoQ Cell Pricing"), ("bcs", "BoQ Row BCS Rate"),
+                               ("category", "BoQ Row Category"), ("color", "BoQ Cell Color"),
+                               ("dismissal", "BoQ Cell Dismissal"),
+                               ("choice", "BoQ Cell Reconciliation Choice")):
+            self.assertEqual(self._current(doctype, 8), [self.stored[(8, layer)]], layer)
+
+    def test_a_value_changed_after_the_plan_makes_the_write_refuse(self):
+        plan = self._plan()
+        pricing.save_cell_color(boq_name=self.boq_name, sheet_name=_SHEET, excel_row=16, col_letter="E",
+                                committed_version=self.cv, color="red")
+        with self.assertRaisesRegex(frappe.ValidationError, "changed after the list was made"):
+            self._apply(plan)
+        self._assert_nothing_changed()
+
+    def test_a_value_saved_again_unchanged_also_refuses(self):
+        # Same text, new record: the comparison is on what the plan listed, not on a timestamp.
+        plan = self._plan()
+        pricing.save_row_remark(boq_name=self.boq_name, sheet_name=_SHEET, excel_row=8,
+                                committed_version=self.cv, remark="remark on 8")
+        self.stored[(8, "remark")] = self._current("BoQ Cell Remark", 8)[0]
+        with self.assertRaisesRegex(frappe.ValidationError, "changed after the list was made"):
+            self._apply(plan)
+        self._assert_nothing_changed()
+
+    def test_a_list_missing_a_value_refuses(self):
+        plan = self._plan()
+        plan["rows"][0]["values"].pop()
+        with self.assertRaisesRegex(frappe.ValidationError, "changed after the list was made"):
+            self._apply(plan)
+        self._assert_nothing_changed()
+
+    def test_a_pricing_lock_held_by_another_user_refuses(self):
+        other = frappe.db.get_value("User", {"name": ["not in", [frappe.session.user, "Guest"]],
+                                             "enabled": 1}, "name")
+        self._release_lock()  # the values above were stored under this session's lock
+        acquire_or_refresh(self.boq_name, _SHEET, self.cv, other, frappe.utils.now_datetime())
+        frappe.db.commit()
+        self.addCleanup(self._release_lock)
+        with self.assertRaisesRegex(frappe.ValidationError, _LOCK_HELD_MARKER):
+            self._apply(self._plan())
+        self._assert_nothing_changed()
+
+    def _release_lock(self):
+        frappe.db.rollback()
+        frappe.db.delete("BoQ Sheet Pricing Lock", {"boq": self.boq_name})
+        frappe.db.commit()
+
+    def test_frozen_categories_refuse_a_write_that_would_clear_one(self):
+        sheet = frappe.db.get_value("BoQ Sheet", {"boq": self.boq_name, "is_current": 1}, "name")
+        frappe.db.set_value("BoQ Sheet", sheet, "classification_frozen", 1, update_modified=False)
+        frappe.db.commit()
+        self.addCleanup(self._unfreeze, sheet)
+        with self.assertRaisesRegex(frappe.ValidationError, "Unfreeze classification first"):
+            self._apply(self._plan())
+        self._assert_nothing_changed()
+
+    def _unfreeze(self, sheet):
+        frappe.db.rollback()
+        frappe.db.set_value("BoQ Sheet", sheet, "classification_frozen", 0, update_modified=False)
+        frappe.db.commit()
+
+    def test_a_template_boq_has_no_workbook_and_is_refused_by_name(self):
+        url = frappe.db.get_value("BOQs", self.boq_name, "source_file_url")
+        frappe.db.set_value("BOQs", self.boq_name, {"origin": "template", "source_file_url": None},
+                            update_modified=False)
+        frappe.db.commit()
+        self.addCleanup(self._restore_origin, url)
+        with self.assertRaisesRegex(frappe.ValidationError, "built from a template"):
+            self._plan()
+
+    def _restore_origin(self, url):
+        frappe.db.rollback()
+        frappe.db.set_value("BOQs", self.boq_name, {"origin": "upload", "source_file_url": url},
+                            update_modified=False)
+        frappe.db.commit()
