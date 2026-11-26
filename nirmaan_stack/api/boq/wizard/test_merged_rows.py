@@ -12,6 +12,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq.wizard import commit_pipeline
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
+from nirmaan_stack.api.boq.wizard.review_screen import get_review_rows
 from nirmaan_stack.services.boq_category.persist import (
     merged_into_row_by_node,
     node_merged_into_row,
@@ -126,6 +127,12 @@ class TestMergedRowsAtParse(_ParsedFixture):
         self.assertFalse({1, 2, 3} & set(rows))
         for excel_row in (12, 13, 14):
             self.assertFalse(rows[excel_row].merged_into_row)
+
+    def test_the_review_screen_rows_name_each_merged_rows_top(self):
+        payload = get_review_rows(self.boq_name, fx.SHEET_NAME)
+        marks = {r["source_row_number"]: r["merged_into_row"]
+                 for r in payload["rows"] if r.get("merged_into_row")}
+        self.assertEqual(marks, _MERGED)
 
     def test_a_reparse_produces_the_same_marks(self):
         _run_parse_worker(self.boq_name)
