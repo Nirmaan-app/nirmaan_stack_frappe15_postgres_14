@@ -361,3 +361,26 @@ the upload-path download. **Negative / accepted.** The from-scratch export is a 
 synthetic and the branch is local/unpushed, so the Slice-2 column layout is superseded with zero backfill
 (existing test BoQs such as `BOQ-26-00107` carry the old layout and are re-created for verification, not
 migrated).
+
+## Amendment A3 — 2026-11-27 — the merged-row mark travels through a template (spec #1773, ticket #1779)
+
+**Decision (owner, 2026-11-27).** A *merged row*'s mark (`merged_into_row`: the Excel row of its item's top row,
+0 = not merged) is **structural**, like the hierarchy, so it travels on the rows themselves through every copy
+step: seed BoQ review row → `BoQ Template Row` (a new read-only Int field) → the created BoQ's review row → the
+committed `BOQ Nodes` row, where `persist.merged_into_row_by_node` locks it exactly as it locks an uploaded BoQ's
+merged rows. A template BoQ is never parsed from a client workbook, so this copy is the only way its rows become
+merged rows.
+
+Because the mark names an **Excel row** (`source_row_number`), not a `row_index`, the renumber-on-insert of D6 must
+move it: every insert or delete that restamps the Excel rows, in the template editor and on a created BoQ, moves
+each mark with its top row, by the top row's identity. **Deleting a top row makes its merged rows ordinary rows**
+(mark 0). Nothing is refused and no screen changes.
+
+**Alternatives rejected.** Re-deriving the marks from a workbook (a template has none); storing the top row as a
+`row_index` pointer like `parent_index` (the committed node and every reader of #1774's rule speak Excel rows);
+refusing an insert between a top row and its merged rows, or refusing to delete a top row (a screen-text change the
+owner did not want).
+
+**Consequence.** One rule owns the remap (`row_renumber.remap_merge_marks`), applied by one restamp helper shared
+by the four renumbering endpoints (`template_rows.restamp_excel_rows`). A mark whose top row is not on the sheet
+at all (an excluded top row in the seed) is left as it is.
