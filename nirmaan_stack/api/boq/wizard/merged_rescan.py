@@ -32,13 +32,15 @@ import os
 import frappe
 from frappe.utils import now_datetime
 
+from nirmaan_stack.api.boq.wizard import pricing_lock
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
-from nirmaan_stack.api.boq.wizard.pricing_lock import acquire_or_refresh
 from nirmaan_stack.api.boq.wizard.pricing import _guard_sheet_not_locked
+from nirmaan_stack.api.boq.wizard.pricing_lock import acquire_or_refresh
 from nirmaan_stack.api.boq.wizard.revision_carry import _committed_data_sheet
 from nirmaan_stack.services.boq_category.persist import (
     is_nonzero_qty,
     is_sheet_classification_frozen,
+    merged_into_row_by_node,
 )
 from nirmaan_stack.services.boq_parser.config import SheetConfig
 from nirmaan_stack.services.boq_parser.orchestrator import detect_merged_rows
@@ -124,73 +126,79 @@ def _node_values(node, areas) -> list:
     return out
 
 
-def _layer_values(boq_name, sheet_name, cv, rows) -> dict:
+def _bcs_costs(c) -> dict:
+    return {k: c.get(k) for k in ("supply_rate", "install_rate", "combined_rate") if c.get(k)}
+
+
+def _effective_category(c) -> str:
+    """This one record's category as its own cell shows it: the reviewer's pick, else the machine's."""
+    return (c.human_category_id or "").strip() or (c.final_category_id or "").strip()
+
+
+# THE value layers a merged row can hold, each listed and superseded from this one table:
+# layer key -> (doctype, fields read, record -> (field, label, value) when it holds a value, else None).
+_LAYERS = {
+    "rate": ("BoQ Cell Pricing", ["col_letter", "rate", "is_filled"],
+             lambda p: (p.col_letter, f"Rate, column {p.col_letter}", p.rate) if p.is_filled else None),
+    "bcs": ("BoQ Row BCS Rate", ["supply_rate", "install_rate", "combined_rate", "is_filled"],
+            lambda c: ("rates", "BCS cost", _bcs_costs(c)) if c.is_filled else None),
+    "category": ("BoQ Row Category", ["discipline", "human_category_id", "final_category_id"],
+                 lambda c: (c.discipline, f"Category ({c.discipline})", _effective_category(c))
+                 if _effective_category(c) else None),
+    "remark": ("BoQ Cell Remark", ["remark"], lambda r: ("remark", "Remark", r.remark)),
+    "color": ("BoQ Cell Color", ["col_letter", "color"],
+              lambda c: (c.col_letter, f"Colour, column {c.col_letter}", c.color)),
+    "dismissal": ("BoQ Cell Dismissal", ["flag_kind"],
+                  lambda d: (d.flag_kind, f"Dismissed flag ({d.flag_kind.replace('_', ' ')})", "dismissed")),
+    "choice": ("BoQ Cell Reconciliation Choice", ["col_letter", "choice"],
+               lambda c: (c.col_letter, f"Amount choice, column {c.col_letter}", c.choice)),
+}
+
+
+def _layer_values(boq_name, sheet_name, committed_version, rows) -> dict:
     """{excel_row: [value, ...]} for every current value stored on `rows`, layer by layer."""
-    base = {"boq": boq_name, "sheet_name": sheet_name, "committed_version": cv,
+    base = {"boq": boq_name, "sheet_name": sheet_name, "committed_version": committed_version,
             "excel_row": ["in", list(rows)], "is_current": 1}
     out: dict[int, list] = {r: [] for r in rows}
-
-    def read(doctype, fields):
-        return frappe.get_all(doctype, filters=base, fields=["name", "excel_row", *fields],
-                              order_by="name asc")
-
-    for p in read("BoQ Cell Pricing", ["col_letter", "rate", "is_filled"]):
-        if p.is_filled:
-            out[p.excel_row].append(_value("rate", p.name, p.col_letter,
-                                           f"Rate, column {p.col_letter}", p.rate))
-    for c in read("BoQ Row BCS Rate", ["supply_rate", "install_rate", "combined_rate", "is_filled"]):
-        if c.is_filled:
-            costs = {k: c.get(k) for k in ("supply_rate", "install_rate", "combined_rate") if c.get(k)}
-            out[c.excel_row].append(_value("bcs", c.name, "rates", "BCS cost", costs))
-    for c in read("BoQ Row Category", ["discipline", "human_category_id", "final_category_id"]):
-        effective = (c.human_category_id or "").strip() or (c.final_category_id or "").strip()
-        if effective:
-            out[c.excel_row].append(_value("category", c.name, c.discipline,
-                                           f"Category ({c.discipline})", effective))
-    for r in read("BoQ Cell Remark", ["remark"]):
-        out[r.excel_row].append(_value("remark", r.name, "remark", "Remark", r.remark))
-    for c in read("BoQ Cell Color", ["col_letter", "color"]):
-        out[c.excel_row].append(_value("color", c.name, c.col_letter,
-                                       f"Colour, column {c.col_letter}", c.color))
-    for d in read("BoQ Cell Dismissal", ["flag_kind"]):
-        out[d.excel_row].append(_value("dismissal", d.name, d.flag_kind,
-                                       f"Dismissed flag ({d.flag_kind.replace('_', ' ')})", "dismissed"))
-    for c in read("BoQ Cell Reconciliation Choice", ["col_letter", "choice"]):
-        out[c.excel_row].append(_value("choice", c.name, c.col_letter,
-                                       f"Amount choice, column {c.col_letter}", c.choice))
+    for layer, (doctype, fields, holds) in _LAYERS.items():
+        for rec in frappe.get_all(doctype, filters=base, fields=["name", "excel_row", *fields],
+                                  order_by="name asc"):
+            held = holds(rec)
+            if held:
+                out[rec.excel_row].append(_value(layer, rec.name, *held))
     return out
 
 
 def _build_plan(boq_name, sheet_name) -> dict:
     sheet = _current_sheet(boq_name, sheet_name)
-    cv = sheet.commit_version
+    committed_version = sheet.commit_version
     merged = _workbook_merged_rows(boq_name, sheet_name)
     nodes = {
         n.source_row_number: n for n in frappe.get_all(
             _NODE,
             filters={"boq": boq_name, "sheet": sheet.name, "is_current": 1,
                      "source_row_number": ["in", list(merged) or [0]]},
-            fields=["name", "source_row_number", "description", "node_type", "merged_into_row",
-                    "qty", *_MONEY_FIELDS],
+            fields=["name", "source_row_number", "description", "node_type", "qty", *_MONEY_FIELDS],
         )
     }
+    marked = merged_into_row_by_node(n.name for n in nodes.values())
     areas: dict[str, list] = {}
     for a in frappe.get_all(_NODE_AREA, filters={"parent": ["in", [n.name for n in nodes.values()] or [""]],
                                                  "parenttype": _NODE},
                             fields=["name", "parent", "area_name", *_NODE_FIELDS], order_by="idx asc"):
         areas.setdefault(a.parent, []).append(a)
-    layers = _layer_values(boq_name, sheet_name, cv, list(nodes))
+    layers = _layer_values(boq_name, sheet_name, committed_version, list(nodes))
 
     rows = []
     for excel_row in sorted(nodes):
         node, top = nodes[excel_row], merged[excel_row]
         values = _node_values(node, areas.get(node.name, [])) + layers[excel_row]
-        needs_mark = (node.merged_into_row or 0) != top
+        needs_mark = marked.get(node.name) != top
         if needs_mark or values:
             rows.append({"excel_row": excel_row, "merged_into_row": top, "node": node.name,
                          "node_type": node.node_type, "description": node.description,
                          "needs_mark": needs_mark, "values": values})
-    return {"boq_name": boq_name, "sheet_name": sheet_name, "committed_version": cv,
+    return {"boq_name": boq_name, "sheet_name": sheet_name, "committed_version": committed_version,
             "rows": rows, "row_count": len(rows),
             "value_count": sum(len(r["values"]) for r in rows)}
 
@@ -238,17 +246,6 @@ def _fingerprint(rows) -> list:
     )
 
 
-_LAYER_DOCTYPE = {
-    "rate": "BoQ Cell Pricing",
-    "bcs": "BoQ Row BCS Rate",
-    "category": "BoQ Row Category",
-    "remark": "BoQ Cell Remark",
-    "color": "BoQ Cell Color",
-    "dismissal": "BoQ Cell Dismissal",
-    "choice": "BoQ Cell Reconciliation Choice",
-}
-
-
 def _blank_node(row) -> None:
     """Mark the node and blank its copied cells as a fresh commit of the row leaves them: 0, which
     is how Frappe stores an empty Float or Currency (the columns are NOT NULL) and what every
@@ -257,8 +254,7 @@ def _blank_node(row) -> None:
     RAW WRITE (CODING_STANDARDS § Writing raw SQL): `set_value` skips the BOQ Nodes doc_events,
     and skipping them is correct here. `validate` re-checks the tree (type, parent, level) and the
     Line Item's qty, none of which this changes (0 is a set qty, as commit writes for an item
-    with none). `before_save` re-derives
-    `path` from the parent, which is unchanged. `on_update` writes the edit audit of a reviewer's
+    with none). `before_save` re-derives `path` from the parent, which is unchanged. `on_update` writes the edit audit of a reviewer's
     change; these values were never entered by anyone -- they are the parser's copies of the top
     row's cells, which the top row keeps and the workbook still holds. The committed tier is
     capture-only (no amount or parent-rate is derived from these fields), so nothing else needs a
@@ -277,11 +273,16 @@ def apply_merged_rescan(boq_name: str = None, sheet_name: str = None, committed_
     """Mark the merged rows the user confirmed and supersede every value listed on them.
 
     `rows` is the plan's `rows` exactly as get_merged_rescan_plan returned them and the user
-    confirmed them. The plan is built again here; when it differs from `rows` in any row, record,
-    field or value -- or the sheet was committed again -- the write is refused and nothing
-    changes. Then, in order: the deliberate sheet lock, the classification freeze (only when a
-    category would be superseded), and the single-editor pricing lock; a refusal at any of them
-    mutates nothing. Then the writes and ONE commit.
+    confirmed them. Order: the deliberate sheet lock, then the single-editor pricing lock, and only
+    then the plan is built again INSIDE the lock (CODING_STANDARDS § Status transitions: a check
+    made before the lock lets a save that lands in between go unseen). When it differs from `rows`
+    in any row, record, field or value -- or the sheet was committed again -- the write is refused;
+    so is a write that would clear a category on a classification-frozen sheet. Every refusal
+    rolls back first, the lock row included, so it mutates nothing. Then the writes, ONE commit,
+    and the lock broadcast every pricing write makes.
+
+    An empty `rows` (a second run with nothing listed) takes no lock: it only confirms the plan is
+    still empty.
 
     Returns {ok, rows_marked, values_superseded}.
     URL: /api/method/nirmaan_stack.api.boq.wizard.merged_rescan.apply_merged_rescan"""
@@ -291,26 +292,39 @@ def apply_merged_rescan(boq_name: str = None, sheet_name: str = None, committed_
     confirmed = json.loads(rows) if isinstance(rows, str) else (rows or [])
     committed_version = int(committed_version)
 
-    plan = _build_plan(boq_name, sheet_name)
-    if plan["committed_version"] != committed_version or _fingerprint(plan["rows"]) != _fingerprint(confirmed):
-        frappe.throw(PLAN_CHANGED, title="Values changed")
-    if not plan["rows"]:
+    def refuse(message, title):
+        frappe.db.rollback()
+        frappe.throw(message, title=title)
+
+    if not confirmed:
+        plan = _build_plan(boq_name, sheet_name)
+        if plan["rows"] or plan["committed_version"] != committed_version:
+            refuse(PLAN_CHANGED, "Values changed")
         return {"ok": True, "rows_marked": 0, "values_superseded": 0}
 
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    user = frappe.session.user
+    action = acquire_or_refresh(boq_name, sheet_name, committed_version, user, now_datetime())
+
+    plan = _build_plan(boq_name, sheet_name)
+    if plan["committed_version"] != committed_version or _fingerprint(plan["rows"]) != _fingerprint(confirmed):
+        refuse(PLAN_CHANGED, "Values changed")
     if any(v["layer"] == "category" for r in plan["rows"] for v in r["values"]) and \
             is_sheet_classification_frozen(boq_name, sheet_name, committed_version):
-        frappe.throw(CLASSIFICATION_FROZEN, title="Classification frozen")
-    acquire_or_refresh(boq_name, sheet_name, committed_version, frappe.session.user, now_datetime())
+        refuse(CLASSIFICATION_FROZEN, "Classification frozen")
 
     superseded = 0
     for row in plan["rows"]:
         _blank_node(row)
         for v in row["values"]:
-            if v["layer"] in _LAYER_DOCTYPE:
-                # The layer's own freeze (see the module docstring): history kept, read nowhere.
-                frappe.db.set_value(_LAYER_DOCTYPE[v["layer"]], v["record"], "is_current", 0)
+            if v["layer"] in _LAYERS:
+                # The layer's own freeze half (see the module docstring): history kept, read nowhere.
+                # A raw write, and correct: none of the seven layer doctypes has doc_events, and
+                # `is_current` is the field every one of their readers selects on, derived from nothing.
+                frappe.db.set_value(_LAYERS[v["layer"]][0], v["record"], "is_current", 0)
             superseded += 1
     frappe.db.commit()
+    if action in ("acquired", "took_over"):
+        pricing_lock.broadcast_lock_changed(boq_name, sheet_name, committed_version, action, user)
     return {"ok": True, "rows_marked": sum(1 for r in plan["rows"] if r["needs_mark"]),
             "values_superseded": superseded}

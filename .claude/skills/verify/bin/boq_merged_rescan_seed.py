@@ -1,6 +1,6 @@
 """Seed one BoQ committed the old way, before #1774, with values on its merged rows, on the env DB (#1778).
 
-    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rescan_seed.py
+    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rescan_seed.py ["<BoQ name>"]
 
 The shared fixture workbook is parsed with the merged-row rule switched off, as every BoQ committed before #1774
 was, then committed: merged rows 8, 10, 11 and 16 are unmarked and carry the qty, rate and amount copied from their
@@ -10,6 +10,7 @@ name and prints it again. Prints `BOQ <name>` and `PROJECT <project_name>`.
 """
 
 import json
+import sys
 from unittest.mock import patch
 
 import frappe
@@ -20,7 +21,8 @@ from nirmaan_stack.services.boq_category import persist
 from nirmaan_stack.services.boq_parser import reader
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
-NAME = "Merged rows re-scan walk"
+# A re-scan is one-way, so a walk that runs it needs a fresh BoQ: pass a new name to seed another.
+NAME = sys.argv[1] if len(sys.argv) > 1 else "Merged rows re-scan walk"
 S = fx.SHEET_NAME
 
 

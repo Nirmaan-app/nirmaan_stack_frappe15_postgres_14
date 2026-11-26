@@ -2,16 +2,13 @@
  * MergedRescanDialog -- "Re-scan merges" on a committed sheet (spec #1773, ticket #1778). DRAFT for
  * owner approval.
  *
- * Opening it asks the server to read the BoQ's workbook again and list every merged row that is
- * not yet marked or still holds a value, with every value on it (get_merged_rescan_plan). Nothing
- * changes until the user confirms; the confirm sends the list back unchanged and the server
- * refuses when anything on it changed since (apply_merged_rescan). A refusal -- a changed list,
- * the pricing lock held by someone else, a BoQ with no workbook, frozen categories -- is shown in
- * the dialog in the server's words.
+ * A view over `useMergedRescan`, which the page owns: the plan lists every merged row the workbook
+ * shows that is not yet marked or still holds a value, grouped by row with each value and the count.
+ * Nothing changes until the confirm; the server refuses when anything on the list changed since.
+ * A refusal -- a changed list, the pricing lock held by someone else, a BoQ with no workbook,
+ * frozen categories -- is shown in the dialog in the server's words.
  */
-import { useEffect, useState } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
-import { useFrappePostCall } from "@/lib/frappe";
 import {
   Dialog,
   DialogContent,
@@ -21,79 +18,29 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { getFrappeErrorText } from "@/utils/frappeErrors";
-import {
-  MERGED_RESCAN_APPLY_METHOD,
-  MERGED_RESCAN_PLAN_METHOD,
-  formatRescanValue,
-  parseRescanPlan,
-  rescanConfirmLabel,
-  rescanSummary,
-  type RescanPlan,
-} from "./mergedRescan";
+import { formatRescanValue, rescanConfirmLabel, rescanSummary } from "./mergedRescan";
+import type { MergedRescan } from "./useMergedRescan";
 
 interface MergedRescanDialogProps {
-  open: boolean;
-  boqId: string;
-  sheetName: string;
-  onClose: () => void;
+  rescan: MergedRescan;
   /** Called after a successful write, with the one-line result to show on the page. */
   onApplied: (message: string) => void;
 }
 
-export function MergedRescanDialog({ open, boqId, sheetName, onClose, onApplied }: MergedRescanDialogProps) {
-  const { call: planCall } = useFrappePostCall<{ message: unknown }>(MERGED_RESCAN_PLAN_METHOD);
-  const { call: applyCall } = useFrappePostCall<{ message: { rows_marked: number; values_superseded: number } }>(
-    MERGED_RESCAN_APPLY_METHOD,
-  );
-  const [plan, setPlan] = useState<RescanPlan | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [applying, setApplying] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function MergedRescanDialog({ rescan, onApplied }: MergedRescanDialogProps) {
+  const { isOpen, plan, loading, applying, error, close, apply } = rescan;
 
-  useEffect(() => {
-    if (!open) return;
-    let cancelled = false;
-    setPlan(null);
-    setError(null);
-    setLoading(true);
-    planCall({ boq_name: boqId, sheet_name: sheetName })
-      .then((res) => {
-        if (!cancelled) setPlan(parseRescanPlan(res.message));
-      })
-      .catch((e: unknown) => {
-        if (!cancelled) setError(getFrappeErrorText(e) || "Could not re-scan this sheet's workbook.");
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, boqId, sheetName, planCall]);
-
-  const apply = async () => {
-    if (!plan) return;
-    setApplying(true);
-    setError(null);
-    try {
-      const res = await applyCall({
-        boq_name: boqId,
-        sheet_name: sheetName,
-        committed_version: plan.committedVersion,
-        rows: JSON.stringify(plan.rows),
-      });
-      const { rows_marked, values_superseded } = res.message;
-      onApplied(`Re-scan done: ${rows_marked} merged rows marked, ${values_superseded} values cleared.`);
-    } catch (e) {
-      setError(getFrappeErrorText(e) || "Could not apply the re-scan. Nothing was changed.");
-    } finally {
-      setApplying(false);
+  const confirm = async () => {
+    const result = await apply();
+    if (result) {
+      onApplied(
+        `Re-scan done: ${result.rows_marked} merged rows marked, ${result.values_superseded} values cleared.`,
+      );
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o && !applying) onClose(); }}>
+    <Dialog open={isOpen} onOpenChange={(o) => { if (!o && !applying) close(); }}>
       <DialogContent className="flex max-h-[85vh] max-w-2xl flex-col">
         <DialogHeader className="shrink-0">
           <DialogTitle>Re-scan merges</DialogTitle>
@@ -156,11 +103,11 @@ export function MergedRescanDialog({ open, boqId, sheetName, onClose, onApplied 
         </div>
 
         <DialogFooter className="shrink-0">
-          <Button variant="outline" onClick={onClose} disabled={applying}>
+          <Button variant="outline" onClick={close} disabled={applying}>
             {plan && plan.rowCount === 0 ? "Close" : "Cancel"}
           </Button>
           {plan && plan.rowCount > 0 && (
-            <Button variant="destructive" onClick={() => void apply()} disabled={applying}>
+            <Button variant="destructive" onClick={() => void confirm()} disabled={applying}>
               {applying && <Loader2 className="h-4 w-4 animate-spin" />}
               {rescanConfirmLabel(plan)}
             </Button>

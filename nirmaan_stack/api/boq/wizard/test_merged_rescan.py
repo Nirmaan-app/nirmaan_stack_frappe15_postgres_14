@@ -12,12 +12,11 @@ from unittest.mock import patch
 
 import frappe
 
-from nirmaan_stack.api.boq.wizard import bcs, pricing
+from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, pricing
 from nirmaan_stack.api.boq.wizard.merged_rescan import apply_merged_rescan, get_merged_rescan_plan
+from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.pricing_lock import _LOCK_HELD_MARKER, acquire_or_refresh
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
-from nirmaan_stack.api.boq.wizard import commit_pipeline
-from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.services.boq_category import persist
 from nirmaan_stack.services.boq_parser import reader
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
@@ -313,17 +312,27 @@ class TestTheRescanRefuses(_CommittedTheOldWay):
         frappe.db.set_value("BoQ Sheet", sheet, "classification_frozen", 0, update_modified=False)
         frappe.db.commit()
 
+    def test_a_deliberately_locked_sheet_refuses(self):
+        pricing.lock_sheet(boq_name=self.boq_name, sheet_name=_SHEET, committed_version=self.cv)
+        self.addCleanup(self._unlock_sheet)
+        with self.assertRaisesRegex(frappe.ValidationError, "locked"):
+            self._apply(self._plan())
+        self._assert_nothing_changed()
+
+    def _unlock_sheet(self):
+        frappe.db.rollback()
+        pricing.unlock_sheet(boq_name=self.boq_name, sheet_name=_SHEET, committed_version=self.cv)
+
     def test_a_template_boq_has_no_workbook_and_is_refused_by_name(self):
-        url = frappe.db.get_value("BOQs", self.boq_name, "source_file_url")
+        before = frappe.db.get_value("BOQs", self.boq_name, ["origin", "source_file_url"], as_dict=True)
         frappe.db.set_value("BOQs", self.boq_name, {"origin": "template", "source_file_url": None},
                             update_modified=False)
         frappe.db.commit()
-        self.addCleanup(self._restore_origin, url)
+        self.addCleanup(self._restore_origin, before)
         with self.assertRaisesRegex(frappe.ValidationError, "built from a template"):
             self._plan()
 
-    def _restore_origin(self, url):
+    def _restore_origin(self, before):
         frappe.db.rollback()
-        frappe.db.set_value("BOQs", self.boq_name, {"origin": "upload", "source_file_url": url},
-                            update_modified=False)
+        frappe.db.set_value("BOQs", self.boq_name, dict(before), update_modified=False)
         frappe.db.commit()

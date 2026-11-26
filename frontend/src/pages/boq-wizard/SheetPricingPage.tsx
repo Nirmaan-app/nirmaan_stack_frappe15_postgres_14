@@ -138,6 +138,7 @@ import {
   summarizeSheetCarry,
 } from "./CrossBoqCarryDialog";
 import { MergedRescanDialog } from "./MergedRescanDialog";
+import { useMergedRescan } from "./useMergedRescan";
 import { CategoryVerdictPicker, buildEngineGroups, labelFor } from "./CategoryVerdictPicker";
 import {
   buildSheetEngineCatalogs,
@@ -514,8 +515,8 @@ const SheetPricingPage = () => {
   // the same act, cross-BOQ instead of cross-version.
   const [carryOpen, setCarryOpen] = useState(false);
   const [carryMsg, setCarryMsg] = useState<string | null>(null);
-  // Spec #1773 / #1778: the Re-scan merges dialog and its one-line result.
-  const [rescanOpen, setRescanOpen] = useState(false);
+  // Spec #1773 / #1778: the Re-scan merges dialog (its calls live in the hook) and its one-line result.
+  const rescan = useMergedRescan(boqId ?? "", sheetName ?? "");
   const [rescanMsg, setRescanMsg] = useState<string | null>(null);
   // The live read's committed version -- the single source of "which version is live".
   const liveCommitVersion = pricedData?.message?.commit_version ?? null;
@@ -3827,13 +3828,9 @@ const SheetPricingPage = () => {
 
       {sheetName && (
         <MergedRescanDialog
-          open={rescanOpen}
-          boqId={boqId ?? ""}
-          sheetName={sheetName}
-          onClose={() => setRescanOpen(false)}
+          rescan={rescan}
           onApplied={(message) => {
             setRescanMsg(message);
-            setRescanOpen(false);
             void mutate();
             void mutateCategories();
           }}
@@ -4173,7 +4170,7 @@ const SheetPricingPage = () => {
             onClick={() => {
               gridRef.current?.flush();
               setRescanMsg(null);
-              setRescanOpen(true);
+              rescan.open();
             }}
             title="Find the rows the client merged into the row above, and clear the values copied onto them."
           >
