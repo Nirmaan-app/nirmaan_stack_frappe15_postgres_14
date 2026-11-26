@@ -7,7 +7,7 @@ from nirmaan_stack.services.boq_parser.config import (
     MasterBoqMetadata,
     SheetConfig,
 )
-from nirmaan_stack.services.boq_parser.orchestrator import parse_boq
+from nirmaan_stack.services.boq_parser.orchestrator import detect_merged_rows, parse_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 _MERGED = fx.MERGED_ROWS
@@ -46,6 +46,24 @@ class TestMergedRowsParse(unittest.TestCase):
     def test_an_excluded_row_further_down_does_not_stop_the_marks_above_it(self):
         # Row 17 (the last item) excluded by the reviewer: the merges above it still mark.
         self.assertEqual(_marks(_config(skip_top_rows_after_header=[17])), _MERGED)
+
+
+class TestDetectMergedRows(unittest.TestCase):
+    """The re-scan's read (ticket #1778): the same rule parse uses, on a committed sheet's config."""
+
+    def _sheet(self, **overrides) -> SheetConfig:
+        return _config(**overrides).sheets[0]
+
+    def test_it_finds_each_row_below_a_merge_top_and_its_top(self):
+        self.assertEqual(detect_merged_rows(str(fx.build()), self._sheet()), _MERGED)
+
+    def test_an_excluded_merged_row_is_not_reported(self):
+        # The reviewer excluded row 10: it has no committed node, so nothing to re-scan.
+        expected = {row: top for row, top in _MERGED.items() if row != 10}
+        self.assertEqual(
+            detect_merged_rows(str(fx.build()), self._sheet(skip_top_rows_after_header=[10])),
+            expected,
+        )
 
 
 if __name__ == "__main__":

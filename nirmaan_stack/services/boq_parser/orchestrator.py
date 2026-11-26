@@ -52,6 +52,65 @@ MERGE_ROLE_ROLES: frozenset[str] = frozenset({
 })
 
 
+
+# ------------------------------------------------------------------
+# The sheet's data rows, read once by parse and by the merged-row re-scan
+# ------------------------------------------------------------------
+
+def _skip_rows(sheet_config: SheetConfig) -> set[int]:
+    """The header row plus the reviewer's excluded rows.
+
+    The header band is the single declared header_row; any SECOND header tier sits ABOVE it
+    (named via top_header_rows_override / read by area-detection) and is excluded by the
+    `row >= header_row` guard in _data_rows. Data therefore starts at header_row + 1. Extra
+    header tiers BELOW header_row are removed by the user via skip_top_rows_after_header. (Was:
+    also skipped header_row+1 for count==2 -- that wrongly removed the first data row. See
+    ADR 0008.)
+    """
+    skip_rows: set[int] = set()
+    if sheet_config.header_row is not None:
+        skip_rows.add(sheet_config.header_row)
+    skip_rows.update(sheet_config.skip_top_rows_after_header)
+    return skip_rows
+
+
+def _data_rows(reader: BoqReader, sheet_config: SheetConfig, skip_rows: set[int],
+               text_role_columns: set[str] | None) -> list:
+    """The sheet's RawRows from the header row down, excluded rows left out, each merged row
+    marked with its top row (spec #1773)."""
+    header_row = sheet_config.header_row
+    # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
+    # (from the first data row on), so header-row merges keep propagating for area detection.
+    merge_role_columns = {
+        col for col, cr in sheet_config.column_role_map.items()
+        if cr.role in MERGE_ROLE_ROLES
+    }
+    # First data row (GLOSSARY): header_row + 1, advanced past the excluded rows that
+    # immediately follow the header. An excluded row further down the sheet does not count.
+    first_data_row = (header_row or 0) + 1
+    while first_data_row in skip_rows:
+        first_data_row += 1
+
+    return [
+        rr for rr in reader.iter_rows(
+            sheet_config.sheet_name,
+            text_role_columns=text_role_columns,
+            merge_role_columns=merge_role_columns,
+            first_data_row=first_data_row,
+        )
+        if rr.row_number not in skip_rows
+        and (header_row is None or rr.row_number >= header_row)
+    ]
+
+
+def detect_merged_rows(file_path: str, sheet_config: SheetConfig) -> dict[int, int]:
+    """{Excel row: the top row it is merged into} for every merged row of one sheet, by the
+    rule parse applies (spec #1773). The merged-row re-scan of a committed sheet (ticket #1778)
+    reads its stored workbook through this, so the two can never find different rows."""
+    reader = BoqReader(file_path)
+    rows = _data_rows(reader, sheet_config, _skip_rows(sheet_config), text_role_columns=None)
+    return {rr.row_number: rr.merged_into_row for rr in rows if rr.merged_into_row}
+
 # ------------------------------------------------------------------
 # Return-shape models
 # ------------------------------------------------------------------
@@ -235,16 +294,7 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
         _enrich_column_headers(reader, sheet_config)
 
         # Step 1: Collect rows (skip header row(s) and any declared skip rows)
-        skip_rows: set[int] = set()
-        if header_row is not None:
-            skip_rows.add(header_row)
-            # The header band is the single declared header_row; any SECOND header tier
-            # sits ABOVE it (named via top_header_rows_override / read by area-detection)
-            # and is excluded by the `row >= header_row` guard below. Data therefore starts
-            # at header_row + 1. Extra header tiers BELOW header_row are removed by the user
-            # via skip_top_rows_after_header. (Was: also skipped header_row+1 for count==2 —
-            # that wrongly removed the first data row. See ADR 0008.)
-        skip_rows.update(sheet_config.skip_top_rows_after_header)
+        skip_rows = _skip_rows(sheet_config)
 
         # Bug 17: derive text-role column letters for display-string formatting
         text_role_columns: set[str] | None = None
@@ -256,28 +306,7 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             if cols:
                 text_role_columns = cols
 
-        # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
-        # (from the first data row on), so header-row merges keep propagating for area detection.
-        merge_role_columns = {
-            col for col, cr in sheet_config.column_role_map.items()
-            if cr.role in MERGE_ROLE_ROLES
-        }
-        # First data row (GLOSSARY): header_row + 1, advanced past the excluded rows that
-        # immediately follow the header. An excluded row further down the sheet does not count.
-        first_data_row = (header_row or 0) + 1
-        while first_data_row in skip_rows:
-            first_data_row += 1
-
-        raw_rows = [
-            rr for rr in reader.iter_rows(
-                sheet_name,
-                text_role_columns=text_role_columns,
-                merge_role_columns=merge_role_columns,
-                first_data_row=first_data_row,
-            )
-            if rr.row_number not in skip_rows
-            and (header_row is None or rr.row_number >= header_row)
-        ]
+        raw_rows = _data_rows(reader, sheet_config, skip_rows, text_role_columns)
 
         # Step 2: Classify each row
         classified_rows = [
