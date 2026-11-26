@@ -20,13 +20,15 @@ export function mergedRowBadge(row: { merged_into_row?: number | null }): Merged
   };
 }
 
-const QTY_FIELDS = new Set(["qty", "qty_total", "qty_by_area"]);
+const QTY_FIELDS = new Set(["qty_total", "qty_by_area"]);
 
 /**
  * The value a review cell shows. A merged row's quantity shows blank, not 0: its quantity belongs
  * to the top row, and the stored 0 only means it has none. Every other cell shows `val` unchanged.
+ * Only the read-only cells use it: the editable quantity cells are template-origin only, and a
+ * template BoQ is never parsed from a client workbook, so it has no merged rows.
  */
-export function shownQtyValue(
+export function shownCellValue(
   row: { merged_into_row?: number | null },
   d: { value_field: string },
   val: unknown,

@@ -59,26 +59,36 @@ with session(a.task, a.user, a.password) as (page, out):
     page.get_by_text("Merged into row 7").first.wait_for(timeout=30_000)
     save(page, out, "04-review")
 
-    # Column positions from the header row: the D (Total Quantity) column's cell index.
+    # Column positions from the header row: Excel Row, D (Total Quantity) and G (the Block A quantity).
     header = page.get_by_role("row").filter(has_text="Total Quantity").first
     headers = [c.inner_text().strip() for c in header.get_by_role("columnheader").all()]
-    qty_ix = next(i for i, h in enumerate(headers) if "Total Quantity" in h)
+
+    def col(label: str) -> int:
+        return next(i for i, h in enumerate(headers) if label in h)
+
+    row_ix, qty_cols = col("Excel Row"), {"Total Quantity": col("Total Quantity"), "Block A": col("Quantity · Block A")}
 
     def cells_of(excel_row: int) -> list[str]:
         for row in page.get_by_role("row").all():
             cells = row.get_by_role("cell").all()
-            if len(cells) > qty_ix and cells[1].inner_text().strip() == str(excel_row):
+            if len(cells) == len(headers) and cells[row_ix].inner_text().strip() == str(excel_row):
                 return [c.inner_text().strip() for c in cells]
         return []
 
     for row_no, top in MERGED.items():
         cells = cells_of(row_no)
-        check(any(f"Merged into row {top}" in c for c in cells), f"row {row_no} shows 'Merged into row {top}'")
-        check(bool(cells) and cells[qty_ix] == "", f"row {row_no} quantity is blank (got {cells[qty_ix] if cells else None!r})")
+        check(bool(cells), f"row {row_no} is on screen")
+        check(any(c.startswith(f"Merged into row {top}") for c in cells), f"row {row_no} shows 'Merged into row {top}'")
+        for name, ix in qty_cols.items():
+            got = cells[ix] if cells else None
+            check(got == "", f"row {row_no} {name} quantity is blank (got {got!r})")
     for top, qty in TOP_QTY.items():
         cells = cells_of(top)
-        check(bool(cells) and cells[qty_ix] == qty, f"top row {top} keeps quantity {qty} (got {cells[qty_ix] if cells else None!r})")
+        check(bool(cells), f"top row {top} is on screen")
         check(not any("Merged into row" in c for c in cells), f"top row {top} has no merged pill")
+        for name, ix in qty_cols.items():
+            got = cells[ix] if cells else None
+            check(got == qty, f"top row {top} keeps its {name} quantity {qty} (got {got!r})")
 
     page.get_by_text("Merged into row 9").first.hover()
     save(page, out, "05-review-hover")

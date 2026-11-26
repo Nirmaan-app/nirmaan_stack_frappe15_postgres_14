@@ -23,8 +23,8 @@ the sheet's `Review` button.
 Seed once: `devenv.sh script <task> BIN/boq_merged_rows_seed.py` makes the BoQ `Merged rows walk` from the shared
 fixture workbook (`services/boq_parser/tests/fixtures/synthetic_merged_items.xlsx`) and prints `BOQ` and `PROJECT`.
 Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> --boq <BOQ> --project "<PROJECT>"`.
-It asserts the pill and the blank quantity on rows 8, 10, 11 and 16, the tops' quantities (7: 1, 9: 3, 15: 6), and
-the DB's `merged_into_row` (`BIN/boq_merged_rows_db.py`, saved as `db.txt`). It exits 1 on a miss.
+It asserts the pill and a blank Total and Block A quantity on rows 8, 10, 11 and 16, the tops' quantities (7: 1, 9: 3,
+15: 6) in both, and the DB's `merged_into_row` (`BIN/boq_merged_rows_db.py`, saved as `db.txt`). It exits 1 on a miss.
 
 ## Gotchas
 
