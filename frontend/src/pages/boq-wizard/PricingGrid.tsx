@@ -2670,13 +2670,21 @@ function DescriptionAnchorInner({
       className="flex items-start gap-1 min-w-0"
     >
       <RowChevron rowIndex={rowIndex} />
-      <MergedRowPill row={{ merged_into_row: merged }} />
       {/* BCS-S4 rendered an optional SECTION line above the description here, for the flat margin
           view's benefit -- a flat list has no position left to show a row's section with. The view
           is gone (owner ruling 2026-08-07, replaced by filtering in place), and with it the only
           caller that ever passed a section, so this is the bare description again -- which is what
           every sheet in the product was already getting. */}
-      {description}
+      {/* Spec #1773: a merged row's pill flows INLINE before the text (one block, as on the review
+          screen), so the description keeps the cell's width instead of wrapping beside it. */}
+      {merged ? (
+        <span className="min-w-0">
+          <MergedRowPill row={{ merged_into_row: merged }} />
+          {description}
+        </span>
+      ) : (
+        description
+      )}
     </div>
   );
 }

@@ -156,4 +156,5 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   `BIN/walk_cashbook_bill_approval.py` walks #1755: the import's bills Approved on arrival, a person's upload alone
   on Pending Invoice Approvals -> Cashbook, and an import bill Mismatched and Auto-approved on All Invoices.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
-  shows `Merged into row N` and a blank quantity (#1774). Walked by `BIN/walk_boq_merged_rows.py`.
+  shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
+  blank figures, no rate box even under Price any row, a refused paste) (#1775). Walked by `BIN/walk_boq_merged_rows.py`.
