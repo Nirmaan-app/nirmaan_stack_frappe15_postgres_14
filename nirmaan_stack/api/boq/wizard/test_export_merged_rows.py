@@ -17,7 +17,7 @@ import openpyxl
 from frappe.tests.utils import FrappeTestCase
 from openpyxl.styles import Border, Side
 
-from nirmaan_stack.api.boq.wizard import commit_pipeline, export_writeback
+from nirmaan_stack.api.boq.wizard import commit_pipeline, export_merges, export_writeback
 from nirmaan_stack.api.boq.wizard.export_writeback import _generate_priced_workbook
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
@@ -51,9 +51,18 @@ class _CommittedFixture(FrappeTestCase):
             "sheet_name": fx.SHEET_NAME, "sheet_order": 1,
             "wizard_status": "Config Done", "sheet_config": json.dumps(fx.SHEET_CONFIG),
         })
-        boq.insert(set_name=fixture_boq_name("MERGED_EXPORT"), ignore_permissions=True)
-        cls.boq_name = boq.name
-        frappe.db.commit()
+        cls.boq_name = None
+        try:
+            boq.insert(set_name=fixture_boq_name("MERGED_EXPORT"), ignore_permissions=True)
+            cls.boq_name = boq.name
+            frappe.db.commit()
+            cls._parse_and_commit()
+        except Exception:
+            cls._purge()  # tearDownClass does not run when setUpClass fails
+            raise
+
+    @classmethod
+    def _parse_and_commit(cls):
         _run_parse_worker(cls.boq_name)
         draft = frappe.get_all("BoQ Sheet Draft", filters={"parent": cls.boq_name}, pluck="name")[0]
         frappe.db.set_value("BoQ Sheet Draft", draft, "wizard_status", "Finalized")
@@ -62,7 +71,8 @@ class _CommittedFixture(FrappeTestCase):
         with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
                           side_effect=_fetch_boq_file_to_tempfile):
             result = commit_pipeline.commit_boq(cls.boq_name, [fx.SHEET_NAME])
-        assert result["failed"] == [], result
+        if result["failed"]:
+            raise AssertionError(f"the fixture did not commit: {result['failed']}")
         cls.cv = frappe.db.get_value(
             "BoQ Sheet", {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
             "commit_version")
@@ -74,13 +84,16 @@ class _CommittedFixture(FrappeTestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls._purge()
+        super().tearDownClass()
+
+    @classmethod
+    def _purge(cls):
         # CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed,
-        # with any failure reported rather than swallowed.
+        # with any failure reported rather than swallowed. purge_boq takes every row naming the BoQ.
         frappe.db.rollback()
         failures = []
         scopes = (
-            ("pricing", lambda: frappe.db.delete("BoQ Cell Pricing", {"boq": cls.boq_name})),
-            ("review rows", lambda: frappe.db.delete("BoQ Review Row", {"boq": cls.boq_name})),
             ("boq", lambda: purge_boq(cls.boq_name)),
             ("project", lambda: frappe.delete_doc("Projects", cls.project, force=True,
                                                   ignore_permissions=True)),
@@ -92,7 +105,6 @@ class _CommittedFixture(FrappeTestCase):
             except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
                 frappe.db.rollback()
                 failures.append(f"{label}: {exc!r}")
-        super().tearDownClass()
         if failures:
             raise AssertionError(f"clean-up of {cls.boq_name} left records: {failures}")
 
@@ -100,12 +112,15 @@ class _CommittedFixture(FrappeTestCase):
         frappe.db.delete("BoQ Cell Pricing", {"boq": self.boq_name})
         frappe.db.commit()
 
-    def _add_rate(self, excel_row, rate, col_letter="E"):
+    _OWN_NODE = object()
+
+    def _add_rate(self, excel_row, rate, col_letter="E", node=_OWN_NODE):
         doc = frappe.new_doc("BoQ Cell Pricing")
         doc.update({
             "boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
             "col_letter": col_letter, "committed_version": self.cv,
-            "node": self.node_by_row[excel_row], "rate": rate, "is_filled": 1,
+            "node": self.node_by_row[excel_row] if node is self._OWN_NODE else node,
+            "rate": rate, "is_filled": 1,
             "pricing_version": 1, "is_current": 1, "priced_at": frappe.utils.now(),
             "is_finalized": 0,
         })
@@ -142,7 +157,17 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         self.assertIsNone(ws["E8"].value, "a merged row's stored rate is never written")
         self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
 
+    def test_a_rate_on_a_merged_row_with_no_node_is_not_written_either(self):
+        # A carried rate may be stored without its node; its row still decides.
+        self._add_rate(10, 444.0, node=None)
+        res, ws = self._export()
+        self.assertIsNone(ws["E10"].value)
+        self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
+
     def test_exactly_the_vertical_merges_over_unit_qty_rate_or_amount_are_split(self):
+        source = {r.coord for r in openpyxl.load_workbook(fx.FIXTURE_PATH)[fx.SHEET_NAME]
+                  .merged_cells.ranges}
+        self.assertEqual(source, _SPLIT | _KEPT, "the fixture's merges are as listed above")
         _, ws = self._export()
         self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
 
@@ -161,29 +186,29 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
     def test_the_safety_check_catches_one_split_too_many(self):
         real = export_writeback.split_role_column_merges
 
-        def one_extra(ws, role_map):
-            n = real(ws, role_map)
+        def one_extra(ws, *args):
+            n = real(ws, *args)
             ws.unmerge_cells("B12:B13")  # a Description merge the download must keep
             return n
 
         with patch.object(export_writeback, "split_role_column_merges", side_effect=one_extra):
             with self.assertRaises(frappe.ValidationError) as ctx:
                 self._export()
-        # Expected 14 - 9 = 5 merges left; the extra split leaves 4.
-        self.assertIn("merges: 5 -> 4", str(ctx.exception))
+        # Expected the fixture's merges less the splits; the extra split leaves one fewer.
+        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) - 1}", str(ctx.exception))
 
     def test_the_safety_check_catches_one_split_missing(self):
         real = export_writeback.split_role_column_merges
 
-        def one_missing(ws, role_map):
-            n = real(ws, role_map)
+        def one_missing(ws, *args):
+            n = real(ws, *args)
             ws.merge_cells("G15:G16")  # one split put back while still counted as split
             return n
 
         with patch.object(export_writeback, "split_role_column_merges", side_effect=one_missing):
             with self.assertRaises(frappe.ValidationError) as ctx:
                 self._export()
-        self.assertIn("merges: 5 -> 6", str(ctx.exception))
+        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) + 1}", str(ctx.exception))
 
     def test_a_split_cell_keeps_the_merges_border(self):
         thin = Side(style="thin")
@@ -227,3 +252,18 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         os.close(fd)
         wb.save(path)
         return path
+
+
+class TestWhichMergesSplit(FrappeTestCase):
+    """The split helper on merges the shared fixture does not draw."""
+
+    def test_header_merges_stay_and_a_merge_over_two_figure_columns_splits(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.merge_cells("C3:C4")  # a two-tier "Qty" header over the header row 4
+        ws.merge_cells("E7:F8")  # Rate and Amount merged across and down: one merged item
+        ws.merge_cells("B9:B10")  # Description only
+        split = export_merges.split_role_column_merges(ws, fx.SHEET_CONFIG["column_role_map"],
+                                                       header_row=fx.HEADER_ROW)
+        self.assertEqual(split, 1)
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, {"C3:C4", "B9:B10"})

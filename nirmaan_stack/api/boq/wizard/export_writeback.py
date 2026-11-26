@@ -8,9 +8,9 @@ original .xlsx with the user's pricing + annotations stamped IN, and returns its
 for download. It NEVER touches the original on S3 (copy-on-write) and NEVER writes
 amounts, formulas, or structure -- the tendering document is client-owned (governing
 principle 0): we write RATES only (and the user's own color/remark annotations).
-THE ONE EXCEPTION (ADR-0051, #1776): on each ticked sheet it splits the vertical merges over a
-unit / qty / rate / amount column (export_merges.split_role_column_merges), keeping each split
-cell's look, so a merged item downloads; rates still land on top rows only.
+THE ONE EXCEPTION (ADR-0051, #1776): on each ticked sheet it splits the data rows' vertical merges
+over a unit / qty / rate / amount column (export_merges.split_role_column_merges), keeping
+each split cell's look, so a merged item downloads; rates still land on top rows only.
 
 What it stamps, per ticked sheet, onto a fresh copy:
   - RATES (BoQ Cell Pricing, is_current + is_filled): the rate value INTO its
@@ -369,7 +369,7 @@ def _generate_priced_workbook(
             _PRICING,
             filters={"boq": boq_name, "sheet_name": sn, "committed_version": cv,
                      "is_current": 1, "is_filled": 1},
-            fields=["excel_row", "col_letter", "rate", "node"],
+            fields=["excel_row", "col_letter", "rate"],
             order_by="excel_row asc, col_letter asc",
         )
         colors = frappe.get_all(
@@ -384,8 +384,8 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
-        merges_split += split_role_column_merges(ws, plan.column_role_map)
-        pricing, merged_skipped = drop_merged_row_rates(pricing)
+        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
+        pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
         if merged_skipped:
             merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)

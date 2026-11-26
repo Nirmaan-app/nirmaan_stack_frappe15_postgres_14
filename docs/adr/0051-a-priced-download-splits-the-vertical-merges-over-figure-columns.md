@@ -11,16 +11,18 @@ openpyxl will not write a covered cell (`'MergedCell' object attribute 'value' i
 
 We decided:
 
-1. **On each sheet being downloaded, the download splits exactly the vertical merges (more than one row) whose
-   columns overlap a unit, qty, rate or amount column** of the committed `column_role_map`, using the role list
-   the parser uses for merged rows (`orchestrator.MERGE_ROLE_ROLES`). Every other merge stays: title rows,
-   single-row merges such as Rate-and-Amount across, Description-only merges, and every merge on a sheet that is
-   not being downloaded. Both downloads share one helper, `export_merges.split_role_column_merges`.
+1. **On each sheet being downloaded, the download splits exactly the vertical merges (more than one row) below the
+   header row whose columns overlap a unit, qty, rate or amount column** of the committed `column_role_map`, using
+   the role list the parser uses for merged rows (`orchestrator.MERGE_ROLE_ROLES`). Every other merge stays:
+   title and header-row merges, single-row merges such as Rate-and-Amount across, Description-only merges, and
+   every merge on a sheet that is not being downloaded. The helper is `export_merges.split_role_column_merges`,
+   kept outside the client module so the internal download can import it (#1782 wires that one in).
 2. **Each split cell keeps its look:** its border, number format, alignment and font are copied off the covered
    cell before the unmerge, which otherwise replaces it with an unstyled cell.
 3. **Rates land on top rows only.** A rate still stored on a merged row is never written; the response counts it
-   per sheet (`merged_row_values_skipped`). Which rows are merged is the committed node's `merged_into_row`, read
-   through `persist.merged_into_row_by_node`, never re-read from the workbook.
+   per sheet (`merged_row_values_skipped`). Which rows are merged is the committed nodes' `merged_into_row`, read
+   through `persist.merged_into_row_by_node`, never re-read from the workbook, and the rate's Excel row decides,
+   so a rate stored without its node is left out too.
 4. **The fidelity check stays exact:** it expects the merged-range count to fall by exactly the number of merges
    split, and formulas, sheets and defined names unchanged. One split too many or too few still refuses the
    download.

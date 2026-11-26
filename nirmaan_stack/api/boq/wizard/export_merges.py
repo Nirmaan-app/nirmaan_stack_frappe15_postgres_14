@@ -8,17 +8,19 @@ description runs on. The rows below the merge's top are merged rows (#1774); the
 to the top row. Before rates are stamped, a priced download:
 
   - leaves out any rate still stored on a merged row (`drop_merged_row_rates`), and counts it;
-  - splits exactly the vertical merges over a unit / qty / rate / amount column of each sheet it
-    exports (`split_role_column_merges`), keeping each split cell's look, and leaves every other
-    merge. The fidelity check then expects exactly that many fewer merged ranges.
+  - splits exactly the vertical merges over a unit / qty / rate / amount column below the header
+    row of each sheet it exports (`split_role_column_merges`), keeping each split cell's look,
+    and leaves every other merge. The fidelity check then expects exactly that many fewer merged
+    ranges.
 
-Both downloads (the client one in export_writeback and the internal one) import these helpers, so
-the one exception to "never change the client's structure" is made in one place.
+The client download (export_writeback) uses both. They live here, outside it, so the internal
+download can import them too; wiring that one in is ticket #1782.
 """
 from __future__ import annotations
 
 import copy
 
+import frappe
 from openpyxl.utils import column_index_from_string
 
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
@@ -26,44 +28,53 @@ from nirmaan_stack.services.boq_parser.orchestrator import MERGE_ROLE_ROLES
 
 # The look a split cell keeps, copied off the covered cell before the unmerge replaces it with a
 # fresh unstyled cell. openpyxl holds a covered cell's border (the merge's edges) and no fill.
-_LOOK = ("border", "number_format", "alignment", "font")
+_KEPT_STYLE_ATTRS = ("border", "number_format", "alignment", "font")
 
 
-def drop_merged_row_rates(pricing_rows: list[dict]) -> tuple[list[dict], int]:
-    """Split the stored rates (each with its committed `node`) into those to write and the count
-    left out because their row is a merged row. Which rows are merged is read through the one
-    batched rule, `merged_into_row_by_node`."""
-    merged = merged_into_row_by_node({p["node"] for p in pricing_rows if p.get("node")})
-    kept = [p for p in pricing_rows if p.get("node") not in merged]
+def merged_excel_rows(boq_sheet: str) -> set[int]:
+    """The Excel rows of a committed BoQ Sheet that are merged rows, read through the one batched
+    rule `merged_into_row_by_node` over the sheet's committed nodes."""
+    row_by_node = dict(frappe.get_all(
+        "BOQ Nodes", filters={"sheet": boq_sheet}, fields=["name", "source_row_number"],
+        as_list=True,
+    ))
+    return {row_by_node[name] for name in merged_into_row_by_node(row_by_node)}
+
+
+def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
+    """Split the stored rates of a committed BoQ Sheet into those to write and the count left out
+    because their row is a merged row. Decided by the rate's Excel row, so a rate stored without
+    its node is left out too."""
+    merged = merged_excel_rows(boq_sheet)
+    kept = [p for p in pricing_rows if int(p["excel_row"]) not in merged]
     return kept, len(pricing_rows) - len(kept)
 
 
 def _merge_role_column_indexes(column_role_map: dict) -> set[int]:
-    """The 1-based column indexes the committed column_role_map gives a merge role."""
-    cols = set()
-    for col, entry in (column_role_map or {}).items():
-        role = entry.get("role") if isinstance(entry, dict) else entry
-        if role in MERGE_ROLE_ROLES:
-            try:
-                cols.add(column_index_from_string(str(col)))
-            except ValueError:
-                continue
-    return cols
+    """The 1-based column indexes the committed column_role_map ({letter: {role, area}}) gives a
+    merge role."""
+    return {
+        column_index_from_string(col)
+        for col, entry in (column_role_map or {}).items()
+        if (entry or {}).get("role") in MERGE_ROLE_ROLES
+    }
 
 
-def split_role_column_merges(ws, column_role_map: dict) -> int:
-    """Unmerge every vertical merge on `ws` whose columns overlap a unit / qty / rate / amount
-    column of the committed `column_role_map`, keeping each covered cell's border, number format,
-    alignment and font. Every other merge (single-row, or over other columns only) is left.
-    Returns the number of ranges split, which the fidelity check subtracts from its merge count."""
+def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
+    """Unmerge every vertical merge below `header_row` on `ws` whose columns overlap a unit / qty /
+    rate / amount column of the committed `column_role_map`, keeping each covered cell's border,
+    number format, alignment and font. Every other merge (one row tall, over other columns only,
+    or starting in the header rows) is left. Returns the number of ranges split, which the
+    fidelity check subtracts from its merge count."""
     role_cols = _merge_role_column_indexes(column_role_map)
     targets = [
         mcr for mcr in ws.merged_cells.ranges
-        if mcr.max_row > mcr.min_row and any(mcr.min_col <= c <= mcr.max_col for c in role_cols)
+        if mcr.min_row > (header_row or 0) and mcr.max_row > mcr.min_row
+        and any(mcr.min_col <= c <= mcr.max_col for c in role_cols)
     ]
     for mcr in targets:
         covered = [
-            (row, col, {a: copy.copy(getattr(ws.cell(row, col), a)) for a in _LOOK})
+            (row, col, {a: copy.copy(getattr(ws.cell(row, col), a)) for a in _KEPT_STYLE_ATTRS})
             for row, col in mcr.cells
             if (row, col) != (mcr.min_row, mcr.min_col)
         ]
