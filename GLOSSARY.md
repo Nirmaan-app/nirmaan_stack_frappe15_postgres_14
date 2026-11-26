@@ -73,6 +73,10 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row: rate suggestions and historical matching read, offer and target the top row only, and a suggestion run that names a merged row is refused. *Avoid*: merged group, merged block.
 
+- **Copied cells** — the Qty, Rate and Amount a BoQ committed before merged rows were recognised carries on each merged row: values the parser copied down from the top row, which the client never wrote on that row. *Avoid*: duplicate values, inherited values.
+
+- **Re-scan merges** — the pricing editor's action that reads a committed sheet's client workbook again, lists every merged row it finds that is unmarked or still holds a value, and, once the user confirms that exact list, marks those rows, blanks their **copied cells** and clears every value stored on them, keeping each cleared value in its history. If anything on the list changed after it was shown, it changes nothing. *Avoid*: re-parse (a re-parse rebuilds the review rows), merge repair.
+
 - **Area structure** — the mapping of a spreadsheet column to the project area it measures (e.g. column G → "7th floor / T-1"). It is carried by the sheet's *area names* (Section 2) + *column→area mapping* (Section 3), authored by the reviewer. It is **separate** from the header declaration: it is never auto-derived from the area-tier rows.
 
 - **Excluded rows (manual)** — rows the reviewer explicitly removes from the data region *in addition to* the header row, expressed as a list of **skip definitions**. Each skip definition is either a **single row** (one row number) or a **row range** (a start row + an end row, inclusive). This is the primary tool for the two cases the single header row can't cover: extra header tiers *below* the header row (rate splits, area tiers), and a column-header that *repeats mid-sheet* or a stray banner between data rows. They exclude *by position* (not by classification), anywhere in the sheet.
