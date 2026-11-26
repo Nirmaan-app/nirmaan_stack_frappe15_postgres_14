@@ -195,6 +195,8 @@ def _reconstruct_sheet_config(cs: dict) -> dict:
 # they are stripped. attached_notes comes back parsed (list) in v15.
 _SEED_ROW_READ_FIELDS = [
     "name", "row_index", "source_row_number",
+    # the merged-row mark (spec #1773): structural, so it travels with the row
+    "merged_into_row",
     # resolve_effective inputs
     "classification", "human_classification",
     "parent_index", "human_parent", "human_is_root",
@@ -215,8 +217,8 @@ def _build_template_row(rr: dict, sheet_name: str) -> dict:
       in via resolve_effective); parent_index keeps the -1 "no parent / root" sentinel
       (NEVER 0 -- 0 is a valid row_index).
     - attached_to_index keeps the 0 "not attached" sentinel (positive = a real target).
-    - source_row_number / row_index / sl_no_value / description / unit / make_model /
-      is_rate_only / path / level / attached_notes are copied verbatim.
+    - source_row_number / merged_into_row / row_index / sl_no_value / description / unit /
+      make_model / is_rate_only / path / level / attached_notes are copied verbatim.
     - qty/rate/amount and the whole human/AI/gemini/edit_log overlay are NOT copied.
     - `template` is filled by the caller once the master docname is known.
     - attached_notes is a LIST-JSON field -- isinstance-guarded json.dumps before insert.
@@ -230,6 +232,7 @@ def _build_template_row(rr: dict, sheet_name: str) -> dict:
         "attached_to_index": rr.get("attached_to_index") or 0,  # 0 sentinel = not attached
         # --- copied structural fields ---
         "source_row_number": rr.get("source_row_number"),
+        "merged_into_row": rr.get("merged_into_row") or 0,  # 0 = not merged (spec #1773)
         "row_index": rr.get("row_index"),
         "sl_no_value": rr.get("sl_no_value"),
         "description": rr.get("description"),
