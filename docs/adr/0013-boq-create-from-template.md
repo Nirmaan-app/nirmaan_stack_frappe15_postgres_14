@@ -382,5 +382,6 @@ refusing an insert between a top row and its merged rows, or refusing to delete 
 owner did not want).
 
 **Consequence.** One rule owns the remap (`row_renumber.remap_merge_marks`), applied by one restamp helper shared
-by the four renumbering endpoints (`template_rows.restamp_excel_rows`). A mark whose top row is not on the sheet
-at all (an excluded top row in the seed) is left as it is.
+by the four renumbering endpoints (`template_rows.restamp_excel_rows`). A merged row whose top row never reached
+the sheet (the seed excluded it) is an ordinary row too: materialize and every renumber clear its mark, which would
+otherwise come to name whichever row later takes that Excel row.

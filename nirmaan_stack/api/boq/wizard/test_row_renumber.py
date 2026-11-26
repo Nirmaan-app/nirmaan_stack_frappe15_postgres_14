@@ -161,11 +161,12 @@ class TestRemapMergeMarks(unittest.TestCase):
     top row's identity. The endpoint tests (test_template_edit, test_template_rows) cover a
     move and a deleted top row; this covers the one case they cannot build."""
 
-    def test_a_mark_whose_top_row_is_not_on_the_sheet_is_left_as_it_is(self):
+    def test_a_mark_whose_top_row_is_not_on_the_sheet_makes_an_ordinary_row(self):
         # Excel row 9 was the top row, but it never reached this sheet (an excluded seed row).
+        # After the renumber, row "a" sits at 9 -- the old mark would now name it.
         before = [("a", 10, 0), ("b", 11, 9)]
-        after = {"a": 11, "b": 12}
-        self.assertEqual(remap_merge_marks(before, after), {})
+        after = {"a": 9, "b": 10}
+        self.assertEqual(remap_merge_marks(before, after), {"b": 0})
 
 
 if __name__ == "__main__":

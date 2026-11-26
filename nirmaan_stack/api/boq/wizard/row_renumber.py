@@ -139,7 +139,8 @@ def remap_merge_marks(rows_before, srn_after: dict) -> dict:
     A merged row's ``merged_into_row`` names its top row's Excel row (source_row_number), not a
     row_index, so it is remapped by the top row's IDENTITY: the mark follows its top row to the
     top's new Excel row, and becomes 0 (an ordinary row) when the top row is gone (owner,
-    2026-11-27). A mark whose top row is not on the sheet at all is left as it is.
+    2026-11-27) -- deleted by this edit, or never on the sheet (a stale mark would come to name
+    whichever row the renumber moved onto that Excel row).
 
     rows_before: iterable of (name, source_row_number, merged_into_row), read before the edit.
     srn_after:   {name: source_row_number} after the restamp; a deleted row is absent.
@@ -152,9 +153,7 @@ def remap_merge_marks(rows_before, srn_after: dict) -> dict:
         if not mark or name not in srn_after:
             continue
         top = top_by_excel_row.get(mark)
-        if top is None:
-            continue
-        new_mark = srn_after.get(top, 0)
+        new_mark = srn_after.get(top, 0) if top is not None else 0
         if new_mark != mark:
             changes[name] = new_mark
     return changes

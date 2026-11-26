@@ -12,7 +12,7 @@ import frappe
 from nirmaan_stack.api.boq.wizard import commit_pipeline
 from nirmaan_stack.api.boq.wizard.create_from_template import _clone_worker
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
-from nirmaan_stack.api.boq.wizard.template_materialize import set_as_master_template
+from nirmaan_stack.api.boq.wizard import template_materialize
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_fixture_teardown import purge_boq
@@ -40,7 +40,8 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
         frappe.db.set_value("BOQs", cls.boq_name, "is_template_source", 1)
         frappe.db.commit()
         cls.seed_commit = _commit(cls.boq_name)
-        cls.template = set_as_master_template(seed_boq=cls.boq_name)["template"]
+        cls.template = None
+        cls.template = cls._materialize()["template"]
 
         shell = frappe.new_doc("BOQs")
         shell.project = cls.project
@@ -77,6 +78,32 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
         super().tearDownClass()
         if failures:
             raise AssertionError(f"clean-up of the template test left records: {failures}")
+
+    @classmethod
+    def _materialize(cls):
+        """Seed the test's OWN master. There is one master per site and materialize replaces it
+        in place, so the site's real master is hidden from the seed rather than overwritten
+        (CODING_STANDARDS § Writing tests: never overwrite site-wide state)."""
+        own = {"name": cls.template, "is_active": 0} if cls.template else None
+        with patch.object(template_materialize, "_existing_master", return_value=own):
+            return template_materialize.set_as_master_template(seed_boq=cls.boq_name)
+
+    def test_a_merged_row_whose_top_row_the_seed_excludes_becomes_an_ordinary_row(self):
+        # Excel row 7 tops row 8 (fixture layout); a seed that leaves row 7 out of its commit
+        # set leaves row 8 with no top row in the template.
+        top = {"boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "source_row_number": 7}
+        frappe.db.set_value("BoQ Review Row", top, "is_excluded", 1)
+        try:
+            self._materialize()
+            expected = {row: t for row, t in _MERGED.items() if t != 7}
+            self.assertEqual(self._template_marks(), expected)
+            self.assertEqual(frappe.db.get_value(
+                "BoQ Template Row",
+                {"template": self.template, "sheet_name": fx.SHEET_NAME, "source_row_number": 8},
+                "merged_into_row"), 0)
+        finally:
+            frappe.db.set_value("BoQ Review Row", top, "is_excluded", 0)
+            self._materialize()
 
     def _template_marks(self):
         rows = frappe.get_all(

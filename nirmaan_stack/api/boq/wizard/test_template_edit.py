@@ -644,7 +644,6 @@ class TestTemplateEdit(FrappeTestCase):
             frappe.set_user(original)
         self.assertEqual([s.sheet_name for s in self._sheets()], [_TSHEET])
 
-
     # -- merged rows (spec #1773, ticket #1779) -------------------------------
     # The merged-row mark names its top row's Excel row, so a renumbering edit must keep it on
     # that row; removing the top row makes its merged rows ordinary rows (owner, 2026-11-27).
