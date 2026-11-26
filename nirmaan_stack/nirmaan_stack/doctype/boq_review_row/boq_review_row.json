@@ -12,6 +12,7 @@
   "sheet_name",
   "position_section",
   "source_row_number",
+  "merged_into_row",
   "row_index",
   "classification",
   "parser_classification",
@@ -657,12 +658,19 @@
    "fieldtype": "Datetime",
    "label": "Review Flags Looks OK At",
    "read_only": 1
+  },
+  {
+   "description": "Excel row of the top of the vertical merge over a Unit, Qty, Rate or Amount column this row sits below (a merged row). Empty (0) when the row is not merged. Set at parse.",
+   "fieldname": "merged_into_row",
+   "fieldtype": "Int",
+   "label": "Merged Into Row",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-18 19:45:48.644132",
+ "modified": "2026-11-26 19:56:27.713039",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "BoQ Review Row",

@@ -110,6 +110,33 @@ def _qty_bearing_node_names(nodes) -> set:
     return result
 
 
+# ── Committed-node merged-row test (spec #1773) ─────────────────────────────────────────
+# THE single definition of "is this a merged row": a committed node whose merged_into_row names
+# the Excel row of the vertical merge's top it sits below (set at parse, copied at commit; 0 or
+# empty = not merged). Placed beside the qty-bearing rule for the same reason: service and API
+# callers both read it without a service -> api import. Each returns the top row, so a caller can
+# name it; None / absent means "not a merged row".
+def node_merged_into_row(node_name: str) -> int | None:
+    """The top row this committed node is merged into, or None when it is not a merged row."""
+    return frappe.db.get_value(_BOQ_NODES, node_name, "merged_into_row") or None
+
+
+def merged_into_row_by_node(node_names) -> dict:
+    """The BATCHED analog of node_merged_into_row: {node name: top row} for the merged rows among
+    `node_names`, in one query. A node that is not a merged row is absent from the result."""
+    names = list(node_names)
+    if not names:
+        return {}
+    return {
+        r["name"]: r["merged_into_row"]
+        for r in frappe.get_all(
+            _BOQ_NODES,
+            filters={"name": ["in", names], "merged_into_row": [">", 0]},
+            fields=["name", "merged_into_row"],
+        )
+    }
+
+
 # ── Multi-engine per-row resolution ladder (relocated from classify.py, Slice 1a) ──────
 # THE single source of truth for "one row's resolved effective category across every discipline
 # that classified it". Lives in the SERVICE layer so BOTH api callers share ONE ladder without an

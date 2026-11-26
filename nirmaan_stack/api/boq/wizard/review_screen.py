@@ -1445,6 +1445,8 @@ def get_review_rows(boq_name: str = None, sheet_name: str = None) -> dict:
     all_fields = [
         "name", "boq", "sheet_name",
         "source_row_number", "row_index", "classification", "level",
+        # Spec #1773: the top Excel row a merged row sits below (0 = not merged).
+        "merged_into_row",
         "parent_index", "path", "attached_to_index", "attached_notes",
         "promoted_from_line_item", "preamble_level_override", "preamble_candidate_score",
         "preamble_candidate_signals", "needs_classification_review", "review_reason",
