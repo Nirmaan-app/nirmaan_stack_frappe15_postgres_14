@@ -6,8 +6,8 @@
     build_pool(as_of=None, ...)   -> Pool   (a fresh build, written nowhere)
     pool.offered / allowed / extra_for -> a target's candidates: R-H2S's versions, 2X, own BoQ out, WIP out, cut-off
 
-WHAT A ROW IS. Every PRICED, RATE-EDITABLE row (a Line Item, or a Preamble carrying a quantity: extraction's
-`_rate_editable_excel_rows` predicate) on a current committed sheet, with: its payload block (`extraction._ai_item`,
+WHAT A ROW IS. Every PRICED, RATE-EDITABLE row (a Line Item, or a Preamble carrying a quantity, never a merged row:
+extraction's `_rate_editable_excel_rows` predicate) on a current committed sheet, with: its payload block (`extraction._ai_item`,
 exactly what Suggest sends), category and discipline, the rate as stored (supply / install / combined, from the current
 `BoQ Cell Pricing` records) and when it was priced, unit, its helper-1 readings (the active run's stored row), the
 server pricing step's signature and values after the rules (with their stamp; `pricing_step.py`), the readings view W1
@@ -88,10 +88,10 @@ def is_test_project(project_name):
     return 'testproject' in (project_name or '').lower().replace(' ', '')
 
 
-def rate_editable(node_type, node_name, qty_bearing):
-    """extraction._rate_editable_excel_rows' predicate: a Line Item always; a Preamble only when it carries a quantity."""
+def rate_editable(node_type, node_name, qty_bearing, merged=frozenset()):
+    """extraction._rate_editable_excel_rows' predicate: a Line Item always; a Preamble with a qty; never a merged row."""
     nt = (node_type or '').strip()
-    return nt == 'Line Item' or (nt == 'Preamble' and node_name in qty_bearing)
+    return node_name not in merged and (nt == 'Line Item' or (nt == 'Preamble' and node_name in qty_bearing))
 
 
 def is_priced(rates):
@@ -281,6 +281,7 @@ def _corpus(progress=None):
         nodes = frappe.db.sql('''select name, source_row_number, node_type, qty, unit, description, supply_rate, install_rate, combined_rate
             from "tabBOQ Nodes" where boq=%s and sheet=%s and is_current=1''', (boq, s['name']), as_dict=True)
         qtyb = persist._qty_bearing_node_names(nodes)
+        merged = persist.merged_into_row_by_node(n['name'] for n in nodes)
         by_row = {n['source_row_number']: n for n in nodes}
         ctx = build_sheet_context(boq, sn)
         resolved = _resolved_categories(boq, sn, cv)
@@ -294,7 +295,7 @@ def _corpus(progress=None):
             if len(t) > 8:
                 desc_by_boq[boq][t] += 1
             rates = {k: v[0] for k, v in cur.get(er, {}).items()}
-            if not (rate_editable(nt, nd.get('name'), qtyb) and is_priced(rates)):
+            if not (rate_editable(nt, nd.get('name'), qtyb, merged) and is_priced(rates)):
                 continue
             cat, cdisc = resolved.get(er, ('', None))
             vd = sorted(votes.get((boq, sn, cv, er), []))

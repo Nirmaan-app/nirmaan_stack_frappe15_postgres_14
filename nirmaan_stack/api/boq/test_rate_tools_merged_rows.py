@@ -31,7 +31,9 @@ _RATE_TOOL_ROWS = [6, 7, 9, 12, 13, 14, 15, 17]
 _CATEGORY, _DISCIPLINE = "earthing", "Electrical"
 
 
-class TestRateToolsSkipMergedRows(_ParsedFixture):
+class _CommittedFixture(_ParsedFixture):
+    """The fixture BoQ committed with rows 8 and 16 retyped as Line Items, and a category filed for every
+    rate-editable row. Shared by the pool test (services/boq_rate_match/test_pool_merged_rows.py)."""
 
     @classmethod
     def setUpClass(cls):
@@ -68,6 +70,9 @@ class TestRateToolsSkipMergedRows(_ParsedFixture):
             raise
         finally:
             super().tearDownClass()
+
+
+class TestRateToolsSkipMergedRows(_CommittedFixture):
 
     def test_the_fixture_makes_the_retyped_merged_rows_line_items(self):
         types = dict(frappe.get_all("BOQ Nodes", filters={"boq": self.boq_name, "is_current": 1,
