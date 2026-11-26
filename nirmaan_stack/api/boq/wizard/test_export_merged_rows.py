@@ -17,7 +17,13 @@ import openpyxl
 from frappe.tests.utils import FrappeTestCase
 from openpyxl.styles import Border, PatternFill, Side
 
-from nirmaan_stack.api.boq.wizard import commit_pipeline, export_merges, export_writeback
+from nirmaan_stack.api.boq.wizard import (
+    commit_pipeline,
+    export_bcs_writeback,
+    export_merges,
+    export_writeback,
+)
+from nirmaan_stack.api.boq.wizard.export_bcs_writeback import _generate_internal_workbook
 from nirmaan_stack.api.boq.wizard.export_writeback import _generate_priced_workbook
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
@@ -299,3 +305,56 @@ class TestWhichMergesSplit(FrappeTestCase):
                                                        header_row=fx.HEADER_ROW)
         self.assertEqual(split, 1)
         self.assertEqual({r.coord for r in ws.merged_cells.ranges}, {"C3:C4", "B9:B10"})
+
+
+class TestInternalWorkbookOnMergedItems(_CommittedFixture):
+    """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
+    same merges as the client download and writes its BCS columns on top rows only."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        frappe.db.set_value("BoQ Sheet",
+                            {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
+                            "bcs_enabled", 1, update_modified=False)
+        frappe.db.commit()
+
+    def setUp(self):
+        super().setUp()
+        frappe.db.delete("BoQ Row BCS Rate", {"boq": self.boq_name})
+        frappe.db.commit()
+
+    def _add_cost(self, excel_row, combined):
+        doc = frappe.new_doc("BoQ Row BCS Rate")
+        doc.update({
+            "boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
+            "committed_version": self.cv, "supply_rate": 0.0, "install_rate": 0.0,
+            "combined_rate": combined, "is_filled": 1, "bcs_version": 1, "is_current": 1,
+            "bcs_rated_at": frappe.utils.now(),
+        })
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    def _export_internal(self):
+        """Download the internal workbook from a throwaway copy of the fixture. Returns
+        (response, the downloaded worksheet)."""
+        fd, copy = tempfile.mkstemp(suffix=".xlsx")
+        os.close(fd)
+        shutil.copy(fx.FIXTURE_PATH, copy)
+        try:
+            res = _generate_internal_workbook(self.boq_name, [fx.SHEET_NAME], copy)
+        finally:
+            os.unlink(copy)
+        fd, out = tempfile.mkstemp(suffix=".xlsx")
+        os.write(fd, base64.b64decode(res["content_base64"]))
+        os.close(fd)
+        try:
+            wb = openpyxl.load_workbook(out, data_only=False)
+        finally:
+            os.unlink(out)
+        return res, wb[fx.SHEET_NAME]
+
+    def test_the_internal_download_splits_the_same_merges_as_the_client_download(self):
+        self._add_cost(7, 90000.0)
+        _, ws = self._export_internal()
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)

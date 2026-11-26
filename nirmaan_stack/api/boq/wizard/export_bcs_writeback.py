@@ -70,6 +70,10 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 
 # ── api -> api. Every stamping rule has ONE definition and it is over there. ──────
+from nirmaan_stack.api.boq.wizard.export_merges import (
+    drop_merged_row_rates,
+    split_role_column_merges,
+)
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _XLSX_CONTENT_TYPE,
     _apply_colors,
@@ -704,7 +708,9 @@ def _generate_internal_workbook(
     remark_cols: dict = {}
     cost_blocks: dict = {}
     cost_skipped: dict = {}
+    merged_skipped_by_sheet: dict = {}
     formulas_written = 0
+    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -737,6 +743,12 @@ def _generate_internal_workbook(
             order_by="excel_row asc",
         )
 
+        # Merged items exactly as the client download treats them (ADR-0051): the same split,
+        # and a rate stored on a merged row left out and counted.
+        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
+        pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
+        if merged_skipped:
+            merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
@@ -783,7 +795,8 @@ def _generate_internal_workbook(
     # expectation is `before + exactly the number we wrote`, and every other term stays
     # untouched. Asserting nothing about formulas instead would have thrown away the guard's
     # main job to make room for its one legitimate exception.
-    expected = {**before, "formulas": before["formulas"] + formulas_written}
+    expected = {**before, "formulas": before["formulas"] + formulas_written,
+                "merges": before["merges"] - merges_split}
 
     saved = src_path + ".bcs.xlsx"
     try:
@@ -809,6 +822,7 @@ def _generate_internal_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
+        "merged_row_values_skipped": merged_skipped_by_sheet,
         "remark_columns": remark_cols,
         "cost_blocks": cost_blocks,
         "cost_skipped": cost_skipped,
