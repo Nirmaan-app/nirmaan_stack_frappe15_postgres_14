@@ -857,6 +857,13 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  * paste, cut, fill, the menu, undo/redo, the rate helper) reaches this predicate, and the server's
  * save gate refuses the same rows.
  */
+export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
+  if (isMergedRow(row)) return false;
+  if (override) return true;
+  if (row.node_type === "Line Item") return true;
+  return row.node_type === "Preamble" && isRowQtyBearing(row);
+}
+
 /**
  * Can this row's BCS cost boxes take a value? (#1781) A merged row's cost belongs to its merge's
  * top row (the server's `save_row_bcs_rates` refuses it). Otherwise the WHOLE gate is
@@ -867,13 +874,6 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  */
 export function isBcsWritableRow(row: PricedRow, canSave: boolean): boolean {
   return canSave && !isMergedRow(row);
-}
-
-export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
-  if (isMergedRow(row)) return false;
-  if (override) return true;
-  if (row.node_type === "Line Item") return true;
-  return row.node_type === "Preamble" && isRowQtyBearing(row);
 }
 
 /**
@@ -5521,7 +5521,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     // read-only cell). preventDefault stops the cell's native button/Enter side effects.
     if (
       activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark &&
-      !isMergedRow(rows[activeCell.rowIndex] ?? {})
+      rows[activeCell.rowIndex] && !isMergedRow(rows[activeCell.rowIndex])
     ) {
       e.preventDefault();
       // V2: open by the row's DURABLE excel row (the active cell is a mounted array index -> resolve).
