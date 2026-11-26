@@ -73,6 +73,12 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row. *Avoid*: merged group, merged block.
 
+- **Merged-row lock** — a merged row's rate cannot be entered in the pricing editor, by any path and even under **Price any row**: its rate belongs to its top row. A merged row is never a **priceable line**. *Avoid*: merged-row block, read-only row (a whole sheet can be read-only for other reasons).
+
+- **Priceable line** — a committed row the pricing editor expects a rate on: a Line Item or Preamble with a quantity in at least one area that has a rate column, and not a merged row. The priced count, the needs-rate flags, the unpriced view and the Summary are taken over priceable lines. *Avoid*: rate-editable row (a wider set: every Line Item can take a rate, and **Price any row** opens more).
+
+- **Price any row** — the per-sheet override that lets a rate be typed on a row whose type or quantity would not otherwise take one. It never opens a row past the formula gate, the category gate or the **merged-row lock**. *Avoid*: priceability override (in prose).
+
 - **Area structure** — the mapping of a spreadsheet column to the project area it measures (e.g. column G → "7th floor / T-1"). It is carried by the sheet's *area names* (Section 2) + *column→area mapping* (Section 3), authored by the reviewer. It is **separate** from the header declaration: it is never auto-derived from the area-tier rows.
 
 - **Excluded rows (manual)** — rows the reviewer explicitly removes from the data region *in addition to* the header row, expressed as a list of **skip definitions**. Each skip definition is either a **single row** (one row number) or a **row range** (a start row + an end row, inclusive). This is the primary tool for the two cases the single header row can't cover: extra header tiers *below* the header row (rate splits, area tiers), and a column-header that *repeats mid-sheet* or a stray banner between data rows. They exclude *by position* (not by classification), anywhere in the sheet.
