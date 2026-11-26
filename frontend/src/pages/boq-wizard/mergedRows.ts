@@ -35,3 +35,28 @@ export function shownCellValue(
 ): unknown {
   return row.merged_into_row && QTY_FIELDS.has(d.value_field) ? undefined : val;
 }
+
+/** The pricing editor's lock text for a merged row (its gutter tooltip), or null for any other row. */
+export function mergedRowLock(row: { merged_into_row?: number | null }): string | null {
+  const top = row.merged_into_row;
+  if (!top) return null;
+  return `Merged with row ${top} in the client's file. Price it on row ${top}.`;
+}
+
+const PRICING_FIGURE_FIELDS = new Set([
+  "qty_total", "qty_by_area",
+  "rate_supply", "rate_install", "rate_combined", "rate_by_area",
+  "amount_supply", "amount_install", "amount_total", "amount_by_area",
+]);
+
+/**
+ * The value a pricing-editor cell shows. A merged row's quantity, rate and amount show blank, not 0:
+ * its figures belong to its merge's top row. Every other cell shows `val` unchanged.
+ */
+export function shownPricingValue(
+  row: { merged_into_row?: number | null },
+  d: { value_field: string },
+  val: unknown,
+): unknown {
+  return row.merged_into_row && PRICING_FIGURE_FIELDS.has(d.value_field) ? undefined : val;
+}

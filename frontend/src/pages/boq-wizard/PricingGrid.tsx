@@ -62,7 +62,7 @@ import {
   type SetStateAction,
 } from "react";
 import { debounce, type DebouncedFunc } from "lodash";
-import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox } from "lucide-react";
+import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -92,6 +92,7 @@ import {
 } from "./reviewRender";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
+import { mergedRowLock, shownPricingValue } from "./mergedRows";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
 import {
@@ -3092,6 +3093,9 @@ const PricingGridRow = memo(function PricingGridRow({
         .filter(Boolean)
         .join("; ") || undefined
     : undefined;
+  // Spec #1773: a merged row's lock (gutter icon + tooltip + grey row tint). Its rate is locked by
+  // isRateEditableRow; this only shows why.
+  const mergedLock = mergedRowLock(row);
 
   return (
     <tr
@@ -3115,7 +3119,9 @@ const PricingGridRow = memo(function PricingGridRow({
           ? "bg-blue-100 dark:bg-blue-900/40"
           : isCurrentHit
             ? "bg-yellow-100 dark:bg-yellow-900/40"
-            : "hover:bg-muted/30",
+            : mergedLock
+              ? "bg-muted/60 text-muted-foreground"
+              : "hover:bg-muted/30",
       )}
       // Frozen-left Slice 1: the captured row height (both panes share it -> aligned). undefined
       // when not frozen -> no attribute -> natural height (byte-for-byte). data-rowidx tags the
@@ -3138,7 +3144,7 @@ const PricingGridRow = memo(function PricingGridRow({
       <td
         {...tdFocusProps(0)}
         data-colkey="a0"
-        title={hasFlag ? flagTitle : undefined}
+        title={mergedLock ?? (hasFlag ? flagTitle : undefined)}
         className={cn(
           "relative px-2 py-1.5 text-muted-foreground align-top border-r border-border tabular-nums",
           flagCritical && "border-l-4 border-l-rose-500 dark:border-l-rose-600",
@@ -3175,6 +3181,13 @@ const PricingGridRow = memo(function PricingGridRow({
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-amber-600 dark:text-amber-400",
               )}
+            />
+          )}
+          {mergedLock && (
+            <Lock
+              role="img"
+              aria-label={mergedLock}
+              className="h-3 w-3 shrink-0 text-muted-foreground"
             />
           )}
           {row.source_row_number}
@@ -3619,6 +3632,21 @@ const PricingGridRow = memo(function PricingGridRow({
                   grid's rate-editable condition (onSaveRate && formulasComplete && categoryGateOpen &&
                   isRateDescriptor && isRateEditableRow), so the mark shares it exactly. */}
               {pendingRateMark(pendingLabel, value)}
+            </td>
+          );
+        }
+
+        // ── Spec #1773: a merged row's quantity, rate and amount cells show BLANK (its figures belong
+        //    to its merge's top row). Reached only read-only: isRateEditableRow refused the rate above. ──
+        if (mergedLock && shownPricingValue(row, d, 0) === undefined) {
+          return (
+            <td
+              key={d.col}
+              {...tdFocusProps(colIndex)}
+              data-colkey={columnWidthKey("descriptor", d.col)}
+              className={cn("group relative px-2 py-1.5 align-top", colorBorderClass, cellNavClass(colIndex))}
+            >
+              {colorPicker}
             </td>
           );
         }
