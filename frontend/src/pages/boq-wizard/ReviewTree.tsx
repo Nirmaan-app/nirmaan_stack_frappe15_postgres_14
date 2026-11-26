@@ -78,7 +78,7 @@
  */
 import { useMemo, useRef, useEffect, useState, useCallback, Fragment } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, SlidersHorizontal, Info, MessageSquare, Search, X, Filter, CheckCircle2, AlertTriangle, AlertOctagon, MoreHorizontal, GitCompareArrows, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, SlidersHorizontal, Info, MessageSquare, Search, X, Filter, CheckCircle2, AlertTriangle, AlertOctagon, MoreHorizontal, GitCompareArrows, Trash2, Merge } from "lucide-react";
 import { useFrappePostCall } from "frappe-react-sdk";
 import { cn } from "@/lib/utils";
 import { getFrappeError } from "@/utils/frappeErrors";
@@ -179,6 +179,7 @@ import {
   descriptionCellValue,
   sheetHasDescriptionParts,
 } from "./reviewRender";
+import { mergedRowLabel, mergedRowTitle } from "./mergedRows";
 // A2-D1 (decision D5): isolated per-row per-area qty cells with LOCAL draft state so the
 // multi-area "Total Quantity" cell live-sums as the user types, WITHOUT re-rendering the
 // (non-memoized) whole tree on a keystroke. See AreaQtyCells.tsx for the alignment contract.
@@ -270,11 +271,24 @@ const VISIBILITY_HOP_CAP = 60; // max ancestor chain length for isVisible check
 // no drifting copy -- the A10 compat mechanism). Extra fan-out columns render a simpler
 // span (no indent, no fallback) inline at the call site.
 function DescriptionCellInner(
-  { text, isPreamble, isLineItem, depth }:
-    { text: string; isPreamble: boolean; isLineItem: boolean; depth: number },
+  { text, isPreamble, isLineItem, depth, mergedLabel, mergedTitle }:
+    {
+      text: string; isPreamble: boolean; isLineItem: boolean; depth: number;
+      /** Spec #1773 (DRAFT, awaiting owner approval): "Merged into row N" on a merged row. */
+      mergedLabel?: string | null; mergedTitle?: string | null;
+    },
 ) {
   return (
     <div style={{ paddingLeft: `${depth * INDENT_PX}px` }}>
+      {mergedLabel && (
+        <span
+          title={mergedTitle ?? undefined}
+          className="mr-1.5 inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-medium leading-none text-slate-600 dark:text-slate-300 whitespace-nowrap not-italic align-middle"
+        >
+          <Merge className="h-3 w-3" aria-hidden />
+          {mergedLabel}
+        </span>
+      )}
       <span className={cn(
         "leading-snug break-words min-w-0",
         isPreamble && "font-medium text-foreground",
@@ -2817,6 +2831,8 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                                 isPreamble={isPreamble}
                                 isLineItem={isLineItem}
                                 depth={depth}
+                                mergedLabel={mergedRowLabel(row)}
+                                mergedTitle={mergedRowTitle(row)}
                               />
                             </td>
                           );
@@ -2840,6 +2856,8 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                             isPreamble={isPreamble}
                             isLineItem={isLineItem}
                             depth={depth}
+                            mergedLabel={mergedRowLabel(row)}
+                            mergedTitle={mergedRowTitle(row)}
                           />
                         </td>
                       )}
