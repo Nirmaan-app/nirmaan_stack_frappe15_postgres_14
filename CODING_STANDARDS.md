@@ -305,7 +305,9 @@ effects, `dd-MMM-yyyy` dates, realtime event naming, role checks, F1–F5, vites
   failure are in root `CLAUDE.md` § Commands.
 - **Known failing tests:** these fail on `master` for a reason unrelated to recent work. A red run that shows
   only these is not caused by your change. Remove an entry once its issue fixes it.
-  - None at present.
+  - `nirmaan_stack.api.boq.test_piping_v34` (`test_live_04…`), `nirmaan_stack.api.boq.test_vrf_v64` (`test_07…`)
+    and `nirmaan_stack.api.boq.test_rate_master` (`test_sv_01…`): they assert the live HVAC catalogue after the v79
+    load, so they fail on any env whose backup predates it (#1785).
 
 **A test removes every record it creates, and its clean-up must survive a poisoned transaction:** these suites
 run against the live site database, so a stranded row is permanent dev data. The trap is not a missing
