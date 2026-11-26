@@ -93,6 +93,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
 import { isBlankMergedFigure, isMergedRow, mergedRowLockText } from "./mergedRows";
+import { MergedRowPill } from "./MergedRowPill";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
 import {
@@ -2626,7 +2627,7 @@ function RowChevron({ rowIndex }: { rowIndex: number }) {
 // stays byte-identical (one source, no drifting copy -- the A10 compat mechanism). The extra
 // fan-out columns render a simpler span (no indent, no chevron, no fallback) inline.
 function DescriptionAnchorInner({
-  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem,
+  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem, merged,
 }: {
   text: string | null;
   depth: number;
@@ -2638,6 +2639,8 @@ function DescriptionAnchorInner({
   rowIndex: number;
   isPreamble: boolean;
   isLineItem: boolean;
+  /** Spec #1773: the row's top row when it is a merged row (0 / null on any other row). */
+  merged?: number | null;
 }) {
   // ONE description span, whether or not a section line sits above it -- a second copy would drift
   // (this is the shared inner precisely so the legacy anchor and the MC-5 fan-out cannot).
@@ -2667,6 +2670,7 @@ function DescriptionAnchorInner({
       className="flex items-start gap-1 min-w-0"
     >
       <RowChevron rowIndex={rowIndex} />
+      <MergedRowPill row={{ merged_into_row: merged }} />
       {/* BCS-S4 rendered an optional SECTION line above the description here, for the flat margin
           view's benefit -- a flat list has no position left to show a row's section with. The view
           is gone (owner ruling 2026-08-07, replaced by filtering in place), and with it the only
@@ -3291,6 +3295,7 @@ const PricingGridRow = memo(function PricingGridRow({
                     rowIndex={row.row_index}
                     isPreamble={isPreamble}
                     isLineItem={isLineItem}
+                    merged={row.merged_into_row}
                   />
                 ) : (
                   <div
@@ -3334,6 +3339,7 @@ const PricingGridRow = memo(function PricingGridRow({
               rowIndex={row.row_index}
               isPreamble={isPreamble}
               isLineItem={isLineItem}
+              merged={row.merged_into_row}
             />
           </td>
         )}
