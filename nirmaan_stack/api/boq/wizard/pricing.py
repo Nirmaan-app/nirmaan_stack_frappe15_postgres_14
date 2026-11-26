@@ -742,12 +742,16 @@ def _node_priceable_without_override(node_type, node_name, qty) -> bool:
     return False
 
 
-def _guard_not_merged_row(node_name) -> None:
-    """Refuse a rate on a merged row (spec #1773), naming the top row that carries its rate."""
+def _guard_not_merged_row(node_name, do_it="Price it") -> None:
+    """Refuse a per-row input on a merged row (spec #1773), naming the top row that carries its
+    figures. `do_it` says what to do on the top row instead (a rate by default; #1781 passes the
+    BCS cost, remark, colour, Looks OK and document-vs-formula wording). Every per-row save calls
+    it AFTER the deliberate-lock guard and BEFORE the single-editor lock (reject-mutates-nothing);
+    a clear is refused too, so nothing a merged row shows can be changed from it."""
     top = node_merged_into_row(node_name)
     if top:
         frappe.throw(
-            f"This row is merged with row {top} in the client's file. Price it on row {top}.",
+            f"This row is merged with row {top} in the client's file. {do_it} on row {top}.",
             title="Merged row",
         )
 
@@ -1085,11 +1089,13 @@ def save_row_remark(
 
     # The committed ROW must exist (row-level check; node_type ignored -- a remark is
     # allowed on any row, no priceability gate).
-    _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
 
     # DELIBERATE LOCK GUARD -- after the row resolve, before the lock acquire / freeze+insert
     # (reject-mutates-nothing). A locked sheet rejects remarks too.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # MERGED-ROW GATE (#1781) -- a merged row's inputs belong to its merge's top row.
+    _guard_not_merged_row(node["name"], "Write its remark")
 
     # Single-editor lock -- AFTER the row-resolve, BEFORE the freeze/insert (a rejected
     # write mutates nothing). Holder = session user; shares this request's transaction.
@@ -1201,11 +1207,13 @@ def save_cell_color(
 
     # The committed cell's ROW must exist (NO priceability gate -- color is allowed
     # anywhere). _resolve_committed_cell is row-level (keys on source_row_number).
-    _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
 
     # DELIBERATE LOCK GUARD -- after the row resolve, before the lock acquire / freeze+insert
     # (reject-mutates-nothing). A locked sheet rejects color writes too.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # MERGED-ROW GATE (#1781) -- a merged row's inputs belong to its merge's top row.
+    _guard_not_merged_row(node["name"], "Colour it")
 
     # Single-editor lock -- AFTER the resolve, BEFORE the freeze/insert.
     acquire_or_refresh(
@@ -1450,11 +1458,13 @@ def save_cell_dismissal(
 
     # The committed ROW must exist (row-level check; node_type ignored -- a dismissal is
     # allowed on any row, no priceability gate).
-    _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
 
     # DELIBERATE LOCK GUARD -- after the row resolve, before the lock acquire / freeze+insert
     # (reject-mutates-nothing). A locked sheet rejects dismissals too.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # MERGED-ROW GATE (#1781) -- a merged row's inputs belong to its merge's top row.
+    _guard_not_merged_row(node["name"], "Mark it Looks OK")
 
     # Single-editor lock -- AFTER the row-resolve, BEFORE the freeze/insert (a rejected write
     # mutates nothing). Holder = session user; shares this request's transaction.
@@ -1787,11 +1797,13 @@ def save_cell_reconciliation_choice(
 
     # The committed ROW must exist (row-level check; node_type ignored -- a choice is about an
     # amount cell, no priceability gate). Mirrors save_cell_color.
-    _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
 
     # DELIBERATE LOCK GUARD -- after the row resolve, before the lock acquire / freeze+insert
     # (reject-mutates-nothing). A locked sheet rejects reconciliation choices too.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # MERGED-ROW GATE (#1781) -- a merged row's inputs belong to its merge's top row.
+    _guard_not_merged_row(node["name"], "Choose document or formula")
 
     # Single-editor lock -- AFTER the row-resolve, BEFORE the freeze/insert (a rejected write
     # mutates nothing). Holder = session user; shares this request's transaction.
