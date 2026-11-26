@@ -15,7 +15,7 @@ from unittest.mock import patch
 import frappe
 import openpyxl
 from frappe.tests.utils import FrappeTestCase
-from openpyxl.styles import Border, Side
+from openpyxl.styles import Border, PatternFill, Side
 
 from nirmaan_stack.api.boq.wizard import commit_pipeline, export_merges, export_writeback
 from nirmaan_stack.api.boq.wizard.export_writeback import _generate_priced_workbook
@@ -229,6 +229,23 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         # bottom. After the split each cell still draws exactly that part of the box.
         self.assertEqual(sides(ws["E10"]), ("thin", "thin", None, None))
         self.assertEqual(sides(ws["E11"]), ("thin", "thin", None, "thin"))
+
+    def test_a_split_cell_keeps_the_merges_fill(self):
+        # Owner, 2026-11-27: a filled merge looks the same after the split, so the rows below
+        # its top come back with the top cell's fill.
+        def fill_the_qty_merge(ws):
+            ws["D9"].fill = PatternFill(fill_type="solid", fgColor="FFEB9C")
+
+        path = self._edited_copy(fill_the_qty_merge)
+        try:
+            _, ws = self._export(path)
+        finally:
+            os.unlink(path)
+        for coord in ("D9", "D10", "D11"):
+            with self.subTest(cell=coord):
+                self.assertEqual(ws[coord].fill.fill_type, "solid")
+                self.assertIn("FFEB9C", ws[coord].fill.fgColor.rgb)
+        self.assertIsNone(ws["C10"].fill.fill_type, "an unfilled merge stays unfilled")
 
     def test_a_sheet_not_being_downloaded_keeps_its_merges(self):
         def add_other_sheet(ws):

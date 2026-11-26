@@ -27,7 +27,9 @@ from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_parser.orchestrator import MERGE_ROLE_ROLES
 
 # The look a split cell keeps, copied off the covered cell before the unmerge replaces it with a
-# fresh unstyled cell. openpyxl holds a covered cell's border (the merge's edges) and no fill.
+# fresh unstyled cell. openpyxl holds a covered cell's border (the merge's edges) but drops its
+# fill on load, so the fill comes from the merge's top cell, whose fill Excel drew over the whole
+# merge (owner, 2026-11-27).
 _KEPT_STYLE_ATTRS = ("border", "number_format", "alignment", "font")
 
 
@@ -63,9 +65,9 @@ def _merge_role_column_indexes(column_role_map: dict) -> set[int]:
 def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
     """Unmerge every vertical merge below `header_row` on `ws` whose columns overlap a unit / qty /
     rate / amount column of the committed `column_role_map`, keeping each covered cell's border,
-    number format, alignment and font. Every other merge (one row tall, over other columns only,
-    or starting in the header rows) is left. Returns the number of ranges split, which the
-    fidelity check subtracts from its merge count."""
+    number format, alignment and font, and giving it the top cell's fill. Every other merge (one
+    row tall, over other columns only, or starting in the header rows) is left. Returns the number
+    of ranges split, which the fidelity check subtracts from its merge count."""
     role_cols = _merge_role_column_indexes(column_role_map)
     targets = [
         mcr for mcr in ws.merged_cells.ranges
@@ -73,8 +75,10 @@ def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
         and any(mcr.min_col <= c <= mcr.max_col for c in role_cols)
     ]
     for mcr in targets:
+        top_fill = copy.copy(ws.cell(mcr.min_row, mcr.min_col).fill)
         covered = [
-            (row, col, {a: copy.copy(getattr(ws.cell(row, col), a)) for a in _KEPT_STYLE_ATTRS})
+            (row, col, {**{a: copy.copy(getattr(ws.cell(row, col), a)) for a in _KEPT_STYLE_ATTRS},
+                        "fill": top_fill})
             for row, col in mcr.cells
             if (row, col) != (mcr.min_row, mcr.min_col)
         ]

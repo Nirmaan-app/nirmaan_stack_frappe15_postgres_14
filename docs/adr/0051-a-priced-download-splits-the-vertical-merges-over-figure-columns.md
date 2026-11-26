@@ -1,6 +1,6 @@
 # ADR 0051 — A priced download splits the vertical merges over unit, qty, rate and amount columns
 
-**Status:** Proposed · 2026-11-26 (spec #1773, ticket #1776; built on branch box/s1773-export) · makes the one
+**Status:** Accepted (owner, 2026-11-27) · 2026-11-26 (spec #1773, ticket #1776; built on branch box/s1773-export) · makes the one
 exception to the client priced workbook's founding rule ("NEVER writes amounts, formulas, or structure")
 
 The client priced workbook (`api/boq/wizard/export_writeback.py`) is a copy of the client's own file with our rates
@@ -18,7 +18,8 @@ We decided:
    every merge on a sheet that is not being downloaded. The helper is `export_merges.split_role_column_merges`,
    kept outside the client module so the internal download can import it (#1782 wires that one in).
 2. **Each split cell keeps its look:** its border, number format, alignment and font are copied off the covered
-   cell before the unmerge, which otherwise replaces it with an unstyled cell.
+   cell before the unmerge, which otherwise replaces it with an unstyled cell, and it takes the merge's top cell's
+   fill, because Excel drew that fill over the whole merge (owner, 2026-11-27).
 3. **Rates land on top rows only.** A rate still stored on a merged row is never written; the response counts it
    per sheet (`merged_row_values_skipped`). Which rows are merged is the committed nodes' `merged_into_row`, read
    through `persist.merged_into_row_by_node`, never re-read from the workbook, and the rate's Excel row decides,
@@ -39,5 +40,5 @@ We decided:
 - The client's merged figure cells come back split. Excel draws the merge's outer border on each piece, so the box
   looks the same.
 - openpyxl drops a covered cell's own style on load and keeps only the merge's edge borders, so a split cell gets
-  those borders and the default number format, alignment, font **and no fill**. A merge whose top cell is filled
-  shows the fill on its top row only after the split (open question to the owner, #1776 report).
+  those borders, the top cell's fill, and the default number format, alignment and font. The last three show
+  nothing on a split cell, which holds no value.
