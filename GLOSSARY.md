@@ -71,7 +71,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Merged row** — a row in the data region that sits below the top of a **vertical** merge (two or more rows) the client's workbook draws over the row's Unit, Qty (single or per area), Rate or Amount cell. It belongs to that merge's **top row**, the row that carries the item's Unit and Qty; the merged row carries no Qty, Rate or Amount of its own, but keeps its own Description and Sl No. The client's merges alone decide it: no reviewer marks or unmarks one. A merge over only Description or Sl No, a one-row merge across columns (Rate and Amount, say), and a merge in the header rows make no merged row. *Avoid*: covered row, child row, continuation row (a *child* is a hierarchy term). (Owner, 2026-11-26; spec #1773.)
 
-- **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row. *Avoid*: merged group, merged block.
+- **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row: rate suggestions and historical matching read, offer and target the top row only, and a suggestion run that names a merged row is refused. *Avoid*: merged group, merged block.
 
 - **Area structure** — the mapping of a spreadsheet column to the project area it measures (e.g. column G → "7th floor / T-1"). It is carried by the sheet's *area names* (Section 2) + *column→area mapping* (Section 3), authored by the reviewer. It is **separate** from the header declaration: it is never auto-derived from the area-tier rows.
 
@@ -795,7 +795,7 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 
 ## Historical matching
 
-- **Match pool** — the priced rows of earlier BoQs that historical matching may offer a row, with the index that finds
+- **Match pool** — the priced rows (never a *merged row*) of earlier BoQs that historical matching may offer a row, with the index that finds
   them; built from the live data by a background operation and kept as one file, never in the database. *Avoid*:
   bench pool (that one is the H2 bench's own copy), cache. (DEV2-B2.)
 
