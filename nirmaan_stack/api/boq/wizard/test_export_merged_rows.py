@@ -247,6 +247,21 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
                 self.assertIn("FFEB9C", ws[coord].fill.fgColor.rgb)
         self.assertIsNone(ws["C10"].fill.fill_type, "an unfilled merge stays unfilled")
 
+    def test_a_split_cell_keeps_the_merges_number_format(self):
+        # A rate the client later types into a split cell shows as the merge did.
+        def format_the_rate_merge(ws):
+            ws["E9"].number_format = "#,##0.00"
+
+        path = self._edited_copy(format_the_rate_merge)
+        try:
+            _, ws = self._export(path)
+        finally:
+            os.unlink(path)
+        for coord in ("E10", "E11"):
+            with self.subTest(cell=coord):
+                self.assertEqual(ws[coord].number_format, "#,##0.00")
+        self.assertEqual(ws["D10"].number_format, "General", "an unformatted merge stays General")
+
     def test_a_sheet_not_being_downloaded_keeps_its_merges(self):
         def add_other_sheet(ws):
             other = ws.parent.create_sheet("Other")

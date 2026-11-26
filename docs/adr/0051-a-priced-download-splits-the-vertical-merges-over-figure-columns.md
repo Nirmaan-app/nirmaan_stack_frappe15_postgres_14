@@ -1,6 +1,6 @@
 # ADR 0051 — A priced download splits the vertical merges over unit, qty, rate and amount columns
 
-**Status:** Accepted (owner, 2026-11-27) · 2026-11-26 (spec #1773, ticket #1776; built on branch box/s1773-export) · makes the one
+**Status:** Accepted · 2026-11-27 (owner ruling on #1776) · built 2026-11-26 (box/s1773-export; spec #1773) · makes the one
 exception to the client priced workbook's founding rule ("NEVER writes amounts, formulas, or structure")
 
 The client priced workbook (`api/boq/wizard/export_writeback.py`) is a copy of the client's own file with our rates
@@ -17,9 +17,9 @@ We decided:
    title and header-row merges, single-row merges such as Rate-and-Amount across, Description-only merges, and
    every merge on a sheet that is not being downloaded. The helper is `export_merges.split_role_column_merges`,
    kept outside the client module so the internal download can import it (#1782 wires that one in).
-2. **Each split cell keeps its look:** its border, number format, alignment and font are copied off the covered
-   cell before the unmerge, which otherwise replaces it with an unstyled cell, and it takes the merge's top cell's
-   fill, because Excel drew that fill over the whole merge (owner, 2026-11-27).
+2. **Each split cell keeps its look:** it keeps its own border (the merge's edges) and takes the merge's top cell's
+   fill, number format, alignment and font, because Excel drew the top cell's style over the whole merge (owner,
+   2026-11-27, for fill). The unmerge otherwise leaves an unstyled cell.
 3. **Rates land on top rows only.** A rate still stored on a merged row is never written; the response counts it
    per sheet (`merged_row_values_skipped`). Which rows are merged is the committed nodes' `merged_into_row`, read
    through `persist.merged_into_row_by_node`, never re-read from the workbook, and the rate's Excel row decides,
@@ -39,6 +39,6 @@ We decided:
 
 - The client's merged figure cells come back split. Excel draws the merge's outer border on each piece, so the box
   looks the same.
-- openpyxl drops a covered cell's own style on load and keeps only the merge's edge borders, so a split cell gets
-  those borders, the top cell's fill, and the default number format, alignment and font. The last three show
-  nothing on a split cell, which holds no value.
+- openpyxl drops a covered cell's own style on load and keeps only the merge's edge borders, so everything but the
+  border is read off the top cell. A rate the client later types into a split cell shows in the merge's format.
+- A priced top cell gets the teal "we wrote a rate here" fill, while the split cells below keep the client's fill.

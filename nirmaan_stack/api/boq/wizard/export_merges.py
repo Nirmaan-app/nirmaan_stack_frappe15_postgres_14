@@ -26,11 +26,11 @@ from openpyxl.utils import column_index_from_string
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_parser.orchestrator import MERGE_ROLE_ROLES
 
-# The look a split cell keeps, copied off the covered cell before the unmerge replaces it with a
-# fresh unstyled cell. openpyxl holds a covered cell's border (the merge's edges) but drops its
-# fill on load, so the fill comes from the merge's top cell, whose fill Excel drew over the whole
-# merge (owner, 2026-11-27).
-_KEPT_STYLE_ATTRS = ("border", "number_format", "alignment", "font")
+# The look a split cell keeps. openpyxl drops a covered cell's own style when it loads the file
+# and keeps only its border (the merge's edges), so the border is read off the covered cell and
+# the rest off the merge's top cell, whose style Excel drew over the whole merge (owner,
+# 2026-11-27: fill; #1776: number format).
+_TOP_CELL_STYLE_ATTRS = ("fill", "number_format", "alignment", "font")
 
 
 def merged_excel_rows(boq_sheet: str) -> set[int]:
@@ -64,10 +64,10 @@ def _merge_role_column_indexes(column_role_map: dict) -> set[int]:
 
 def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
     """Unmerge every vertical merge below `header_row` on `ws` whose columns overlap a unit / qty /
-    rate / amount column of the committed `column_role_map`, keeping each covered cell's border,
-    number format, alignment and font, and giving it the top cell's fill. Every other merge (one
-    row tall, over other columns only, or starting in the header rows) is left. Returns the number
-    of ranges split, which the fidelity check subtracts from its merge count."""
+    rate / amount column of the committed `column_role_map`. Each split cell keeps its border and
+    takes the top cell's fill, number format, alignment and font. Every other merge (one row tall,
+    over other columns only, or starting in the header rows) is left. Returns the number of ranges
+    split, which the fidelity check subtracts from its merge count."""
     role_cols = _merge_role_column_indexes(column_role_map)
     targets = [
         mcr for mcr in ws.merged_cells.ranges
@@ -75,16 +75,17 @@ def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
         and any(mcr.min_col <= c <= mcr.max_col for c in role_cols)
     ]
     for mcr in targets:
-        top_fill = copy.copy(ws.cell(mcr.min_row, mcr.min_col).fill)
-        covered = [
-            (row, col, {**{a: copy.copy(getattr(ws.cell(row, col), a)) for a in _KEPT_STYLE_ATTRS},
-                        "fill": top_fill})
+        top = ws.cell(mcr.min_row, mcr.min_col)
+        top_style = {a: copy.copy(getattr(top, a)) for a in _TOP_CELL_STYLE_ATTRS}
+        borders = {
+            (row, col): copy.copy(ws.cell(row, col).border)
             for row, col in mcr.cells
             if (row, col) != (mcr.min_row, mcr.min_col)
-        ]
+        }
         ws.unmerge_cells(mcr.coord)
-        for row, col, look in covered:
+        for (row, col), border in borders.items():
             cell = ws.cell(row, col)
-            for attr, value in look.items():
+            cell.border = border
+            for attr, value in top_style.items():
                 setattr(cell, attr, value)
     return len(targets)
