@@ -13,8 +13,8 @@ import { MergedRowPill } from "./MergedRowPill";
 describe("MergedRowPill", () => {
   let container: HTMLDivElement;
   let root: Root;
-  const render = (row: { merged_into_row?: number | null }) =>
-    act(() => root.render(<MergedRowPill row={row} />));
+  const render = (mergedIntoRow?: number | null) =>
+    act(() => root.render(<MergedRowPill mergedIntoRow={mergedIntoRow} />));
 
   beforeEach(() => {
     container = document.createElement("div");
@@ -27,15 +27,15 @@ describe("MergedRowPill", () => {
   });
 
   it("shows 'Merged into row N' on a merged row, with the hover text too", () => {
-    render({ merged_into_row: 9 });
+    render(9);
     expect(container.textContent).toBe("Merged into row 9");
     expect(container.querySelector("[title]")?.getAttribute("title")).toContain("merged with row 9");
   });
 
   it("shows nothing on any other row", () => {
-    render({ merged_into_row: 0 });
+    render(0);
     expect(container.innerHTML).toBe("");
-    render({});
+    render(undefined);
     expect(container.innerHTML).toBe("");
   });
 });

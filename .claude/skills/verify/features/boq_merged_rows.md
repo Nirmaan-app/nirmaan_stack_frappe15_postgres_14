@@ -7,8 +7,9 @@ own quantity, rate and amount.
 
 In the pricing editor (#1775) a merged row's rate is locked by every path, even under `Price any row`: the row shows a
 lock in its Excel-row cell (hover text `Merged with row N in the client's file. Price it on row N.`), a grey tint, the
-same `Merged into row N` pill, and blank Qty, Rate and Amount; it has no rate box, a paste onto it is skipped, and the
-server refuses a rate saved on it.
+same `Merged into row N` pill, and blank Qty, Rate and Amount; it has no rate box and a paste onto it is skipped. The
+server also refuses a rate saved on it; that is proven by `api/boq/wizard/test_merged_rows_pricing.py`, not by this
+walk (the screen never lets a save reach it).
 
 ## Sub-features
 
@@ -39,8 +40,8 @@ formula and categories, so the top rows can be priced), both from the shared fix
 Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> --boq <review BOQ> --pricing-boq
 <pricing BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a blank Total and Block A quantity
 on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the pricing editor it asserts the lock,
-hover text, tint, pill, blank figures and no rate box on those rows and none of it on rows 7, 9, 15 and 17, then
-`Price any row` and the refused paste. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`) and
+hover text, tint, pill, blank figures and no rate box on those rows and no lock, tint or pill on every other row
+from 5 to 17 (each item row with a rate box), then `Price any row` and the refused paste of row 7's 100000. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`) and
 `BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`). It exits 1 on a miss.
 
 ## Gotchas

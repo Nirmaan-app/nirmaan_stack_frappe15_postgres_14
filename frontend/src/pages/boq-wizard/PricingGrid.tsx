@@ -2627,7 +2627,7 @@ function RowChevron({ rowIndex }: { rowIndex: number }) {
 // stays byte-identical (one source, no drifting copy -- the A10 compat mechanism). The extra
 // fan-out columns render a simpler span (no indent, no chevron, no fallback) inline.
 function DescriptionAnchorInner({
-  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem, merged,
+  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem, mergedIntoRow,
 }: {
   text: string | null;
   depth: number;
@@ -2640,7 +2640,7 @@ function DescriptionAnchorInner({
   isPreamble: boolean;
   isLineItem: boolean;
   /** Spec #1773: the row's top row when it is a merged row (0 / null on any other row). */
-  merged?: number | null;
+  mergedIntoRow?: number | null;
 }) {
   // ONE description span, whether or not a section line sits above it -- a second copy would drift
   // (this is the shared inner precisely so the legacy anchor and the MC-5 fan-out cannot).
@@ -2677,9 +2677,9 @@ function DescriptionAnchorInner({
           every sheet in the product was already getting. */}
       {/* Spec #1773: a merged row's pill flows INLINE before the text (one block, as on the review
           screen), so the description keeps the cell's width instead of wrapping beside it. */}
-      {merged ? (
+      {mergedIntoRow ? (
         <span className="min-w-0">
-          <MergedRowPill row={{ merged_into_row: merged }} />
+          <MergedRowPill mergedIntoRow={mergedIntoRow} />
           {description}
         </span>
       ) : (
@@ -3303,7 +3303,7 @@ const PricingGridRow = memo(function PricingGridRow({
                     rowIndex={row.row_index}
                     isPreamble={isPreamble}
                     isLineItem={isLineItem}
-                    merged={row.merged_into_row}
+                    mergedIntoRow={row.merged_into_row}
                   />
                 ) : (
                   <div
@@ -3347,7 +3347,7 @@ const PricingGridRow = memo(function PricingGridRow({
               rowIndex={row.row_index}
               isPreamble={isPreamble}
               isLineItem={isLineItem}
-              merged={row.merged_into_row}
+              mergedIntoRow={row.merged_into_row}
             />
           </td>
         )}

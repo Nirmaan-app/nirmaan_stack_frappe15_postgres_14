@@ -2,13 +2,18 @@ import { Merge } from "lucide-react";
 
 import { mergedRowBadge } from "./mergedRows";
 
+interface MergedRowPillProps {
+  /** The top row this row is merged into (`merged_into_row`); 0, null or absent = not a merged row. */
+  mergedIntoRow?: number | null;
+}
+
 /**
  * Spec #1773: the grey "Merged into row N" pill at the start of a merged row's Description cell, with
  * its hover text. One component for the review screen and the pricing editor, so the reason shows
  * the same way on both, and without a hover (touch screens have none). Renders nothing on any other row.
  */
-export function MergedRowPill({ row }: { row: { merged_into_row?: number | null } }) {
-  const badge = mergedRowBadge(row);
+export function MergedRowPill({ mergedIntoRow }: MergedRowPillProps) {
+  const badge = mergedRowBadge({ merged_into_row: mergedIntoRow });
   if (!badge) return null;
   return (
     <span

@@ -272,16 +272,16 @@ const VISIBILITY_HOP_CAP = 60; // max ancestor chain length for isVisible check
 // no drifting copy -- the A10 compat mechanism). Extra fan-out columns render a simpler
 // span (no indent, no fallback) inline at the call site.
 function DescriptionCellInner(
-  { text, isPreamble, isLineItem, depth, merged }:
+  { text, isPreamble, isLineItem, depth, mergedIntoRow }:
     {
       text: string; isPreamble: boolean; isLineItem: boolean; depth: number;
       /** Spec #1773: the row's top row when it is a merged row (0 / null on any other row). */
-      merged?: number | null;
+      mergedIntoRow?: number | null;
     },
 ) {
   return (
     <div style={{ paddingLeft: `${depth * INDENT_PX}px` }}>
-      <MergedRowPill row={{ merged_into_row: merged }} />
+      <MergedRowPill mergedIntoRow={mergedIntoRow} />
       <span className={cn(
         "leading-snug break-words min-w-0",
         isPreamble && "font-medium text-foreground",
@@ -2824,7 +2824,7 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                                 isPreamble={isPreamble}
                                 isLineItem={isLineItem}
                                 depth={depth}
-                                merged={row.merged_into_row}
+                                mergedIntoRow={row.merged_into_row}
                               />
                             </td>
                           );
@@ -2848,7 +2848,7 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                             isPreamble={isPreamble}
                             isLineItem={isLineItem}
                             depth={depth}
-                            merged={row.merged_into_row}
+                            mergedIntoRow={row.merged_into_row}
                           />
                         </td>
                       )}
