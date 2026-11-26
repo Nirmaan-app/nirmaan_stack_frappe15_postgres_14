@@ -61,10 +61,11 @@ const SKIP_REASON_WORDS: Record<string, string> = {
   layout: "layout row",
   note: "note row",
   subtotal: "subtotal row",
+  merged: "merged row",
   superseded: "superseded row",
   other: "other row",
 };
-const SKIP_REASON_ORDER = ["layout", "note", "subtotal", "superseded", "other"];
+const SKIP_REASON_ORDER = ["layout", "note", "subtotal", "merged", "superseded", "other"];
 
 /** Plain-words rollup of the skipped-by-reason map, e.g. "3 note rows, 1 subtotal row skipped". */
 export function skipRollupText(skipped: Record<string, number>): string {
