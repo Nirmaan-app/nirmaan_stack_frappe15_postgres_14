@@ -19,3 +19,17 @@ export function mergedRowBadge(row: { merged_into_row?: number | null }): Merged
     title: `In the client's file, this row's Unit, Qty, Rate or Amount cell is merged with row ${top}, so its figures belong to row ${top}.`,
   };
 }
+
+const QTY_FIELDS = new Set(["qty", "qty_total", "qty_by_area"]);
+
+/**
+ * The value a review cell shows. A merged row's quantity shows blank, not 0: its quantity belongs
+ * to the top row, and the stored 0 only means it has none. Every other cell shows `val` unchanged.
+ */
+export function shownQtyValue(
+  row: { merged_into_row?: number | null },
+  d: { value_field: string },
+  val: unknown,
+): unknown {
+  return row.merged_into_row && QTY_FIELDS.has(d.value_field) ? undefined : val;
+}

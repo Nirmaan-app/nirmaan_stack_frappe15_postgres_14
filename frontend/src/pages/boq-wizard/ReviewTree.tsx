@@ -179,7 +179,7 @@ import {
   descriptionCellValue,
   sheetHasDescriptionParts,
 } from "./reviewRender";
-import { mergedRowBadge, type MergedRowBadge } from "./mergedRows";
+import { mergedRowBadge, shownQtyValue, type MergedRowBadge } from "./mergedRows";
 // A2-D1 (decision D5): isolated per-row per-area qty cells with LOCAL draft state so the
 // multi-area "Total Quantity" cell live-sums as the user types, WITHOUT re-rendering the
 // (non-memoized) whole tree on a keystroke. See AreaQtyCells.tsx for the alignment contract.
@@ -2898,7 +2898,7 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                           if (isQtyTotalCol) return null; // Total emitted by <AreaQtyCells>
                         }
                         if (!visibleCols.has(d.col)) return null;
-                        const val = resolveDescriptorValue(row, d);
+                        const val = shownQtyValue(row, d, resolveDescriptorValue(row, d));
                         // A2: single-area template -> the ONE qty_total cell is inline-editable;
                         // gated OFF when multi-area (there <AreaQtyCells> renders the Total as a
                         // read-only summed cell).
