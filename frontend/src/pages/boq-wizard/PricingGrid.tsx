@@ -92,7 +92,7 @@ import {
 } from "./reviewRender";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
-import { mergedRowLock, shownPricingValue } from "./mergedRows";
+import { isBlankMergedFigure, isMergedRow, mergedRowLockText } from "./mergedRows";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
 import {
@@ -857,7 +857,7 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  * save gate refuses the same rows.
  */
 export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
-  if (row.merged_into_row) return false;
+  if (isMergedRow(row)) return false;
   if (override) return true;
   if (row.node_type === "Line Item") return true;
   return row.node_type === "Preamble" && isRowQtyBearing(row);
@@ -3095,7 +3095,7 @@ const PricingGridRow = memo(function PricingGridRow({
     : undefined;
   // Spec #1773: a merged row's lock (gutter icon + tooltip + grey row tint). Its rate is locked by
   // isRateEditableRow; this only shows why.
-  const mergedLock = mergedRowLock(row);
+  const mergedLock = mergedRowLockText(row);
 
   return (
     <tr
@@ -3638,7 +3638,7 @@ const PricingGridRow = memo(function PricingGridRow({
 
         // ── Spec #1773: a merged row's quantity, rate and amount cells show BLANK (its figures belong
         //    to its merge's top row). Reached only read-only: isRateEditableRow refused the rate above. ──
-        if (mergedLock && shownPricingValue(row, d, 0) === undefined) {
+        if (isBlankMergedFigure(row, d)) {
           return (
             <td
               key={d.col}

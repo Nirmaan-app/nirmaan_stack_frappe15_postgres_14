@@ -16,7 +16,7 @@ import frappe
 from nirmaan_stack.api.boq.wizard import commit_pipeline, pricing_lock
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.api.boq.wizard.pricing import save_amount_formula
-from nirmaan_stack.services.boq_category import persist
+from nirmaan_stack.api.boq.wizard.test_pricing import _categorise_fixture_eligible_rows
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 NAME = "Merged rows pricing walk"
@@ -54,13 +54,7 @@ if not boq_name:
             {"ref": {"value_field": "rate_combined", "value_key": None, "rate_subkey": None}},
         ]}),
     )
-    blanks = persist.blank_category_eligible_rows(boq.name, fx.SHEET_NAME, cv, population="eligible")
-    if blanks:
-        persist.write_row_categories(boq.name, fx.SHEET_NAME, cv, "Electrical", [
-            {"excel_row": b["excel_row"], "rule_category_id": "", "ai_category_id": "",
-             "final_category_id": "db_switchgear", "routing": "Auto-accepted"}
-            for b in blanks
-        ])
+    _categorise_fixture_eligible_rows(boq.name, fx.SHEET_NAME, cv)
     frappe.db.commit()
     boq_name = boq.name
 

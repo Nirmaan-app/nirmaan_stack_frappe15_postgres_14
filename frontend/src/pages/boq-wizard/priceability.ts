@@ -35,6 +35,7 @@ import {
   lookupOperandValue,
 } from "./PricingGrid";
 import { pickFormula } from "./amountFormula";
+import { isMergedRow } from "./mergedRows";
 import { resolveDescriptorValue, ROW_TYPE_LABEL } from "./reviewRender";
 import { buildReconChoiceMap, reconChoiceKey, resolveDivergence } from "./reconcile";
 import type {
@@ -140,7 +141,7 @@ export function qtyBearingAreas(row: PricedRow, descriptors: ColumnDescriptor[])
 /** node_type in {Preamble, Line Item} AND qty-bearing in >=1 pricing area, and NOT a merged row
  *  (spec #1773: its rate belongs to its merge's top row). THE population spine. */
 export function isPriceableLine(row: PricedRow, descriptors: ColumnDescriptor[]): boolean {
-  if (row.merged_into_row) return false;
+  if (isMergedRow(row)) return false;
   return isPriceableType(row.node_type) && qtyBearingAreas(row, descriptors).length > 0;
 }
 

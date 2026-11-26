@@ -15,7 +15,7 @@ from nirmaan_stack.api.boq.wizard.pricing import (
     save_cell_price,
 )
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _CommittedFixture
-from nirmaan_stack.services.boq_category import persist
+from nirmaan_stack.api.boq.wizard.test_pricing import _categorise_fixture_eligible_rows
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 _RATE_COL = "E"
@@ -36,15 +36,7 @@ class TestMergedRowRateLock(_CommittedFixture):
             formula=json.dumps({"ref": {"value_field": "qty_total", "value_key": None,
                                         "rate_subkey": None}}),
         )
-        blanks = persist.blank_category_eligible_rows(
-            cls.boq_name, fx.SHEET_NAME, cls.cv, population="eligible"
-        )
-        if blanks:
-            persist.write_row_categories(cls.boq_name, fx.SHEET_NAME, cls.cv, "Electrical", [
-                {"excel_row": b["excel_row"], "rule_category_id": "", "ai_category_id": "",
-                 "final_category_id": "db_switchgear", "routing": "Auto-accepted"}
-                for b in blanks
-            ])
+        _categorise_fixture_eligible_rows(cls.boq_name, fx.SHEET_NAME, cls.cv)
         frappe.db.commit()
 
     def setUp(self):

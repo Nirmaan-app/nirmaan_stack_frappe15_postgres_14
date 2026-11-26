@@ -49,6 +49,7 @@ import {
 import { evaluateAmountColumn, pickFormula } from "./amountFormula";
 import { computeDepths, resolveDescriptorValue } from "./reviewRender";
 import { isRowIncomplete } from "./priceability";
+import { isMergedRow } from "./mergedRows";
 // BCS-S5: the cost axis of the SAME tree. The arithmetic lives in bcsColumns (unchanged); the
 // section rolling + the recomputed ratio live in the pure bcsRollup leaf.
 import { rollBcsSections, type BcsRollupResult } from "./bcsRollup";
@@ -216,7 +217,7 @@ function rowOwnAmount(
   choiceMap: Map<string, ReconChoice>,
 ): number | null {
   // A MERGED row (spec #1773) has no amount of its own: its figures belong to its merge's top row.
-  if (row.merged_into_row) return null;
+  if (isMergedRow(row)) return null;
   // FORMULA-WINS (only when one applies) -- reuses F2's precedence + evaluator.
   const concreteCol: AmountFormulaRef = {
     value_field: amountD.value_field,

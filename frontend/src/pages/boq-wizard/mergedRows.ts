@@ -1,8 +1,17 @@
 /**
  * Merged rows (spec #1773): a row below the top of a vertical merge over the Unit, Qty, Rate or
  * Amount column in the client's workbook. The server decides which rows are merged (the parse sets
- * `merged_into_row`, the top row's Excel row; 0 or absent = not merged). This module only words it.
+ * `merged_into_row`, the top row's Excel row; 0 or absent = not merged) and refuses a rate on one
+ * (`pricing._guard_not_merged_row`, reading `persist.node_merged_into_row`). This module is the
+ * client's one home for the rule (`isMergedRow`) and its wording.
  */
+
+type MaybeMerged = { merged_into_row?: number | null };
+
+/** Is this row a merged row? The client's one test of the rule. */
+export function isMergedRow(row: MaybeMerged): boolean {
+  return !!row.merged_into_row;
+}
 
 /** What the review screen shows on a merged row: its label and the hover text. */
 export interface MergedRowBadge {
@@ -11,9 +20,9 @@ export interface MergedRowBadge {
 }
 
 /** The review screen's "Merged into row N" badge for a merged row, or null for any other row. */
-export function mergedRowBadge(row: { merged_into_row?: number | null }): MergedRowBadge | null {
+export function mergedRowBadge(row: MaybeMerged): MergedRowBadge | null {
+  if (!isMergedRow(row)) return null;
   const top = row.merged_into_row;
-  if (!top) return null;
   return {
     label: `Merged into row ${top}`,
     title: `In the client's file, this row's Unit, Qty, Rate or Amount cell is merged with row ${top}, so its figures belong to row ${top}.`,
@@ -28,35 +37,27 @@ const QTY_FIELDS = new Set(["qty_total", "qty_by_area"]);
  * Only the read-only cells use it: the editable quantity cells are template-origin only, and a
  * template BoQ is never parsed from a client workbook, so it has no merged rows.
  */
-export function shownCellValue(
-  row: { merged_into_row?: number | null },
-  d: { value_field: string },
-  val: unknown,
-): unknown {
-  return row.merged_into_row && QTY_FIELDS.has(d.value_field) ? undefined : val;
+export function shownCellValue(row: MaybeMerged, d: { value_field: string }, val: unknown): unknown {
+  return isMergedRow(row) && QTY_FIELDS.has(d.value_field) ? undefined : val;
 }
 
 /** The pricing editor's lock text for a merged row (its gutter tooltip), or null for any other row. */
-export function mergedRowLock(row: { merged_into_row?: number | null }): string | null {
+export function mergedRowLockText(row: MaybeMerged): string | null {
+  if (!isMergedRow(row)) return null;
   const top = row.merged_into_row;
-  if (!top) return null;
   return `Merged with row ${top} in the client's file. Price it on row ${top}.`;
 }
 
 const PRICING_FIGURE_FIELDS = new Set([
-  "qty_total", "qty_by_area",
+  ...QTY_FIELDS,
   "rate_supply", "rate_install", "rate_combined", "rate_by_area",
   "amount_supply", "amount_install", "amount_total", "amount_by_area",
 ]);
 
 /**
- * The value a pricing-editor cell shows. A merged row's quantity, rate and amount show blank, not 0:
- * its figures belong to its merge's top row. Every other cell shows `val` unchanged.
+ * Does this pricing-editor cell show blank because its row is merged? A merged row's quantity, rate
+ * and amount show blank, not 0: its figures belong to its merge's top row.
  */
-export function shownPricingValue(
-  row: { merged_into_row?: number | null },
-  d: { value_field: string },
-  val: unknown,
-): unknown {
-  return row.merged_into_row && PRICING_FIGURE_FIELDS.has(d.value_field) ? undefined : val;
+export function isBlankMergedFigure(row: MaybeMerged, d: { value_field: string }): boolean {
+  return isMergedRow(row) && PRICING_FIGURE_FIELDS.has(d.value_field);
 }
