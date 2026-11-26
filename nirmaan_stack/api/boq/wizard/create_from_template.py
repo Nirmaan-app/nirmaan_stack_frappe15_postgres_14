@@ -132,8 +132,7 @@ def _copy_template_row(tr: dict, new_boq: str, sheet_name: str) -> dict:
 
     - classification / parent_index / attached_to_index / level / path / source_row_number /
       merged_into_row / sl_no_value / description / unit / make_model / is_rate_only /
-      attached_notes are copied
-      VERBATIM -- the template row is already the effective, structure-only baseline.
+      attached_notes are copied VERBATIM -- the template row is already the effective, structure-only baseline.
     - parent_index keeps the -1 "no parent/root" sentinel; attached_to_index keeps the 0
       "not attached" sentinel (NEVER conflate the two -- 0 is a valid row_index).
     - qty/rate/amount are BLANK (left unset -> None).
