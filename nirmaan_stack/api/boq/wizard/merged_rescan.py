@@ -236,26 +236,25 @@ _LAYER_DOCTYPE = {
 
 
 def _blank_node(row) -> None:
-    """Mark the node and blank its copied cells as a fresh commit of the row would leave them:
-    qty 0 on a Line Item (the controller requires one; commit_pipeline writes 0 too), else empty;
-    every rate and amount empty; each per-area qty 0 (the child's qty is required) and its rates
-    and amounts empty.
+    """Mark the node and blank its copied cells as a fresh commit of the row leaves them: 0, which
+    is how Frappe stores an empty Float or Currency (the columns are NOT NULL) and what every
+    reader takes as no value (`is_nonzero_qty`, the priced and qty-bearing tests).
 
     RAW WRITE (CODING_STANDARDS § Writing raw SQL): `set_value` skips the BOQ Nodes doc_events,
     and skipping them is correct here. `validate` re-checks the tree (type, parent, level) and the
-    Line Item's qty, none of which this changes (the qty stays set). `before_save` re-derives
+    Line Item's qty, none of which this changes (0 is a set qty, as commit writes for an item
+    with none). `before_save` re-derives
     `path` from the parent, which is unchanged. `on_update` writes the edit audit of a reviewer's
     change; these values were never entered by anyone -- they are the parser's copies of the top
     row's cells, which the top row keeps and the workbook still holds. The committed tier is
     capture-only (no amount or parent-rate is derived from these fields), so nothing else needs a
     recompute. The child table has no doc_events."""
-    blank = {f: None for f in _MONEY_FIELDS}
-    blank["qty"] = 0 if row["node_type"] == "Line Item" else None
+    blank = {f: 0 for f in _NODE_FIELDS}
     blank["merged_into_row"] = row["merged_into_row"]
     frappe.db.set_value(_NODE, row["node"], blank)
     for v in row["values"]:
         if v["layer"] == "node_area":
-            frappe.db.set_value(_NODE_AREA, v["record"], v["field"], 0 if v["field"] == "qty" else None)
+            frappe.db.set_value(_NODE_AREA, v["record"], v["field"], 0)
 
 
 @frappe.whitelist(methods=["POST"])
