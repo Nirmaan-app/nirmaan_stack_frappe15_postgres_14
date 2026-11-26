@@ -40,6 +40,17 @@ TEXT_ROLE_ROLES: frozenset[str] = frozenset({
     "sl_no", "description", "unit", "make_model", "append_to_notes"
 })
 
+# Column roles a vertical merge over which makes a merged row (spec #1773): unit, qty (single or
+# per area), rate (combined, supply, install or per area) and amount (total, supply, install or
+# per area). Every other role -- sl_no, description and the notes family -- is not one.
+MERGE_ROLE_ROLES: frozenset[str] = frozenset({
+    "unit", "qty", "qty_total",
+    "rate_supply", "rate_install", "rate_combined",
+    "amount_supply", "amount_install", "amount_total",
+    "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
+    "amount_supply_by_area", "amount_install_by_area", "amount_total_by_area",
+})
+
 
 # ------------------------------------------------------------------
 # Return-shape models
@@ -245,8 +256,22 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             if cols:
                 text_role_columns = cols
 
+        # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
+        # (below header_row and any header tier skipped after it), so header-row merges keep
+        # propagating for area detection.
+        merge_role_columns = {
+            col for col, cr in sheet_config.column_role_map.items()
+            if cr.role in MERGE_ROLE_ROLES
+        }
+        first_data_row = max([header_row or 0, *sheet_config.skip_top_rows_after_header]) + 1
+
         raw_rows = [
-            rr for rr in reader.iter_rows(sheet_name, text_role_columns=text_role_columns)
+            rr for rr in reader.iter_rows(
+                sheet_name,
+                text_role_columns=text_role_columns,
+                merge_role_columns=merge_role_columns,
+                first_data_row=first_data_row,
+            )
             if rr.row_number not in skip_rows
             and (header_row is None or rr.row_number >= header_row)
         ]
