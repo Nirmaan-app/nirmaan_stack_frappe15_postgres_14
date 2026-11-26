@@ -25,7 +25,7 @@ We decided:
    per sheet (`merged_row_values_skipped`). Which rows are merged is the committed nodes' `merged_into_row`, read
    through `persist.merged_into_row_by_node`, never re-read from the workbook, and the rate's Excel row decides,
    so a rate stored without its node is left out too. The internal download leaves out a BCS cost stored on a
-   merged row the same way and counts it (`merged_row_costs_skipped`), so BCS Cost, BCS Total Amount and % Margin
+   merged row the same way and counts it, one per stored cost row (`merged_row_costs_skipped`), so BCS Cost, BCS Total Amount and % Margin
    sit on top rows only (#1782).
 4. **The fidelity check stays exact:** it expects the merged-range count to fall by exactly the number of merges
    split, and formulas, sheets and defined names unchanged. One split too many or too few still refuses the

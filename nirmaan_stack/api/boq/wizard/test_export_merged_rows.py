@@ -133,14 +133,14 @@ class _CommittedFixture(FrappeTestCase):
         doc.insert(ignore_permissions=True)
         frappe.db.commit()
 
-    def _export(self, workbook_path=None):
-        """Download the priced workbook from a throwaway copy of `workbook_path` (default: the
-        fixture). Returns (response, the downloaded worksheet)."""
+    def _export(self, workbook_path=None, generate=_generate_priced_workbook):
+        """Download a priced workbook (default: the client one) from a throwaway copy of
+        `workbook_path` (default: the fixture). Returns (response, the downloaded worksheet)."""
         fd, copy = tempfile.mkstemp(suffix=".xlsx")
         os.close(fd)
         shutil.copy(workbook_path or fx.FIXTURE_PATH, copy)
         try:
-            res = _generate_priced_workbook(self.boq_name, [fx.SHEET_NAME], copy)
+            res = generate(self.boq_name, [fx.SHEET_NAME], copy)
         finally:
             os.unlink(copy)
         fd, out = tempfile.mkstemp(suffix=".xlsx")
@@ -306,6 +306,16 @@ class TestWhichMergesSplit(FrappeTestCase):
         self.assertEqual(split, 1)
         self.assertEqual({r.coord for r in ws.merged_cells.ranges}, {"C3:C4", "B9:B10"})
 
+    def test_a_role_on_an_unreadable_column_letter_is_ignored(self):
+        # A committed map can carry a letter that names no column; the download still goes ahead.
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.merge_cells("E7:E8")
+        role_map = {**fx.SHEET_CONFIG["column_role_map"], "??": {"role": "rate_supply", "area": None}}
+        split = export_merges.split_role_column_merges(ws, role_map, header_row=fx.HEADER_ROW)
+        self.assertEqual(split, 1)
+        self.assertEqual(list(ws.merged_cells.ranges), [])
+
 
 class TestInternalWorkbookOnMergedItems(_CommittedFixture):
     """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
@@ -336,23 +346,7 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixture):
         frappe.db.commit()
 
     def _export_internal(self):
-        """Download the internal workbook from a throwaway copy of the fixture. Returns
-        (response, the downloaded worksheet)."""
-        fd, copy = tempfile.mkstemp(suffix=".xlsx")
-        os.close(fd)
-        shutil.copy(fx.FIXTURE_PATH, copy)
-        try:
-            res = _generate_internal_workbook(self.boq_name, [fx.SHEET_NAME], copy)
-        finally:
-            os.unlink(copy)
-        fd, out = tempfile.mkstemp(suffix=".xlsx")
-        os.write(fd, base64.b64decode(res["content_base64"]))
-        os.close(fd)
-        try:
-            wb = openpyxl.load_workbook(out, data_only=False)
-        finally:
-            os.unlink(out)
-        return res, wb[fx.SHEET_NAME]
+        return self._export(generate=_generate_internal_workbook)
 
     def test_the_internal_download_splits_the_same_merges_as_the_client_download(self):
         self._add_cost(7, 90000.0)
@@ -388,6 +382,18 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixture):
         self.assertIsNone(ws[f"{self._column_under(ws, 'BCS Cost')}16"].value)
         self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
         self.assertEqual(res["cost_blocks"][fx.SHEET_NAME]["rows"], 1, "only row 7 is costed")
+
+    def test_a_sheet_whose_every_cost_is_on_a_merged_row_gets_no_cost_block_and_says_why(self):
+        self._add_cost(8, 1.0)
+        self._add_cost(10, 2.0)
+        res, ws = self._export_internal()
+        self.assertNotIn(fx.SHEET_NAME, res["cost_blocks"])
+        # The exact text test_export_bcs_writeback's every-skip-reason guard counts as pinned here.
+        self.assertEqual(res["cost_skipped"][fx.SHEET_NAME],
+                         "every cost on this sheet is on a merged row, below its item's top row, "
+                         "so none was written")
+        self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
 
     def test_the_safety_check_expects_exactly_the_merges_split(self):
         self._add_cost(7, 90000.0)

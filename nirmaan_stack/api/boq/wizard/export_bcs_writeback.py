@@ -445,10 +445,12 @@ def _guarded(body: str, sheet_cells: list, require_all: bool,
 def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     """Append this sheet's cost columns and its Total column. Returns a report:
     `{cost_columns, total_column, rows, formulas, merged_skipped, reason}`. `reason` is set (and
-    the rest empty) whenever the block was deliberately skipped -- the caller surfaces it, because
-    a silently absent cost block on an internal cost file is worse than a visible refusal.
-    `merged_skipped` counts the costs left out because their row is a merged row (ADR-0051: a
-    merged item's figures sit on its top row only)."""
+    the columns, rows and formulas empty) whenever the block was deliberately skipped -- the
+    caller surfaces it, because a silently absent cost block on an internal cost file is worse
+    than a visible refusal. `merged_skipped` counts the stored cost rows (one per row, whatever
+    its supply, install and combined figures) left out because the row is a merged row
+    (ADR-0051: a merged item's figures sit on its top row only); it is set even when the block
+    is skipped after that point."""
     empty = {"cost_columns": {}, "total_column": None, "rows": 0, "formulas": 0,
              "merged_skipped": 0}
     cv = plan.commit_version
@@ -464,7 +466,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     if not stored:
         return {**empty, "reason": "no costs have been entered on this sheet yet"}
     kept, merged_skipped = drop_merged_row_rates(list(stored.values()), plan.name)
-    empty["merged_skipped"] = merged_skipped
+    empty = {**empty, "merged_skipped": merged_skipped}
     cost_rows = {int(r["excel_row"]): r for r in kept}
     if not cost_rows:
         return {**empty, "reason": "every cost on this sheet is on a merged row, below its "
@@ -720,7 +722,7 @@ def _generate_internal_workbook(
     remark_cols: dict = {}
     cost_blocks: dict = {}
     cost_skipped: dict = {}
-    merged_skipped_by_sheet: dict = {}
+    merged_rates_skipped: dict = {}
     merged_costs_skipped: dict = {}
     formulas_written = 0
     merges_split = 0
@@ -761,7 +763,7 @@ def _generate_internal_workbook(
         merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
         pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
         if merged_skipped:
-            merged_skipped_by_sheet[sn] = merged_skipped
+            merged_rates_skipped[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
@@ -839,7 +841,7 @@ def _generate_internal_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
-        "merged_row_values_skipped": merged_skipped_by_sheet,
+        "merged_row_values_skipped": merged_rates_skipped,
         "merged_row_costs_skipped": merged_costs_skipped,
         "remark_columns": remark_cols,
         "cost_blocks": cost_blocks,
@@ -864,8 +866,9 @@ def export_priced_workbook_with_bcs(boq_name: str = None, sheet_names: Any = Non
     on a missing `source_file_url`.
 
     Returns {filename, content_type, content_base64, exported_sheets, skipped_formula_columns,
-    merged_row_values_skipped, merged_row_costs_skipped ({sheet: count of rates / BCS costs stored
-    on a merged row, left out}), remark_columns, cost_blocks, cost_skipped}. NOTHING is written to the database -- in
+    merged_row_values_skipped ({sheet: count of rate cells stored on a merged row, left out}),
+    merged_row_costs_skipped ({sheet: count of BCS cost rows stored on a merged row, left out}),
+    remark_columns, cost_blocks, cost_skipped}. NOTHING is written to the database -- in
     particular `last_exported_at` is left alone (see `_generate_internal_workbook`).
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_bcs_writeback.export_priced_workbook_with_bcs
     """
