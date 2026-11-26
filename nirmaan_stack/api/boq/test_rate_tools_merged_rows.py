@@ -9,7 +9,6 @@ merged-row rule keeps them out. Expected rows are read off the workbook's layout
 """
 import uuid
 from unittest import mock
-from unittest.mock import patch
 
 import frappe
 
@@ -33,7 +32,8 @@ _CATEGORY, _DISCIPLINE = "earthing", "Electrical"
 
 class _CommittedFixture(_ParsedFixture):
     """The fixture BoQ committed with rows 8 and 16 retyped as Line Items, and a category filed for every
-    rate-editable row. Shared by the pool test (services/boq_rate_match/test_pool_merged_rows.py)."""
+    rate-editable row. Shared by the pool test (services/boq_rate_match/test_pool_merged_rows.py). The base class's
+    purge_boq removes every record whose `boq` names the fixture BoQ, the Row Category rows included."""
 
     @classmethod
     def setUpClass(cls):
@@ -44,7 +44,7 @@ class _CommittedFixture(_ParsedFixture):
         draft = frappe.get_all("BoQ Sheet Draft", filters={"parent": cls.boq_name}, pluck="name")[0]
         frappe.db.set_value("BoQ Sheet Draft", draft, "wizard_status", "Finalized")
         frappe.db.commit()
-        with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
+        with mock.patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
                           side_effect=_fetch_boq_file_to_tempfile):
             result = commit_pipeline.commit_boq(cls.boq_name, [fx.SHEET_NAME])
         assert result["failed"] == [], result
@@ -58,18 +58,6 @@ class _CommittedFixture(_ParsedFixture):
                 "description": "committed line", "prompt_version": "v1.3", "model": "test-model",
             }).insert(ignore_permissions=True)
         frappe.db.commit()
-
-    @classmethod
-    def tearDownClass(cls):
-        frappe.db.rollback()
-        try:
-            frappe.db.delete("BoQ Row Category", {"boq": cls.boq_name})
-            frappe.db.commit()
-        except Exception:  # noqa: BLE001 -- the base class's purge still runs and reports its own scopes
-            frappe.db.rollback()
-            raise
-        finally:
-            super().tearDownClass()
 
 
 class TestRateToolsSkipMergedRows(_CommittedFixture):

@@ -3,7 +3,8 @@
 The BoQ is the shared fixture workbook, committed with merged rows 8 (top 7) and 16 (top 15) retyped as Line Items
 (api/boq/test_rate_tools_merged_rows._CommittedFixture). Rows 7, 8, 15 and 16 are given a current combined rate here,
 as an editor without #1775's lock would have let a merged row be priced. The pool reads every current committed sheet
-(about a minute on a full dev DB), so it is read once for the class.
+(about a minute on a full dev DB), so it is read once for the class. The Cell Pricing rows go with the fixture BoQ:
+the base class's purge_boq removes every record whose `boq` names it.
 """
 import frappe
 

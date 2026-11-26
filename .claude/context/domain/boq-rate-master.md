@@ -65,6 +65,7 @@ historical pool) subtract it by #1774's rule, `persist.merged_into_row_by_node`,
 selected-row Suggest run naming one is refused in `_guard_only_rows` before the population check, naming each merged
 row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). On data with no merged
 rows the population and the pool are unchanged.
+
 **THERE IS NO COST CAP IN THE PRODUCT (owner 2026-11-02 23:23, amending R-H2AD: "that $5 limit was just for our
 purpose...a guideline...it should not be a part of the code or setting").** $5 a BoQ is a design guideline the slices
 measure and report; it is never a setting, a constant or a refusal (DEV2-B3 removed B1's `match_cost_cap_usd`, the
