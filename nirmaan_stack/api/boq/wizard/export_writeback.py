@@ -8,6 +8,9 @@ original .xlsx with the user's pricing + annotations stamped IN, and returns its
 for download. It NEVER touches the original on S3 (copy-on-write) and NEVER writes
 amounts, formulas, or structure -- the tendering document is client-owned (governing
 principle 0): we write RATES only (and the user's own color/remark annotations).
+THE ONE EXCEPTION (ADR-0051, #1776): on each ticked sheet it splits the vertical merges over a
+unit / qty / rate / amount column (export_merges.split_role_column_merges), keeping each split
+cell's look, so a merged item downloads; rates still land on top rows only.
 
 What it stamps, per ticked sheet, onto a fresh copy:
   - RATES (BoQ Cell Pricing, is_current + is_filled): the rate value INTO its
@@ -32,17 +35,15 @@ What it stamps, per ticked sheet, onto a fresh copy:
     mapped edge) so the write-back NEVER overwrites real data yet never dead-ends the export.
 
 After stamping + saving the copy, a POST-SAVE FIDELITY ASSERTION re-opens the saved file
-and verifies the amount-formula count, merged-range count, worksheet count, and
-defined-name count are unchanged vs the pre-stamp copy -- a mismatch FAILS the export
-(reject-mutates-nothing; nothing is handed to a client and last_exported_at is not stamped).
+and verifies the amount-formula count, worksheet count and defined-name count are unchanged
+vs the pre-stamp copy, and the merged-range count fell by exactly the merges split -- a
+mismatch FAILS the export (nothing is handed to a client and last_exported_at is not stamped).
 
 Grid-only general-specs sheets (treat_as == "master_preamble") carry no rates/nodes; they
 pass through UNTOUCHED but still count as exported (their last_exported_at is stamped).
 
-Return shape (base64-in-JSON, NOT frappe.local.response.filecontent): the file-only
-download idiom cannot carry the skipped-formula report alongside the bytes, so one JSON
-response carries BOTH -- 5b decodes content_base64 -> Blob -> browser download and surfaces
-skipped_formula_columns.
+Return shape (base64-in-JSON, NOT frappe.local.response.filecontent): the file-only idiom
+cannot carry the skipped-value reports alongside the bytes, so one JSON response carries both.
 
 Public API:
   export_priced_workbook(boq_name, sheet_names) -> dict   [whitelisted POST]
@@ -61,6 +62,10 @@ import openpyxl
 from openpyxl.styles import PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
+from nirmaan_stack.api.boq.wizard.export_merges import (
+    drop_merged_row_rates,
+    split_role_column_merges,
+)
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
 
 _PRICING = "BoQ Cell Pricing"
@@ -346,6 +351,8 @@ def _generate_priced_workbook(
     exported: list[str] = []
     skipped_by_sheet: dict[str, list[str]] = {}
     remark_cols: dict[str, str] = {}
+    merged_skipped_by_sheet: dict[str, int] = {}
+    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -362,7 +369,7 @@ def _generate_priced_workbook(
             _PRICING,
             filters={"boq": boq_name, "sheet_name": sn, "committed_version": cv,
                      "is_current": 1, "is_filled": 1},
-            fields=["excel_row", "col_letter", "rate"],
+            fields=["excel_row", "col_letter", "rate", "node"],
             order_by="excel_row asc, col_letter asc",
         )
         colors = frappe.get_all(
@@ -377,6 +384,10 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
+        merges_split += split_role_column_merges(ws, plan.column_role_map)
+        pricing, merged_skipped = drop_merged_row_rates(pricing)
+        if merged_skipped:
+            merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         # System priced-cell highlight LAST so it WINS over any user color on a stamped rate
@@ -398,7 +409,8 @@ def _generate_priced_workbook(
         wb2 = openpyxl.load_workbook(saved, data_only=False)
         after = _fidelity_snapshot(wb2)
         wb2.close()
-        _assert_fidelity(before, after)
+        # The one structural change (ADR-0051): exactly the merges split above are gone.
+        _assert_fidelity({**before, "merges": before["merges"] - merges_split}, after)
         with open(saved, "rb") as f:
             data = f.read()
     finally:
@@ -425,6 +437,7 @@ def _generate_priced_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
+        "merged_row_values_skipped": merged_skipped_by_sheet,
         "remark_columns": remark_cols,
         "last_exported_at": now,
     }
@@ -442,7 +455,8 @@ def export_priced_workbook(boq_name: str = None, sheet_names: Any = None) -> dic
     forever-reference).
 
     Returns {filename, content_type, content_base64, exported_sheets,
-    skipped_formula_columns, remark_columns, last_exported_at}. 5b decodes content_base64 ->
+    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates stored on a
+    merged row, left out}), remark_columns, last_exported_at}. 5b decodes content_base64 ->
     Blob -> browser download and surfaces skipped_formula_columns.
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_writeback.export_priced_workbook
     """
