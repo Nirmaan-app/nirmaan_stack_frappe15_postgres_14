@@ -643,3 +643,44 @@ class TestTemplateEdit(FrappeTestCase):
         finally:
             frappe.set_user(original)
         self.assertEqual([s.sheet_name for s in self._sheets()], [_TSHEET])
+
+
+    # -- merged rows (spec #1773, ticket #1779) -------------------------------
+    # The merged-row mark names its top row's Excel row, so a renumbering edit must keep it on
+    # that row; removing the top row makes its merged rows ordinary rows (owner, 2026-11-27).
+
+    def _merge_l2b_into_l2a(self):
+        # L2a sits at row_index 3, so its Excel row is 3 + 2 = 5 (see _seed_rows).
+        frappe.db.set_value("BoQ Template Row",
+                            {"template": self.template, "description": "L2b"}, "merged_into_row", 5)
+        frappe.db.commit()
+
+    def _tops(self):
+        """description -> its top row's description, for every merged row (the identity view)."""
+        rows = frappe.db.get_all(
+            "BoQ Template Row",
+            filters={"template": self.template, "sheet_name": _TSHEET},
+            fields=["description", "source_row_number", "merged_into_row"],
+        )
+        by_excel_row = {r.source_row_number: r.description for r in rows}
+        return {r.description: by_excel_row.get(r.merged_into_row)
+                for r in rows if r.merged_into_row}
+
+    def test_an_insert_above_a_merged_item_keeps_each_merged_row_on_its_top_row(self):
+        self._merge_l2b_into_l2a()
+        template_create_row(template=self.template, sheet_name=_TSHEET, anchor_row_index=2,
+                            position="above", classification="line_item", description="NEW")
+        self.assertEqual(self._tops(), {"L2b": "L2a"})
+
+    def test_a_delete_above_a_merged_item_keeps_each_merged_row_on_its_top_row(self):
+        self._merge_l2b_into_l2a()
+        template_delete_row(template=self.template, sheet_name=_TSHEET, row_index=1)  # L1a
+        self.assertEqual(self._tops(), {"L2b": "L2a"})
+
+    def test_deleting_a_top_row_makes_its_merged_rows_ordinary_rows(self):
+        self._merge_l2b_into_l2a()
+        template_delete_row(template=self.template, sheet_name=_TSHEET, row_index=3)  # L2a
+        self.assertEqual(self._tops(), {})
+        self.assertEqual(frappe.db.get_value("BoQ Template Row",
+                                             {"template": self.template, "description": "L2b"},
+                                             "merged_into_row"), 0)

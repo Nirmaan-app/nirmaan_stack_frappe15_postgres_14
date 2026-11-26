@@ -131,3 +131,30 @@ def derive_source_row_offset(pairs):
     if not positives:
         return _SRN_OFFSET_FALLBACK
     return min(srn - ri for ri, srn in positives)
+
+
+def remap_merge_marks(rows_before, srn_after: dict) -> dict:
+    """The merged-row marks (spec #1773) after an insert / delete restamped source_row_number.
+
+    A merged row's ``merged_into_row`` names its top row's Excel row (source_row_number), not a
+    row_index, so it is remapped by the top row's IDENTITY: the mark follows its top row to the
+    top's new Excel row, and becomes 0 (an ordinary row) when the top row is gone (owner,
+    2026-11-27). A mark whose top row is not on the sheet at all is left as it is.
+
+    rows_before: iterable of (name, source_row_number, merged_into_row), read before the edit.
+    srn_after:   {name: source_row_number} after the restamp; a deleted row is absent.
+    Returns {name: new merged_into_row} for each surviving merged row whose mark changes.
+    """
+    rows = list(rows_before)
+    top_by_excel_row = {srn: name for name, srn, _mark in rows if srn and srn > 0}
+    changes = {}
+    for name, _srn, mark in rows:
+        if not mark or name not in srn_after:
+            continue
+        top = top_by_excel_row.get(mark)
+        if top is None:
+            continue
+        new_mark = srn_after.get(top, 0)
+        if new_mark != mark:
+            changes[name] = new_mark
+    return changes

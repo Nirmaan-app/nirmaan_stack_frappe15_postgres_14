@@ -58,6 +58,7 @@ from nirmaan_stack.api.boq.wizard.row_renumber import (
     _insert_shift,
     _insert_shift_attached,
     derive_source_row_offset,
+    remap_merge_marks,
 )
 
 # Roles allowed to seed / hand-edit the master template (ADR-0013 A1-D10). The Administrator
@@ -166,6 +167,27 @@ def _load_row_pointers(template: str, sheet_name: str) -> list:
         fields=["name", "row_index", "parent_index", "attached_to_index"],
         order_by="row_index asc",
     )
+
+
+def _restamp_excel_rows(template: str, sheet_name: str, before: list, srn_offset: int) -> None:
+    """After an insert / delete: stamp every row's source_row_number = row_index + srn_offset,
+    then move each merged row's mark (merged_into_row, spec #1773) with its top row's Excel row,
+    or clear it when the top row was deleted (row_renumber.remap_merge_marks). `before` is the
+    sheet's (name, row_index, source_row_number, merged_into_row) rows read before the edit."""
+    srn_after = {}
+    for r in frappe.db.get_all(
+        "BoQ Template Row",
+        filters={"template": template, "sheet_name": sheet_name},
+        fields=["name", "row_index", "source_row_number"],
+    ):
+        srn_after[r.name] = r.row_index + srn_offset
+        if srn_after[r.name] != (r.source_row_number or 0):
+            frappe.db.set_value("BoQ Template Row", r.name, "source_row_number", srn_after[r.name])
+    marks = remap_merge_marks(
+        ((r.name, r.source_row_number, r.merged_into_row) for r in before), srn_after
+    )
+    for name, mark in marks.items():
+        frappe.db.set_value("BoQ Template Row", name, "merged_into_row", mark)
 
 
 def _sheet_child(template: str, sheet_name: str):
@@ -327,14 +349,12 @@ def template_create_row(
     # the shift below moves row_index). Stamped back after the insert as
     # source_row_number = row_index + offset. Deriving it post-shift would erode the offset by
     # 1 per interior insert (row_index moves, source_row_number does not) -> re-introduces srn 0.
-    _srn_offset = derive_source_row_offset(
-        (r.row_index, r.source_row_number)
-        for r in frappe.db.get_all(
-            "BoQ Template Row",
-            filters={"template": template, "sheet_name": sheet_name},
-            fields=["row_index", "source_row_number"],
-        )
+    _before = frappe.db.get_all(
+        "BoQ Template Row",
+        filters={"template": template, "sheet_name": sheet_name},
+        fields=["name", "row_index", "source_row_number", "merged_into_row"],
     )
+    _srn_offset = derive_source_row_offset((r.row_index, r.source_row_number) for r in _before)
 
     # --- Renumber-on-insert: shift row_index + remap pointers for every affected row ---
     for r in _load_row_pointers(template, sheet_name):
@@ -379,14 +399,7 @@ def template_create_row(
     # and zero-free -- a stray 0 corrupts the committed grid (row_number=0 collisions) and
     # HARD-CRASHES the from-scratch priced export (openpyxl rejects row 0). Fix-forward,
     # template flow only; self-heals any pre-existing stray 0.
-    for _r in frappe.db.get_all(
-        "BoQ Template Row",
-        filters={"template": template, "sheet_name": sheet_name},
-        fields=["name", "row_index", "source_row_number"],
-    ):
-        _want = _r.row_index + _srn_offset
-        if _want != (_r.source_row_number or 0):
-            frappe.db.set_value("BoQ Template Row", _r.name, "source_row_number", _want)
+    _restamp_excel_rows(template, sheet_name, _before, _srn_offset)
 
     _touch_master(template)
     frappe.db.commit()
@@ -526,14 +539,12 @@ def template_delete_row(template: str = None, sheet_name: str = None, row_index=
 
     # Capture the stable Excel-row offset from the CONSISTENT pre-delete rows (before the
     # reverse-renumber below moves row_index). Stamped back after as srn = row_index + offset.
-    _srn_offset = derive_source_row_offset(
-        (r.row_index, r.source_row_number)
-        for r in frappe.db.get_all(
-            "BoQ Template Row",
-            filters={"template": template, "sheet_name": sheet_name},
-            fields=["row_index", "source_row_number"],
-        )
+    _before = frappe.db.get_all(
+        "BoQ Template Row",
+        filters={"template": template, "sheet_name": sheet_name},
+        fields=["name", "row_index", "source_row_number", "merged_into_row"],
     )
+    _srn_offset = derive_source_row_offset((r.row_index, r.source_row_number) for r in _before)
 
     rows = _load_row_pointers(template, sheet_name)
 
@@ -573,14 +584,7 @@ def template_delete_row(template: str = None, sheet_name: str = None, row_index=
     # Positional source_row_number ("Excel Row") after the reverse-renumber (which rewrote
     # row_index but NOT source_row_number): stamp srn = row_index + offset (captured pre-delete)
     # so the Excel-row numbering stays contiguous + zero-free. Fix-forward, template flow only.
-    for _r in frappe.db.get_all(
-        "BoQ Template Row",
-        filters={"template": template, "sheet_name": sheet_name},
-        fields=["name", "row_index", "source_row_number"],
-    ):
-        _want = _r.row_index + _srn_offset
-        if _want != (_r.source_row_number or 0):
-            frappe.db.set_value("BoQ Template Row", _r.name, "source_row_number", _want)
+    _restamp_excel_rows(template, sheet_name, _before, _srn_offset)
 
     _touch_master(template)
     frappe.db.commit()
