@@ -20,8 +20,7 @@ from nirmaan_stack.services.boq_category.persist import (
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
-# Excel row -> the top row it is merged into, read off the fixture's merges.
-_MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
+_MERGED = fx.MERGED_ROWS
 
 
 class _ParsedFixture(FrappeTestCase):
@@ -54,11 +53,26 @@ class _ParsedFixture(FrappeTestCase):
 
     @classmethod
     def tearDownClass(cls):
-        frappe.db.delete("BoQ Review Row", {"boq": cls.boq_name})
-        purge_boq(cls.boq_name)
-        frappe.delete_doc("Projects", cls.project, force=True, ignore_permissions=True)
-        frappe.db.commit()
+        # CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed,
+        # with any failure reported rather than swallowed.
+        frappe.db.rollback()
+        failures = []
+        scopes = (
+            ("review rows", lambda: frappe.db.delete("BoQ Review Row", {"boq": cls.boq_name})),
+            ("boq", lambda: purge_boq(cls.boq_name)),
+            ("project", lambda: frappe.delete_doc("Projects", cls.project, force=True,
+                                                  ignore_permissions=True)),
+        )
+        for label, purge in scopes:
+            try:
+                purge()
+                frappe.db.commit()
+            except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
+                frappe.db.rollback()
+                failures.append(f"{label}: {exc!r}")
         super().tearDownClass()
+        if failures:
+            raise AssertionError(f"clean-up of {cls.boq_name} left records: {failures}")
 
     @classmethod
     def _review_rows(cls):

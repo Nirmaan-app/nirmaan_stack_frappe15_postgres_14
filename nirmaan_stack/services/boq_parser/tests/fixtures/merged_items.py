@@ -33,6 +33,9 @@ SHEET_NAME = "HVAC BOQ"
 HEADER_ROW = 4
 AREA = "Block A"
 
+# Excel row -> the top row it is merged into, read off the merges below (not from a parse).
+MERGED_ROWS: dict[int, int] = {8: 7, 10: 9, 11: 9, 16: 15}
+
 # The sheet's column role map, in the stored sheet-config shape (BoQ Sheet Draft.sheet_config).
 SHEET_CONFIG: dict = {
     "area_dimensions": [AREA],

@@ -350,7 +350,7 @@ export interface ReviewRow {
   sheet_name: string;
   source_row_number: number;
   /** Spec #1773: the Excel row of the vertical merge's top this row sits below; 0 = not merged. */
-  merged_into_row?: number | null;
+  merged_into_row?: number;
   row_index: number;
   // hierarchy
   classification: string | null;

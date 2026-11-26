@@ -10,7 +10,7 @@ from nirmaan_stack.services.boq_parser.config import (
 from nirmaan_stack.services.boq_parser.orchestrator import parse_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
-_MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
+_MERGED = fx.MERGED_ROWS
 
 
 def _config(**overrides) -> MappingConfig:
