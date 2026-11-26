@@ -9,8 +9,9 @@ CALLS the CL-1a modules; it does not re-implement any of them.
 
 ELIGIBLE-ONLY, SILENT scoping (owner decision): a range is never rejected for containing
 spacers / headings / non-current rows -- the eligible subset (node_type in {Line Item,
-Preamble}, current) is classified and the summary reports N-of-M plus a compact
-skipped_by_reason count rollup (why the rest were skipped), never a per-row list.
+Preamble}, current, not a merged row) is classified and the summary reports N-of-M plus a
+compact skipped_by_reason count rollup (why the rest were skipped), never a per-row list. A
+merged row (spec #1773) is skipped under its own reason, "merged".
 
 The summary M (total_in_range) is HONEST: it counts every committed row the scope covered,
 including the ineligible ones, so "classified N of M" is truthful.
@@ -39,9 +40,11 @@ _ROW_CLASS_REASON = {
 }
 
 
-def _skip_reason(node):
+def _skip_reason(node, merged_names):
     if not node.get("is_current"):
         return "superseded"
+    if node["name"] in merged_names:
+        return "merged"  # spec #1773: the merge's top row carries the item and its category
     rc = (node.get("row_class") or "").strip()
     return _ROW_CLASS_REASON.get(rc, "other")
 
@@ -104,22 +107,29 @@ def classify_sheet_rows(boq, sheet_name, discipline, row_filter=None, progress_c
         for n in frappe.get_all(
             "BOQ Nodes",
             filters={"boq": boq, "sheet": sheet_doc},
-            fields=["source_row_number", "node_type", "row_class", "is_current"],
+            fields=["name", "source_row_number", "node_type", "row_class", "is_current"],
         )
         if _in_range(n.get("source_row_number"))
     ]
     total_in_range = len(scope_nodes)
+    current_nodes = [n for n in scope_nodes if n.get("is_current")]
+    merged_names = persist.merged_into_row_by_node(n["name"] for n in current_nodes)
+    merged_rows = {n["source_row_number"] for n in current_nodes if n["name"] in merged_names}
     skipped_by_reason = {}
     for n in scope_nodes:
-        if n.get("is_current") and (n.get("node_type") or "").strip() in _CLASSIFY_NT:
+        if (n.get("is_current") and n["name"] not in merged_names
+                and (n.get("node_type") or "").strip() in _CLASSIFY_NT):
             continue  # eligible -> classified below
-        reason = _skip_reason(n)
+        reason = _skip_reason(n, merged_names)
         skipped_by_reason[reason] = skipped_by_reason.get(reason, 0) + 1
     skipped_total = sum(skipped_by_reason.values())
 
     # Eligible feed (context_builder = is_current=1 + eligible), filtered to the scope range.
     ctx = context_builder.build_sheet_context(boq, sheet_name)
-    kept = [row for row in ctx["rows"] if _in_range(row.get("excel_row"))]
+    kept = [
+        row for row in ctx["rows"]
+        if _in_range(row.get("excel_row")) and row.get("excel_row") not in merged_rows
+    ]
 
     ruleset = load_ruleset(discipline=discipline)
     rules_version = ruleset.get("version", "") or ""

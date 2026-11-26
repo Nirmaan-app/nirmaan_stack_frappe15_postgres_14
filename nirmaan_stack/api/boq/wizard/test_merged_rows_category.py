@@ -7,9 +7,11 @@ import frappe
 
 from nirmaan_stack.api.boq.wizard.classify import set_row_category
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _CommittedFixture
+from nirmaan_stack.services.boq_category import orchestrator
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 _CATEGORY = "db_switchgear"
+_AI_SETTINGS = "BOQ Upload Review AI Settings"
 
 
 class TestMergedRowCategory(_CommittedFixture):
@@ -39,3 +41,16 @@ class TestMergedRowCategory(_CommittedFixture):
                                        excel_row=top, human_category_id=_CATEGORY)
                 self.assertEqual(res["effective_category_id"], _CATEGORY)
         self.assertEqual(sorted(self._categories()), [7, 9, 15])
+
+    def test_a_classify_run_skips_merged_rows_under_their_own_reason(self):
+        enabled = frappe.db.get_single_value(_AI_SETTINGS, "enabled")
+        frappe.db.set_single_value(_AI_SETTINGS, "enabled", 0)  # the AI voter stays off: no outside call
+        try:
+            summary = orchestrator.classify_sheet_rows(self.boq_name, fx.SHEET_NAME, "Electrical")
+        finally:
+            frappe.db.set_single_value(_AI_SETTINGS, "enabled", enabled)
+        self.assertEqual(summary["skipped_by_reason"].get("merged"), len(fx.MERGED_ROWS))
+        classified = set(self._categories())
+        self.assertEqual(classified & set(fx.MERGED_ROWS), set())
+        self.assertEqual(summary["eligible_classified"], len(classified))
+        self.assertEqual(summary["skipped_total"], sum(summary["skipped_by_reason"].values()))
