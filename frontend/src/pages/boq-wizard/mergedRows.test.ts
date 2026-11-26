@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { isBlankMergedFigure, isMergedRow, mergedRowBadge, mergedRowLockText, shownCellValue } from "./mergedRows";
+import {
+  isBlankMergedFigure,
+  isMergedRow,
+  mergedRowBadge,
+  mergedRowInputLockText,
+  mergedRowLockText,
+  shownCellValue,
+} from "./mergedRows";
 
 describe("mergedRowBadge", () => {
   it("names the top row a merged row sits below", () => {
@@ -74,5 +81,18 @@ describe("isMergedRow", () => {
     expect(isMergedRow({ merged_into_row: 0 })).toBe(false);
     expect(isMergedRow({ merged_into_row: null })).toBe(false);
     expect(isMergedRow({})).toBe(false);
+  });
+});
+
+describe("mergedRowInputLockText (#1781)", () => {
+  it("names the top row a merged row's other inputs belong to", () => {
+    expect(mergedRowInputLockText({ merged_into_row: 9 })).toBe(
+      "Merged with row 9 in the client's file. Make changes on row 9.",
+    );
+  });
+
+  it("says nothing for a row that is not merged", () => {
+    expect(mergedRowInputLockText({ merged_into_row: 0 })).toBeNull();
+    expect(mergedRowInputLockText({})).toBeNull();
   });
 });

@@ -96,7 +96,8 @@ export type PasteVerdict =
   | "WRITE"
   | "SKIP_CROSS_KIND"
   | "SKIP_NON_PRICEABLE"
-  | "SKIP_NOT_COSTABLE";
+  | "SKIP_NOT_COSTABLE"
+  | "SKIP_MERGED_ROW";
 
 /**
  * Classify a single paste/fill target. PURE -- the caller resolves `isWritable` from the
@@ -105,8 +106,10 @@ export type PasteVerdict =
  *   - kind mismatch (rate clipboard onto a non-rate target, or vice-versa) -> SKIP_CROSS_KIND;
  *   - rate -> rate but the target is not editable (non-priceable / formula gate) -> SKIP_NON_PRICEABLE;
  *   - bcs -> bcs but the target cannot be costed (locked / BCS not set up) -> SKIP_NOT_COSTABLE;
- *   - otherwise -> WRITE. Remark -> remark is always WRITE (remark editability is the presence
- *     of the save callback, gated upstream by the caller before any write fires).
+ *   - any kind onto a MERGED row (`mergedRow`, spec #1773 / #1781) -> SKIP_MERGED_ROW: its rate,
+ *     cost and remark belong to its merge's top row, and the server refuses all three there;
+ *   - otherwise -> WRITE. Remark -> remark on an unmerged row is always WRITE (remark editability
+ *     is the presence of the save callback, gated upstream by the caller before any write fires).
  *
  * ⚠️ THE TWO SKIPS ARE NOT INTERCHANGEABLE. A cost box is refused by the BCS gates, which
  * `bcs.py:41-59` keeps DELIBERATELY independent of priceability -- so reporting a skipped cost
@@ -117,8 +120,10 @@ export function classifyPasteTarget(
   clipKind: ClipKind,
   targetKind: CellKind,
   isWritable: boolean,
+  mergedRow = false,
 ): PasteVerdict {
   if (clipKind !== targetKind) return "SKIP_CROSS_KIND";
+  if (mergedRow) return "SKIP_MERGED_ROW";
   if (clipKind === "rate") return isWritable ? "WRITE" : "SKIP_NON_PRICEABLE";
   if (clipKind === "bcs") return isWritable ? "WRITE" : "SKIP_NOT_COSTABLE";
   return "WRITE";
