@@ -13,8 +13,9 @@ to the top row. Before rates are stamped, a priced download:
     and leaves every other merge. The fidelity check then expects exactly that many fewer merged
     ranges.
 
-The client download (export_writeback) uses both. They live here, outside it, so the internal
-download can import them too; wiring that one in is ticket #1782.
+Both priced downloads use them: the client download (export_writeback) and the internal one
+with BCS (export_bcs_writeback, #1782), which also leaves out a BCS cost stored on a merged row.
+They live here because export_writeback may never name BCS.
 """
 from __future__ import annotations
 

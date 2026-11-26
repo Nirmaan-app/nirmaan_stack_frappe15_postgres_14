@@ -358,3 +358,55 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixture):
         self._add_cost(7, 90000.0)
         _, ws = self._export_internal()
         self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
+
+    @staticmethod
+    def _column_under(ws, header):
+        """The column letter whose header-row cell reads `header`."""
+        for cell in ws[fx.HEADER_ROW]:
+            if cell.value == header:
+                return cell.column_letter
+        raise AssertionError(f"no {header!r} column on the header row")
+
+    def test_bcs_cost_total_and_margin_appear_on_top_rows_only(self):
+        # Costs on both top rows and on the merged rows below them (stale: saved before the lock).
+        for row, cost in ((7, 90000.0), (8, 1.0), (9, 20000.0), (10, 2.0), (11, 3.0)):
+            self._add_cost(row, cost)
+        _, ws = self._export_internal()
+        for header in ("BCS Cost", "BCS Total Amount", "% Margin"):
+            col = self._column_under(ws, header)
+            with self.subTest(column=header):
+                self.assertIsNotNone(ws[f"{col}7"].value)
+                self.assertIsNotNone(ws[f"{col}9"].value)
+                self.assertEqual([ws[f"{col}{r}"].value for r in (8, 10, 11)], [None] * 3)
+        self.assertEqual(ws[f"{self._column_under(ws, 'BCS Cost')}9"].value, 20000.0)
+
+    def test_a_stale_bcs_cost_on_a_merged_row_is_not_written_and_is_counted(self):
+        self._add_cost(7, 90000.0)
+        self._add_cost(8, 1.0)
+        self._add_cost(16, 5.0)
+        res, ws = self._export_internal()
+        self.assertIsNone(ws[f"{self._column_under(ws, 'BCS Cost')}16"].value)
+        self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
+        self.assertEqual(res["cost_blocks"][fx.SHEET_NAME]["rows"], 1, "only row 7 is costed")
+
+    def test_the_safety_check_expects_exactly_the_merges_split(self):
+        self._add_cost(7, 90000.0)
+        real = export_bcs_writeback.split_role_column_merges
+
+        def one_extra(ws, *args):
+            n = real(ws, *args)
+            ws.unmerge_cells("B12:B13")  # a Description merge the download must keep
+            return n
+
+        with patch.object(export_bcs_writeback, "split_role_column_merges", side_effect=one_extra):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                self._export_internal()
+        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) - 1}", str(ctx.exception))
+
+    def test_a_rate_stored_on_a_merged_row_is_not_written_and_is_counted(self):
+        self._add_rate(7, 111.0)
+        self._add_rate(8, 222.0)
+        res, ws = self._export_internal()
+        self.assertEqual(ws["E7"].value, 111.0)
+        self.assertIsNone(ws["E8"].value)
+        self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
