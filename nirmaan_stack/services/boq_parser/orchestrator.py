@@ -257,13 +257,16 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
                 text_role_columns = cols
 
         # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
-        # (below header_row and any header tier skipped after it), so header-row merges keep
-        # propagating for area detection.
+        # (from the first data row on), so header-row merges keep propagating for area detection.
         merge_role_columns = {
             col for col, cr in sheet_config.column_role_map.items()
             if cr.role in MERGE_ROLE_ROLES
         }
-        first_data_row = max([header_row or 0, *sheet_config.skip_top_rows_after_header]) + 1
+        # First data row (GLOSSARY): header_row + 1, advanced past the excluded rows that
+        # immediately follow the header. An excluded row further down the sheet does not count.
+        first_data_row = (header_row or 0) + 1
+        while first_data_row in skip_rows:
+            first_data_row += 1
 
         raw_rows = [
             rr for rr in reader.iter_rows(
