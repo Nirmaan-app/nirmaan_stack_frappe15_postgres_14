@@ -215,6 +215,8 @@ function rowOwnAmount(
   columnFormulas: ColumnFormula[],
   choiceMap: Map<string, ReconChoice>,
 ): number | null {
+  // A MERGED row (spec #1773) has no amount of its own: its figures belong to its merge's top row.
+  if (row.merged_into_row) return null;
   // FORMULA-WINS (only when one applies) -- reuses F2's precedence + evaluator.
   const concreteCol: AmountFormulaRef = {
     value_field: amountD.value_field,

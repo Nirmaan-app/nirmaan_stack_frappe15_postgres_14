@@ -849,8 +849,14 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  * without override) -> read-only. The Preamble/Line-Item asymmetry is a DELIBERATE owner-
  * locked rule -- do NOT "fix" it into uniformity. The descriptor's is-rate-cell test is
  * applied SEPARATELY at the call site (this is the ROW axis only). Pure -- unit-tested.
+ *
+ * A MERGED row (spec #1773, `merged_into_row` set) is tested FIRST, before the override: its rate
+ * belongs to its merge's top row, so "Price any row" never unlocks it. Every rate-write path (typing,
+ * paste, cut, fill, the menu, undo/redo, the rate helper) reaches this predicate, and the server's
+ * save gate refuses the same rows.
  */
 export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
+  if (row.merged_into_row) return false;
   if (override) return true;
   if (row.node_type === "Line Item") return true;
   return row.node_type === "Preamble" && isRowQtyBearing(row);
