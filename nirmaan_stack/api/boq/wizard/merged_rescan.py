@@ -109,17 +109,18 @@ def _value(layer, record, field, label, value) -> dict:
 
 
 def _node_values(node, areas) -> list:
+    """The cells the old parse copied down onto the row from its top row."""
     out = []
     if is_nonzero_qty(node.qty):
-        out.append(_value("node", node.name, "qty", "Qty", node.qty))
+        out.append(_value("node", node.name, "qty", "Copied Qty", node.qty))
     for f in _MONEY_FIELDS:
         if node.get(f):
-            out.append(_value("node", node.name, f, _NODE_FIELDS[f], node.get(f)))
+            out.append(_value("node", node.name, f, f"Copied {_NODE_FIELDS[f]}", node.get(f)))
     for a in areas:
         for f, label in _NODE_FIELDS.items():
             v = a.get(f)
             if (is_nonzero_qty(v) if f == "qty" else v):
-                out.append(_value("node_area", a.name, f, f"{label} ({a.area_name})", v))
+                out.append(_value("node_area", a.name, f, f"Copied {label} ({a.area_name})", v))
     return out
 
 
@@ -153,7 +154,7 @@ def _layer_values(boq_name, sheet_name, cv, rows) -> dict:
                                        f"Colour, column {c.col_letter}", c.color))
     for d in read("BoQ Cell Dismissal", ["flag_kind"]):
         out[d.excel_row].append(_value("dismissal", d.name, d.flag_kind,
-                                       f"Dismissed flag ({d.flag_kind})", "dismissed"))
+                                       f"Dismissed flag ({d.flag_kind.replace('_', ' ')})", "dismissed"))
     for c in read("BoQ Cell Reconciliation Choice", ["col_letter", "choice"]):
         out[c.excel_row].append(_value("choice", c.name, c.col_letter,
                                        f"Amount choice, column {c.col_letter}", c.choice))
@@ -214,11 +215,24 @@ def _require(value, field):
         frappe.throw(f"{field} is required.", title=f"Missing field: {field}")
 
 
+def _same_number_type(value):
+    """Every number as a float: the browser has one number type, so the list it sends back writes
+    a stored 1.0 as 1, and the comparison must still see the same value."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, dict):
+        return {k: _same_number_type(v) for k, v in value.items()}
+    return value
+
+
 def _fingerprint(rows) -> list:
     """What the user confirmed, in a form two plans can be compared by."""
     return sorted(
         (int(r["excel_row"]), int(r["merged_into_row"]), bool(r["needs_mark"]),
-         tuple(sorted(json.dumps([v["layer"], v["record"], v["field"], v["value"]], sort_keys=True)
+         tuple(sorted(json.dumps([v["layer"], v["record"], v["field"], _same_number_type(v["value"])],
+                                 sort_keys=True)
                       for v in r["values"])))
         for r in rows
     )

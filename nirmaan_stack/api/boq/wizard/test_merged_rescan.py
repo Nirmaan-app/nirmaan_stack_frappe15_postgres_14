@@ -7,6 +7,7 @@ carry the qty, rate and amount copied down from their merge's top. Each class th
 on some rows through the layers' own writes, and drives the plan and the write. Expected values
 are read off the workbook's layout and the values the test stored, never from a run of the code.
 """
+import json
 from unittest.mock import patch
 
 import frappe
@@ -23,6 +24,20 @@ from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 _MERGED = fx.MERGED_ROWS
 _SHEET = fx.SHEET_NAME
+
+
+def _as_the_browser_sends(rows) -> str:
+    """The plan's rows as the dialog posts them back: JavaScript has one number type, so
+    JSON.stringify writes a whole float (1.0) as 1."""
+    def js(v):
+        if isinstance(v, float) and v.is_integer():
+            return int(v)
+        if isinstance(v, dict):
+            return {k: js(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [js(x) for x in v]
+        return v
+    return json.dumps(js(rows))
 
 
 class _CommittedTheOldWay(_ParsedFixture):
@@ -173,7 +188,7 @@ class TestTheRescanWrite(_CommittedTheOldWay):
         plan = get_merged_rescan_plan(boq_name=cls.boq_name, sheet_name=_SHEET)
         cls.result = apply_merged_rescan(boq_name=cls.boq_name, sheet_name=_SHEET,
                                          committed_version=plan["committed_version"],
-                                         rows=frappe.as_json(plan["rows"]))
+                                         rows=_as_the_browser_sends(plan["rows"]))
 
     def test_the_rows_are_marked_with_their_top_row(self):
         self.assertEqual(self.result["rows_marked"], len(_MERGED))
