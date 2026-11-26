@@ -40,10 +40,10 @@ _ROW_CLASS_REASON = {
 }
 
 
-def _skip_reason(node, merged_names):
+def _skip_reason(node, merged_by_node):
     if not node.get("is_current"):
         return "superseded"
-    if node["name"] in merged_names:
+    if node["name"] in merged_by_node:
         return "merged"  # spec #1773: the merge's top row carries the item and its category
     rc = (node.get("row_class") or "").strip()
     return _ROW_CLASS_REASON.get(rc, "other")
@@ -113,14 +113,14 @@ def classify_sheet_rows(boq, sheet_name, discipline, row_filter=None, progress_c
     ]
     total_in_range = len(scope_nodes)
     current_nodes = [n for n in scope_nodes if n.get("is_current")]
-    merged_names = persist.merged_into_row_by_node(n["name"] for n in current_nodes)
-    merged_rows = {n["source_row_number"] for n in current_nodes if n["name"] in merged_names}
+    merged_by_node = persist.merged_into_row_by_node(n["name"] for n in current_nodes)
+    merged_rows = {n["source_row_number"] for n in current_nodes if n["name"] in merged_by_node}
     skipped_by_reason = {}
     for n in scope_nodes:
-        if (n.get("is_current") and n["name"] not in merged_names
+        if (n.get("is_current") and n["name"] not in merged_by_node
                 and (n.get("node_type") or "").strip() in _CLASSIFY_NT):
             continue  # eligible -> classified below
-        reason = _skip_reason(n, merged_names)
+        reason = _skip_reason(n, merged_by_node)
         skipped_by_reason[reason] = skipped_by_reason.get(reason, 0) + 1
     skipped_total = sum(skipped_by_reason.values())
 
