@@ -34,6 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { CARRY_LAYER_KEYS } from "./boqTypes";
+import { mergedRowBadge } from "./mergedRows";
 import type {
   ApplySheetCarryResponse,
   CrossBoqCarryCounts,
@@ -336,12 +337,11 @@ export const SKIP_REASON_LABEL: Record<NonNullable<CrossBoqCarryPlanRow["skip_re
   non_priceable: "Not priceable in the revision",
 };
 
-/** One skipped row's label. A merged row names the row that carries its rate, like the review and
- *  pricing screens' "Merged into row N" pill (owner, 2026-11-27). */
+/** One skipped row's label. A merged row takes the "Merged into row N" pill's own label
+ *  (`mergedRowBadge`, the one home of that wording), naming the row that carries its rate. */
 export function skipReasonLabel(row: CrossBoqCarryPlanRow): string {
   if (!row.skip_reason) return "Not carried";
-  if (row.skip_reason === "merged_row" && row.merged_into_row) return `Merged into row ${row.merged_into_row}`;
-  return SKIP_REASON_LABEL[row.skip_reason];
+  return mergedRowBadge(row)?.label ?? SKIP_REASON_LABEL[row.skip_reason];
 }
 
 /**

@@ -107,7 +107,7 @@ _APPLY_SKIP_REASONS = _PLAN_SKIP_REASONS + ("invalid",)
 
 #: The revision's wording for each skip the shared rate resolver returns. A reason missing here
 #: raises KeyError rather than letting the row fall through to a write with no target column.
-#: `{top}` is the merged row's top row (owner, 2026-11-27).
+#: `{top}` is the merged row's top row, named like the "Merged into row N" pill.
 _RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column does not exist in the revision -- not carried.",
     "merged_row": "Merged into row {top} in the revision -- not carried.",
@@ -211,7 +211,8 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
        skip_reason,             # outcome 1 only: removed|no_rate_column|merged_row|non_priceable
        match_pass,              # AMENDMENT G: 'position' | 'serial' | None when unmatched
        target_col_letter,       # the RE-RESOLVED dest rate column (null on a skip)
-       current_rate, reason}
+       current_rate, reason,
+       merged_into_row}         # the top row on a merged_row skip; else null
     """
     twin = match.original_to_revised   # source excel_row -> dest excel_row (matched pairs only)
     # AMENDMENT G: the source rows the SERIAL second pass paired, as opposed to the Excel position.

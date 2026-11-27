@@ -27,6 +27,7 @@ Public API:
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
 
 import frappe
 from frappe.utils import now_datetime
@@ -2873,7 +2874,7 @@ _CF_SKIP, _CF_CLEAN, _CF_CONFLICT = 1, 2, 3
 #: Copy-forward's wording for each skip `_resolve_rate_carry_target` returns (the revision carry
 #: keeps its own, `cross_boq_carry._RESOLVER_SKIP_TEXT`). A reason missing here raises KeyError
 #: rather than letting the row fall through to a write with no target column. `{top}` is the merged
-#: row's top row (owner, 2026-11-27: name it, like the "Merged into row N" pill).
+#: row's top row, named like the "Merged into row N" pill.
 _CF_RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column no longer exists in the current version -- not copied.",
     "merged_row": "Merged into row {top} in the current version -- not copied.",
@@ -2881,8 +2882,17 @@ _CF_RESOLVER_SKIP_TEXT = {
 }
 
 
+class _CarryTarget(NamedTuple):
+    """Where one source rate lands on the target version (see `_resolve_rate_carry_target`)."""
+
+    col: str | None            # the re-resolved target rate column; None on a skip
+    skip_reason: str | None    # None = clean or conflict
+    dest_cell: dict | None     # the already-filled record there (a CONFLICT), else None
+    merged_into_row: int | None = None  # the top row, on a "merged_row" skip only
+
+
 def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_row,
-                               committed_version, area, rate_kind):
+                               committed_version, area, rate_kind) -> _CarryTarget:
     """SHARED rate-carry cell resolver -- the single home for "given a source (area, rate_kind),
     where does it land on the TARGET version and is it clean?". Called by BOTH the same-BOQ
     copy-forward (_build_copy_forward_plan) and the cross-BOQ rate carry
@@ -2890,30 +2900,30 @@ def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_r
     CF3 rate-column re-resolution, the priceability re-gate, and clean-vs-conflict detection
     (ADR-0014 D9 / the plan's "plan and apply must not drift"). PURE READ.
 
-    Returns (target_col, skip_reason, dest_cell, merged_into_row); `merged_into_row` is the top row
-    on a "merged_row" skip and None otherwise:
-      * skip_reason == "no_rate_column" -> (None, ..., None): (area, rate_kind) is unresolvable on
-        the target version's columns.
-      * skip_reason == "merged_row"     -> (None, ..., None): the target node is a merged row (spec
-        #1773). Its rate belongs to its top row, so no carry writes one there. Tested BEFORE
-        priceability, so a merged row is reported as one whatever its node type.
-      * skip_reason == "non_priceable"  -> (None, ..., None): the target node fails the priceability
-        re-gate WITHOUT the override (`allow_non_priceable` is deliberately not honoured on a carry).
-      * skip_reason is None -> (target_col, None, dest_cell): dest_cell is the already-filled pricing
-        record at (excel_row, target_col) for a CONFLICT, else None for a CLEAN copy.
+    Returns a `_CarryTarget`:
+      * skip_reason == "no_rate_column": (area, rate_kind) is unresolvable on the target version's
+        columns.
+      * skip_reason == "merged_row": the target node is a merged row (spec #1773), and
+        `merged_into_row` is its top row. Its rate belongs to its top row, so no carry writes one
+        there. Tested BEFORE priceability, so a merged row is reported as one whatever its type.
+      * skip_reason == "non_priceable": the target node fails the priceability re-gate WITHOUT the
+        override (`allow_non_priceable` is deliberately not honoured on a carry).
+      * skip_reason is None: `col` is the target column and `dest_cell` the already-filled pricing
+        record at (excel_row, col) for a CONFLICT, else None for a CLEAN copy.
+      Every skip has `col` and `dest_cell` None.
 
     The (area, rate_kind) inverse is re-resolved against the TARGET version's columns (rate_index) --
     the SOURCE cell's bare col_letter is NEVER a write target (the CF3 safety rule)."""
     target_col = rate_index.get((area, rate_kind))
     if not target_col:
-        return None, "no_rate_column", None, None
+        return _CarryTarget(None, "no_rate_column", None)
     node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
     top = node_merged_into_row(node["name"])
     if top:
-        return None, "merged_row", None, top
+        return _CarryTarget(None, "merged_row", None, top)
     if not _node_priceable_without_override(node.get("node_type"), node["name"], node.get("qty")):
-        return None, "non_priceable", None, None
-    return target_col, None, filled.get((excel_row, target_col)), None
+        return _CarryTarget(None, "non_priceable", None)
+    return _CarryTarget(target_col, None, filled.get((excel_row, target_col)))
 
 
 def _assert_carry_versions_distinct(source_boq, source_version, dest_boq, dest_version) -> None:
