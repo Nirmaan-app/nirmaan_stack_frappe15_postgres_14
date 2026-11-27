@@ -1,0 +1,215 @@
+"""Merged rows are Notes under their top row (spec #1773, ticket #1788), through the wizard's API.
+
+The parse worker on the shared fixture workbook (`merged_items.py`): the review rows it writes, the
+review edits that refuse to change a merged row's type or parent, the revision's review carry, and
+old committed BoQs. Expected values are read off the workbook's layout, never from a run of the code.
+"""
+import json
+
+import frappe
+
+from nirmaan_stack.api.boq.wizard import ai_assist, gemini_assist, review_screen
+from nirmaan_stack.api.boq.wizard.parse_run import _run_parse_worker
+from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
+from nirmaan_stack.api.boq.wizard.test_merged_rows_patch import _CommittedTheOldWay
+from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
+from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
+
+_MERGED = fx.MERGED_ROWS
+_REVIEW_ROW = "BoQ Review Row"
+_STRUCTURE = ("classification", "parent_index", "human_classification", "human_parent", "human_is_root")
+
+
+def _review_rows(boq_name):
+    return {
+        r.source_row_number: r for r in frappe.get_all(
+            _REVIEW_ROW, filters={"boq": boq_name, "sheet_name": fx.SHEET_NAME},
+            fields=["name", "row_index", "source_row_number", "merged_into_row",
+                    "revision_carry_status", *_STRUCTURE],
+        )
+    }
+
+
+def _parent_excel_row(rows, row):
+    by_index = {r.row_index: n for n, r in rows.items()}
+    return by_index.get(row.parent_index)
+
+
+class TestMergedRowsReviewAsNotes(_ParsedFixture):
+
+    def test_each_merged_review_row_is_a_note_under_its_top_row(self):
+        rows = _review_rows(self.boq_name)
+        for excel_row, top in _MERGED.items():
+            with self.subTest(row=excel_row):
+                self.assertEqual(rows[excel_row].classification, "note")
+                self.assertEqual(_parent_excel_row(rows, rows[excel_row]), top)
+
+
+class TestReviewEditsRefuseMergedRows(_ParsedFixture):
+
+    def setUp(self):
+        self.rows = _review_rows(self.boq_name)
+        self.before = self._structure()
+
+    def tearDown(self):
+        frappe.db.rollback()
+        self.assertEqual(self._structure(), self.before, "a refused edit changed a row")
+
+    def _structure(self):
+        return {n: tuple(r[f] for f in _STRUCTURE) for n, r in _review_rows(self.boq_name).items()}
+
+    def _idx(self, excel_row):
+        return self.rows[excel_row].row_index
+
+    def _refused(self, call):
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            call()
+        return str(ctx.exception)
+
+    def test_save_review_edit_refuses_a_merged_rows_type_naming_its_top_row(self):
+        msg = self._refused(lambda: review_screen.save_review_edit(
+            self.boq_name, fx.SHEET_NAME, self._idx(10), "human_classification", "line_item"))
+        self.assertIn("row 9", msg)
+
+    def test_save_review_edit_refuses_a_merged_rows_parent_naming_its_top_row(self):
+        msg = self._refused(lambda: review_screen.save_review_edit(
+            self.boq_name, fx.SHEET_NAME, self._idx(16), "human_parent", self._idx(6)))
+        self.assertIn("row 15", msg)
+
+    def test_save_review_restructure_refuses_a_merged_row(self):
+        msg = self._refused(lambda: review_screen.save_review_restructure(
+            self.boq_name, fx.SHEET_NAME, self._idx(8), "line_item", child_moves={}))
+        self.assertIn("row 7", msg)
+
+    def test_save_review_restructure_refuses_to_move_a_merged_child(self):
+        msg = self._refused(lambda: review_screen.save_review_restructure(
+            self.boq_name, fx.SHEET_NAME, self._idx(9), "note",
+            child_moves=json.dumps({self._idx(10): self._idx(6)})))
+        self.assertIn("row 9", msg)
+
+    def test_the_ai_accepts_refuse_a_merged_row(self):
+        for accept in (ai_assist.accept_ai_suggestion, gemini_assist.accept_gemini_suggestion):
+            with self.subTest(accept=accept.__name__):
+                msg = self._refused(lambda: accept(
+                    self.boq_name, fx.SHEET_NAME, self._idx(11), accept_classification=True))
+                self.assertIn("row 9", msg)
+                frappe.db.rollback()
+
+    def test_a_row_that_is_not_merged_still_takes_a_type_and_its_merged_rows_stay(self):
+        # Row 9 (the top of rows 10-11) becomes a Note; its merged rows stay Notes under it.
+        try:
+            review_screen.save_review_restructure(
+                self.boq_name, fx.SHEET_NAME, self._idx(9), "note", child_moves={})
+            rows = _review_rows(self.boq_name)
+            self.assertEqual(rows[9].human_classification, "note")
+            for excel_row in (10, 11):
+                self.assertEqual(rows[excel_row].classification, "note")
+                self.assertEqual(_parent_excel_row(rows, rows[excel_row]), 9)
+        finally:
+            # The endpoint committed: put row 9 back for the other tests (a fixture write on a
+            # review row, which carries no doc_events).
+            frappe.db.set_value(_REVIEW_ROW, self.rows[9].name, {
+                "human_classification": self.rows[9].human_classification,
+                "edit_log": None, "edited_by": None, "edited_at": None,
+            }, update_modified=False)
+            frappe.db.commit()
+
+
+class _RetypedBeforeTheRule(_CommittedTheOldWay):
+    """The fixture committed before #1788, where a reviewer had made merged rows 8 and 16 Line Items
+    under the section (row 5), as the review screen allowed then."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        section = cls._node_name(5)
+        for excel_row in (8, 16):
+            # A fixture write of a reviewer's old answer; no BOQ Nodes hook derives anything from
+            # row_class, node_type or parent_node (CODING_STANDARDS § Writing raw SQL, rule 1).
+            frappe.db.set_value("BOQ Nodes", cls._node_name(excel_row), {
+                "row_class": "line_item", "node_type": "Line Item", "parent_node": section,
+            }, update_modified=False)
+        frappe.db.commit()
+
+
+class TestRevisionCarryKeepsMergedNotes(_RetypedBeforeTheRule):
+    """A revision parses the same workbook, so every row matches its twin in the original."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.original = {
+            n.source_row_number: n for n in frappe.get_all(
+                "BOQ Nodes", filters={"boq": cls.boq_name, "is_current": 1},
+                fields=["name", "source_row_number", "row_class", "parent_node"])}
+        rev = frappe.new_doc("BOQs")
+        rev.project = cls.project
+        rev.boq_name = f"Merged Notes Revision {frappe.generate_hash(length=6)}"
+        rev.tax_treatment = "Pre-tax"
+        rev.origin = "revision"
+        rev.source_boq = cls.boq_name
+        rev.source_file_url = str(fx.FIXTURE_PATH)
+        rev.append("sheet_drafts", {
+            "sheet_name": fx.SHEET_NAME, "sheet_order": 1, "source_sheet_name": fx.SHEET_NAME,
+            "wizard_status": "Config Done", "sheet_config": json.dumps(fx.SHEET_CONFIG),
+        })
+        rev.insert(set_name=fixture_boq_name("MERGED_NOTE_REV"), ignore_permissions=True)
+        cls.rev = rev.name
+        frappe.db.commit()
+        _run_parse_worker(cls.rev)
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        failures = []
+        for label, purge in (
+            ("revision review rows", lambda: frappe.db.delete(_REVIEW_ROW, {"boq": cls.rev})),
+            ("revision boq", lambda: purge_boq(cls.rev)),
+        ):
+            try:
+                purge()
+                frappe.db.commit()
+            except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
+                frappe.db.rollback()
+                failures.append(f"{label}: {exc!r}")
+        super().tearDownClass()
+        if failures:
+            raise AssertionError(f"clean-up of {cls.rev} left records: {failures}")
+
+    def _original_parent_row(self, excel_row):
+        parent = self.original[excel_row].parent_node
+        return next((n for n, node in self.original.items() if node.name == parent), None)
+
+    def test_the_original_placed_its_merged_rows_otherwise(self):
+        for excel_row in (8, 16):
+            self.assertEqual((self.original[excel_row].row_class, self._original_parent_row(excel_row)),
+                             ("line_item", 5))
+
+    def test_the_carry_leaves_each_merged_rows_note_and_top_row_parent(self):
+        rows = _review_rows(self.rev)
+        for excel_row, top in _MERGED.items():
+            with self.subTest(row=excel_row):
+                self.assertEqual(rows[excel_row].classification, "note")
+                self.assertEqual(_parent_excel_row(rows, rows[excel_row]), top)
+
+    def test_rows_that_are_not_merged_still_carry(self):
+        rows = _review_rows(self.rev)
+        self.assertEqual(rows[6].revision_carry_status, "Copied")
+        self.assertEqual(rows[6].classification, self.original[6].row_class)
+
+
+class TestOldCommittedBoqsKeepTheirTypes(_RetypedBeforeTheRule):
+    """A BoQ committed before #1788, then marked by the #1778 patch (which parses the sheet again)."""
+
+    def _types(self):
+        return {
+            n.source_row_number: (n.row_class, n.node_type, n.parent_node) for n in frappe.get_all(
+                "BOQ Nodes", filters={"boq": self.boq_name, "is_current": 1},
+                fields=["source_row_number", "row_class", "node_type", "parent_node"])
+        }
+
+    def test_the_merged_row_patch_changes_no_row_type_or_parent(self):
+        before = self._types()
+        self.assertEqual(before[8][:2], ("line_item", "Line Item"))
+        self._run()
+        self.assertEqual(self._types(), before)

@@ -839,6 +839,29 @@ def _guard_row_at_parser_baseline(boq_name: str, sheet_name: str, row_index: int
         frappe.throw(_BLOCK_THEN_REVERT_MESSAGE, title="Revert to parser first")
 
 
+def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes) -> None:
+    """Refuse a change to the type or parent of a merged row (spec #1773, #1788), naming its top row.
+
+    A merged row is a Note under its merge's top row, decided by the parse from the client's
+    workbook (`merged_into_row`), so no review edit, restructure or AI accept may change either.
+    Called before anything is written; sheet_name VERBATIM (#152)."""
+    merged = frappe.get_all(
+        "BoQ Review Row",
+        filters={"boq": boq_name, "sheet_name": sheet_name,
+                 "row_index": ["in", list(row_indexes)], "merged_into_row": [">", 0]},
+        fields=["source_row_number", "merged_into_row"],
+        order_by="row_index asc",
+        limit=1,
+    )
+    if merged:
+        row, top = merged[0].source_row_number, merged[0].merged_into_row
+        frappe.throw(
+            f"Row {row} is merged with row {top} in the client's file, so it stays a Note under "
+            f"row {top}. Its type and parent cannot be changed.",
+            title="Merged row",
+        )
+
+
 # ---------------------------------------------------------------------------
 # Shared row-write helper (save-inside / commit-outside)
 # ---------------------------------------------------------------------------
@@ -2132,6 +2155,9 @@ def save_review_edit(
     except (ValueError, TypeError):
         frappe.throw("row_index must be an integer.", title="Invalid row_index")
 
+    if field in ("human_classification", "human_parent"):
+        _guard_not_merged_rows(boq_name, sheet_name, [row_index])
+
     # --- Field-specific validation ---
 
     if field == "human_classification":
@@ -2420,6 +2446,9 @@ def save_review_restructure(
                 title="Invalid child_moves",
             )
         moves[ck] = cv
+
+    # A merged row keeps its type and its parent: neither the row nor a merged child may move.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index, *moves])
 
     # --- Fetch the whole sheet once; build the effective-parent map (reused for both
     #     per-child validation and the batch cycle-guard). Mirrors the single-row

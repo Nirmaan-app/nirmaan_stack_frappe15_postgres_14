@@ -62,6 +62,7 @@ from nirmaan_stack.api.boq.wizard.review_screen import (
     _SHEET_FINALIZED,
     _apply_and_save_row_edit,
     _get_sheet_wizard_status,
+    _guard_not_merged_rows,
     _guard_row_at_parser_baseline,
     _guard_sheet_not_frozen,
     resolve_effective,
@@ -403,6 +404,7 @@ def accept_gemini_suggestion(
     # Gemini acceptance, OR a manual human edit), BLOCK -- the user must Revert to parser
     # first. This REPLACES the prior cross-provider pre-revert (which silently folded a
     # standing Claude acceptance into this gemini accept).
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index])  # spec #1773, #1788
     _guard_row_at_parser_baseline(boq_name, sheet_name, row_index)
 
     row_name = frappe.db.get_value(
