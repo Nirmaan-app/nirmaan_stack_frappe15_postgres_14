@@ -1086,6 +1086,10 @@ class TestPlacementCombinedRateAndEverySkip(FrappeTestCase):
         covered = set(self.result["cost_skipped"].values()) | {
             "this is a general-specs sheet, which carries no priced rows",
             "cost tracking is switched off for this sheet",
+            # Pinned on the merged-items fixture: test_export_merged_rows
+            # .test_a_sheet_whose_every_cost_is_on_a_merged_row_gets_no_cost_block_and_says_why
+            "every cost on this sheet is on a merged row, below its item's top row, so none "
+            "was written",
         }
         # ⚠️ A MARGIN SKIP IS REPORTED ON THE BLOCK, NOT IN `cost_skipped` -- the sheet DID get
         # a cost block, so it is not a skipped block. Slice 6 added three such reasons, and

@@ -17,7 +17,13 @@ import openpyxl
 from frappe.tests.utils import FrappeTestCase
 from openpyxl.styles import Border, PatternFill, Side
 
-from nirmaan_stack.api.boq.wizard import commit_pipeline, export_merges, export_writeback
+from nirmaan_stack.api.boq.wizard import (
+    commit_pipeline,
+    export_bcs_writeback,
+    export_merges,
+    export_writeback,
+)
+from nirmaan_stack.api.boq.wizard.export_bcs_writeback import _generate_internal_workbook
 from nirmaan_stack.api.boq.wizard.export_writeback import _generate_priced_workbook
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
@@ -127,14 +133,14 @@ class _CommittedFixture(FrappeTestCase):
         doc.insert(ignore_permissions=True)
         frappe.db.commit()
 
-    def _export(self, workbook_path=None):
-        """Download the priced workbook from a throwaway copy of `workbook_path` (default: the
-        fixture). Returns (response, the downloaded worksheet)."""
+    def _export(self, workbook_path=None, generate=_generate_priced_workbook):
+        """Download a priced workbook (default: the client one) from a throwaway copy of
+        `workbook_path` (default: the fixture). Returns (response, the downloaded worksheet)."""
         fd, copy = tempfile.mkstemp(suffix=".xlsx")
         os.close(fd)
         shutil.copy(workbook_path or fx.FIXTURE_PATH, copy)
         try:
-            res = _generate_priced_workbook(self.boq_name, [fx.SHEET_NAME], copy)
+            res = generate(self.boq_name, [fx.SHEET_NAME], copy)
         finally:
             os.unlink(copy)
         fd, out = tempfile.mkstemp(suffix=".xlsx")
@@ -299,3 +305,114 @@ class TestWhichMergesSplit(FrappeTestCase):
                                                        header_row=fx.HEADER_ROW)
         self.assertEqual(split, 1)
         self.assertEqual({r.coord for r in ws.merged_cells.ranges}, {"C3:C4", "B9:B10"})
+
+    def test_a_role_on_an_unreadable_column_letter_is_ignored(self):
+        # A committed map can carry a letter that names no column; the download still goes ahead.
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.merge_cells("E7:E8")
+        role_map = {**fx.SHEET_CONFIG["column_role_map"], "??": {"role": "rate_supply", "area": None}}
+        split = export_merges.split_role_column_merges(ws, role_map, header_row=fx.HEADER_ROW)
+        self.assertEqual(split, 1)
+        self.assertEqual(list(ws.merged_cells.ranges), [])
+
+
+class TestInternalWorkbookOnMergedItems(_CommittedFixture):
+    """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
+    same merges as the client download and writes its BCS columns on top rows only."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        frappe.db.set_value("BoQ Sheet",
+                            {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
+                            "bcs_enabled", 1, update_modified=False)
+        frappe.db.commit()
+
+    def setUp(self):
+        super().setUp()
+        frappe.db.delete("BoQ Row BCS Rate", {"boq": self.boq_name})
+        frappe.db.commit()
+
+    def _add_cost(self, excel_row, combined):
+        doc = frappe.new_doc("BoQ Row BCS Rate")
+        doc.update({
+            "boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
+            "committed_version": self.cv, "supply_rate": 0.0, "install_rate": 0.0,
+            "combined_rate": combined, "is_filled": 1, "bcs_version": 1, "is_current": 1,
+            "bcs_rated_at": frappe.utils.now(),
+        })
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    def _export_internal(self):
+        return self._export(generate=_generate_internal_workbook)
+
+    def test_the_internal_download_splits_the_same_merges_as_the_client_download(self):
+        self._add_cost(7, 90000.0)
+        _, ws = self._export_internal()
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
+
+    @staticmethod
+    def _column_under(ws, header):
+        """The column letter whose header-row cell reads `header`."""
+        for cell in ws[fx.HEADER_ROW]:
+            if cell.value == header:
+                return cell.column_letter
+        raise AssertionError(f"no {header!r} column on the header row")
+
+    def test_bcs_cost_total_and_margin_appear_on_top_rows_only(self):
+        # Costs on both top rows and on the merged rows below them (stale: saved before the lock).
+        for row, cost in ((7, 90000.0), (8, 1.0), (9, 20000.0), (10, 2.0), (11, 3.0)):
+            self._add_cost(row, cost)
+        _, ws = self._export_internal()
+        for header in ("BCS Cost", "BCS Total Amount", "% Margin"):
+            col = self._column_under(ws, header)
+            with self.subTest(column=header):
+                self.assertIsNotNone(ws[f"{col}7"].value)
+                self.assertIsNotNone(ws[f"{col}9"].value)
+                self.assertEqual([ws[f"{col}{r}"].value for r in (8, 10, 11)], [None] * 3)
+        self.assertEqual(ws[f"{self._column_under(ws, 'BCS Cost')}9"].value, 20000.0)
+
+    def test_a_stale_bcs_cost_on_a_merged_row_is_not_written_and_is_counted(self):
+        self._add_cost(7, 90000.0)
+        self._add_cost(8, 1.0)
+        self._add_cost(16, 5.0)
+        res, ws = self._export_internal()
+        self.assertIsNone(ws[f"{self._column_under(ws, 'BCS Cost')}16"].value)
+        self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
+        self.assertEqual(res["cost_blocks"][fx.SHEET_NAME]["rows"], 1, "only row 7 is costed")
+
+    def test_a_sheet_whose_every_cost_is_on_a_merged_row_gets_no_cost_block_and_says_why(self):
+        self._add_cost(8, 1.0)
+        self._add_cost(10, 2.0)
+        res, ws = self._export_internal()
+        self.assertNotIn(fx.SHEET_NAME, res["cost_blocks"])
+        # The exact text test_export_bcs_writeback's every-skip-reason guard counts as pinned here.
+        self.assertEqual(res["cost_skipped"][fx.SHEET_NAME],
+                         "every cost on this sheet is on a merged row, below its item's top row, "
+                         "so none was written")
+        self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
+
+    def test_the_safety_check_expects_exactly_the_merges_split(self):
+        self._add_cost(7, 90000.0)
+        real = export_bcs_writeback.split_role_column_merges
+
+        def one_extra(ws, *args):
+            n = real(ws, *args)
+            ws.unmerge_cells("B12:B13")  # a Description merge the download must keep
+            return n
+
+        with patch.object(export_bcs_writeback, "split_role_column_merges", side_effect=one_extra):
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                self._export_internal()
+        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) - 1}", str(ctx.exception))
+
+    def test_a_rate_stored_on_a_merged_row_is_not_written_and_is_counted(self):
+        self._add_rate(7, 111.0)
+        self._add_rate(8, 222.0)
+        res, ws = self._export_internal()
+        self.assertEqual(ws["E7"].value, 111.0)
+        self.assertIsNone(ws["E8"].value)
+        self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})

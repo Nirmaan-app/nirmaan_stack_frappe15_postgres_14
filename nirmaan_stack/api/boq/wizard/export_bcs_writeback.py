@@ -70,6 +70,10 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 
 # ── api -> api. Every stamping rule has ONE definition and it is over there. ──────
+from nirmaan_stack.api.boq.wizard.export_merges import (
+    drop_merged_row_rates,
+    split_role_column_merges,
+)
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _XLSX_CONTENT_TYPE,
     _apply_colors,
@@ -440,10 +444,15 @@ def _guarded(body: str, sheet_cells: list, require_all: bool,
 
 def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     """Append this sheet's cost columns and its Total column. Returns a report:
-    `{cost_columns, total_column, rows, formulas, reason}`. `reason` is set (and the rest
-    empty) whenever the block was deliberately skipped -- the caller surfaces it, because a
-    silently absent cost block on an internal cost file is worse than a visible refusal."""
-    empty = {"cost_columns": {}, "total_column": None, "rows": 0, "formulas": 0}
+    `{cost_columns, total_column, rows, formulas, merged_skipped, reason}`. `reason` is set (and
+    the columns, rows and formulas empty) whenever the block was deliberately skipped -- the
+    caller surfaces it, because a silently absent cost block on an internal cost file is worse
+    than a visible refusal. `merged_skipped` counts the stored cost rows (one per row, whatever
+    its supply, install and combined figures) left out because the row is a merged row
+    (ADR-0051: a merged item's figures sit on its top row only); it is set even when the block
+    is skipped after that point."""
+    empty = {"cost_columns": {}, "total_column": None, "rows": 0, "formulas": 0,
+             "merged_skipped": 0}
     cv = plan.commit_version
     if not frappe.db.get_value(_BOQ_SHEET, plan.name, "bcs_enabled"):
         return {**empty, "reason": "cost tracking is switched off for this sheet"}
@@ -453,9 +462,15 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     if not kinds:
         return {**empty, "reason": "this sheet maps no rate column, so it has no cost columns"}
 
-    cost_rows = _cost_rows(boq_name, sheet_name, cv)
-    if not cost_rows:
+    stored = _cost_rows(boq_name, sheet_name, cv)
+    if not stored:
         return {**empty, "reason": "no costs have been entered on this sheet yet"}
+    kept, merged_skipped = drop_merged_row_rates(list(stored.values()), plan.name)
+    empty = {**empty, "merged_skipped": merged_skipped}
+    cost_rows = {int(r["excel_row"]): r for r in kept}
+    if not cost_rows:
+        return {**empty, "reason": "every cost on this sheet is on a merged row, below its "
+                                   "item's top row, so none was written"}
 
     # WHERE the block starts: the TRUE data edge (the rightmost MAPPED column), never
     # openpyxl's max_column, which recon found inflated by empty styled cells.
@@ -529,6 +544,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
         "margin_skipped": margin["reason"],
         "rows": len(cost_rows),
         "formulas": len(bodies) + margin["formulas"],
+        "merged_skipped": merged_skipped,
         "reason": None if bodies else "this sheet's quantity columns could not be resolved, "
                                       "so no Total column was written",
     }
@@ -673,9 +689,11 @@ def _generate_internal_workbook(
     """Stamp the client-facing layers AND the cost block onto the workbook at src_path (a
     throwaway COPY), assert fidelity, and return the download payload.
 
-    ⚠️ THE PASS ORDER MIRRORS THE CLIENT EXPORT'S AND THEN ADDS ONE STEP. Rates, then user
-    colours, then the system teal LAST so it wins on a stamped rate cell, then the REMARK
-    COLUMN, then the COST BLOCK.
+    ⚠️ THE PASS ORDER MIRRORS THE CLIENT EXPORT'S AND THEN ADDS ONE STEP. The merged-item
+    split (ADR-0051), rates, then user colours, then the system teal LAST so it wins on a
+    stamped rate cell, then the REMARK COLUMN, then the COST BLOCK. A rate or a cost stored on a
+    merged row is left out and counted (`merged_row_values_skipped`, `merged_row_costs_skipped`),
+    so every figure the block writes sits on a merged item's top row.
 
     ⚠️ REMARKS BEFORE THE BLOCK -- REVERSED at the live check (owner ruling 2026-08-19; this
     read the other way round under planning Q9). `Nirmaan Remarks` keeps the position it holds
@@ -704,7 +722,10 @@ def _generate_internal_workbook(
     remark_cols: dict = {}
     cost_blocks: dict = {}
     cost_skipped: dict = {}
+    merged_rates_skipped: dict = {}
+    merged_costs_skipped: dict = {}
     formulas_written = 0
+    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -737,6 +758,12 @@ def _generate_internal_workbook(
             order_by="excel_row asc",
         )
 
+        # Merged items exactly as the client download treats them (ADR-0051): the same split,
+        # and a rate stored on a merged row left out and counted.
+        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
+        pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
+        if merged_skipped:
+            merged_rates_skipped[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
@@ -757,6 +784,8 @@ def _generate_internal_workbook(
 
         block = _write_bcs_block(ws, plan, boq_name, sn)
         formulas_written += block["formulas"]
+        if block["merged_skipped"]:
+            merged_costs_skipped[sn] = block["merged_skipped"]
         if block["cost_columns"]:
             cost_blocks[sn] = {
                 "cost_columns": block["cost_columns"],
@@ -776,14 +805,17 @@ def _generate_internal_workbook(
             skipped_by_sheet[sn] = sorted({s["col_letter"] for s in skipped})
         exported.append(sn)
 
-    # ⚠️ THE FIDELITY GUARD IS THE CLIENT EXPORT'S, WITH ONE TERM ADJUSTED (planning Q10). That
-    # guard asserts the saved copy carries the SAME number of formulas, merges, worksheets and
-    # defined names as the workbook we loaded -- it exists to catch openpyxl silently mangling
-    # the client's own formulas on a round trip. This export adds formulas ON PURPOSE, so the
-    # expectation is `before + exactly the number we wrote`, and every other term stays
-    # untouched. Asserting nothing about formulas instead would have thrown away the guard's
-    # main job to make room for its one legitimate exception.
-    expected = {**before, "formulas": before["formulas"] + formulas_written}
+    # ⚠️ THE FIDELITY GUARD IS THE CLIENT EXPORT'S, WITH TWO TERMS ADJUSTED (planning Q10;
+    # ADR-0051). That guard asserts the saved copy carries the SAME number of formulas, merges,
+    # worksheets and defined names as the workbook we loaded -- it exists to catch openpyxl
+    # silently mangling the client's own formulas on a round trip. This export adds formulas ON
+    # PURPOSE, so the expectation is `before + exactly the number we wrote`; it splits merged
+    # items exactly as the client export does, so merges are `before - exactly the number
+    # split`. Worksheets and defined names stay untouched. Asserting nothing about formulas
+    # instead would have thrown away the guard's main job to make room for its one legitimate
+    # exception.
+    expected = {**before, "formulas": before["formulas"] + formulas_written,
+                "merges": before["merges"] - merges_split}
 
     saved = src_path + ".bcs.xlsx"
     try:
@@ -809,6 +841,8 @@ def _generate_internal_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
+        "merged_row_values_skipped": merged_rates_skipped,
+        "merged_row_costs_skipped": merged_costs_skipped,
         "remark_columns": remark_cols,
         "cost_blocks": cost_blocks,
         "cost_skipped": cost_skipped,
@@ -832,6 +866,8 @@ def export_priced_workbook_with_bcs(boq_name: str = None, sheet_names: Any = Non
     on a missing `source_file_url`.
 
     Returns {filename, content_type, content_base64, exported_sheets, skipped_formula_columns,
+    merged_row_values_skipped ({sheet: count of rate cells stored on a merged row, left out}),
+    merged_row_costs_skipped ({sheet: count of BCS cost rows stored on a merged row, left out}),
     remark_columns, cost_blocks, cost_skipped}. NOTHING is written to the database -- in
     particular `last_exported_at` is left alone (see `_generate_internal_workbook`).
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_bcs_writeback.export_priced_workbook_with_bcs

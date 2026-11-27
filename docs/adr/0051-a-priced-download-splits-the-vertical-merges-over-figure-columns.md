@@ -16,14 +16,17 @@ We decided:
    the role list the parser uses for merged rows (`orchestrator.MERGE_ROLE_ROLES`). Every other merge stays:
    title and header-row merges, single-row merges such as Rate-and-Amount across, Description-only merges, and
    every merge on a sheet that is not being downloaded. The helper is `export_merges.split_role_column_merges`,
-   kept outside the client module so the internal download can import it (#1782 wires that one in).
+   kept outside the client module so the internal download with BCS (`export_bcs_writeback`) uses it too
+   (#1782): both downloads split the same merges.
 2. **Each split cell keeps its look:** it keeps its own border (the merge's edges) and takes the merge's top cell's
    fill, number format, alignment and font, because Excel drew the top cell's style over the whole merge (owner,
    2026-11-27, for fill). The unmerge otherwise leaves an unstyled cell.
 3. **Rates land on top rows only.** A rate still stored on a merged row is never written; the response counts it
    per sheet (`merged_row_values_skipped`). Which rows are merged is the committed nodes' `merged_into_row`, read
    through `persist.merged_into_row_by_node`, never re-read from the workbook, and the rate's Excel row decides,
-   so a rate stored without its node is left out too.
+   so a rate stored without its node is left out too. The internal download leaves out a BCS cost stored on a
+   merged row the same way and counts it, one per stored cost row (`merged_row_costs_skipped`), so BCS Cost, BCS Total Amount and % Margin
+   sit on top rows only (#1782).
 4. **The fidelity check stays exact:** it expects the merged-range count to fall by exactly the number of merges
    split, and formulas, sheets and defined names unchanged. One split too many or too few still refuses the
    download.

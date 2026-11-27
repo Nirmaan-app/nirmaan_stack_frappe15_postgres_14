@@ -13,8 +13,9 @@ to the top row. Before rates are stamped, a priced download:
     and leaves every other merge. The fidelity check then expects exactly that many fewer merged
     ranges.
 
-The client download (export_writeback) uses both. They live here, outside it, so the internal
-download can import them too; wiring that one in is ticket #1782.
+Both priced downloads use them: the client download (export_writeback) and the internal one
+with BCS (export_bcs_writeback, #1782), which also leaves out a BCS cost stored on a merged row.
+They live here because export_writeback may never name BCS.
 """
 from __future__ import annotations
 
@@ -46,7 +47,8 @@ def merged_excel_rows(boq_sheet: str) -> set[int]:
 def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
     """Split the stored rates of a committed BoQ Sheet into those to write and the count left out
     because their row is a merged row. Decided by the rate's Excel row, so a rate stored without
-    its node is left out too."""
+    its node is left out too. Any stored records carrying `excel_row` work the same way: the
+    internal download passes its BCS cost rows through it too."""
     merged = merged_excel_rows(boq_sheet)
     kept = [p for p in pricing_rows if int(p["excel_row"]) not in merged]
     return kept, len(pricing_rows) - len(kept)
@@ -54,12 +56,17 @@ def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[lis
 
 def _merge_role_column_indexes(column_role_map: dict) -> set[int]:
     """The 1-based column indexes the committed column_role_map ({letter: {role, area}}) gives a
-    merge role."""
-    return {
-        column_index_from_string(col)
-        for col, entry in (column_role_map or {}).items()
-        if (entry or {}).get("role") in MERGE_ROLE_ROLES
-    }
+    merge role. A letter that names no column is skipped, as `_rightmost_mapped_col_index` skips
+    it: it has no cells, so no merge can overlap it."""
+    indexes = set()
+    for col, entry in (column_role_map or {}).items():
+        if (entry or {}).get("role") not in MERGE_ROLE_ROLES:
+            continue
+        try:
+            indexes.add(column_index_from_string(str(col)))
+        except ValueError:
+            continue
+    return indexes
 
 
 def split_role_column_merges(ws, column_role_map: dict, header_row: int) -> int:
