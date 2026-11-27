@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   canOpenRowDetail,
+  dropMergedRowEntries,
   isBlankMergedFigure,
   isMergedRow,
   mergedChildrenStayLine,
@@ -11,6 +12,7 @@ import {
   mergedRowLockText,
   placeableChildren,
   shownCellValue,
+  withoutDormantValues,
 } from "./mergedRows";
 
 describe("mergedRowBadge", () => {
@@ -183,5 +185,23 @@ describe("mergedRowLeftOutLines (#1773 review)", () => {
   it("says nothing when nothing was left out, or the response predates the counts", () => {
     expect(mergedRowLeftOutLines({}, {})).toEqual([]);
     expect(mergedRowLeftOutLines(undefined, undefined)).toEqual([]);
+  });
+});
+
+describe("dormant values on a merged row (#1773 review)", () => {
+  it("the pricing editor shows no remark or colour on a merged row", () => {
+    const row = { merged_into_row: 7, remark: "typed before", color_by_cell: { E: "yellow" }, description: "d" };
+    expect(withoutDormantValues(row)).toEqual({ merged_into_row: 7, remark: null, color_by_cell: {}, description: "d" });
+  });
+
+  it("any other row is returned as it is, the same object (the grid's row memo holds)", () => {
+    const row = { merged_into_row: 0, remark: "kept", color_by_cell: { E: "yellow" } };
+    expect(withoutDormantValues(row)).toBe(row);
+  });
+
+  it("a merged row's BCS cost or category entry is left out; every other row's stays", () => {
+    const rows = [{ source_row_number: 7 }, { source_row_number: 8, merged_into_row: 7 }];
+    const byExcelRow = new Map([[7, "top"], [8, "merged"], [9, "not in the rows"]]);
+    expect([...dropMergedRowEntries(byExcelRow, rows)]).toEqual([[7, "top"], [9, "not in the rows"]]);
   });
 });

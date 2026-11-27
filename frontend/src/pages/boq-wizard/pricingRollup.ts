@@ -424,6 +424,11 @@ export function rollupByParent(
   if (bcsInput) {
     const bcsRowByIdx = new Map<number, number | null>();
     for (const r of rows) {
+      // A merged row's stored cost is a dormant value (#1773 review): the cost side skips it.
+      if (isMergedRow(r)) {
+        bcsRowByIdx.set(r.row_index, null);
+        continue;
+      }
       const qty = bcsRowQuantity(
         bcsInput.qtySource,
         (e) => resolveDescriptorValue(r, e),

@@ -131,3 +131,26 @@ export function mergedRowLeftOutLines(
     return [`${sheet.trim() || sheet}: ${parts.join(" and ")} on merged rows ${were} left out.`];
   });
 }
+
+/**
+ * Dormant values (GLOSSARY, #1773 review): a remark or colour a person stored on a row before it was
+ * known to be merged. They are kept, never deleted, but the pricing editor shows none of them, like
+ * its rate. Returns the row without them; any other row is returned as it is, the same object.
+ */
+export function withoutDormantValues<R extends MaybeMerged & { remark?: string | null; color_by_cell?: Record<string, string> }>(
+  row: R,
+): R {
+  return isMergedRow(row) ? { ...row, remark: null, color_by_cell: {} } : row;
+}
+
+/**
+ * A per-row layer keyed by Excel row (BCS costs, categories) without the entries of `rows`' merged
+ * rows: their stored values are dormant (#1773 review), so the editor neither shows nor counts them.
+ */
+export function dropMergedRowEntries<V>(
+  byExcelRow: ReadonlyMap<number, V>,
+  rows: ReadonlyArray<MaybeMerged & { source_row_number: number }>,
+): Map<number, V> {
+  const merged = new Set(rows.filter(isMergedRow).map((r) => r.source_row_number));
+  return new Map([...byExcelRow].filter(([excelRow]) => !merged.has(excelRow)));
+}
