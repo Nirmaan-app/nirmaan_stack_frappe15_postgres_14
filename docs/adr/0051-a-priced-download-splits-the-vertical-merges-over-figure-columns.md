@@ -1,6 +1,6 @@
 # ADR 0051 — A priced download splits the vertical merges over unit, qty, rate and amount columns
 
-**Status:** Accepted · 2026-11-27 (owner ruling on #1776) · built 2026-11-26 (box/s1773-export; spec #1773) · makes the one
+**Status:** Superseded by [ADR-0052](0052-a-priced-download-keeps-every-merge-of-the-clients-file.md) (#1789: both downloads keep every merge) · was Accepted · 2026-11-27 (owner ruling on #1776) · built 2026-11-26 (box/s1773-export; spec #1773) · makes the one
 exception to the client priced workbook's founding rule ("NEVER writes amounts, formulas, or structure")
 
 The client priced workbook (`api/boq/wizard/export_writeback.py`) is a copy of the client's own file with our rates
