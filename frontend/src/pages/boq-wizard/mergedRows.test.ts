@@ -182,9 +182,9 @@ describe("mergedRowLeftOutLines (#1773 review)", () => {
     ]);
   });
 
-  it("says nothing when nothing was left out, or the response predates the counts", () => {
+  it("says nothing when nothing was left out", () => {
     expect(mergedRowLeftOutLines({}, {})).toEqual([]);
-    expect(mergedRowLeftOutLines(undefined, undefined)).toEqual([]);
+    expect(mergedRowLeftOutLines({})).toEqual([]);
   });
 });
 

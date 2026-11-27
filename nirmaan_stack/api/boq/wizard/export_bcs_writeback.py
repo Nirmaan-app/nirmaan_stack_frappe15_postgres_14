@@ -72,9 +72,8 @@ from openpyxl.utils import get_column_letter
 # ── api -> api. Every stamping rule has ONE definition and it is over there. ──────
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
-    drop_merged_row_annotations,
     drop_merged_row_records,
-    leave_out_merged,
+    leave_out_merged_values,
 )
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _XLSX_CONTENT_TYPE,
@@ -727,7 +726,7 @@ def _generate_internal_workbook(
     remark_cols: dict = {}
     cost_blocks: dict = {}
     cost_skipped: dict = {}
-    merged_rates_skipped: dict = {}
+    merged_values_skipped: dict = {}
     merged_costs_skipped: dict = {}
     formulas_written = 0
 
@@ -764,10 +763,9 @@ def _generate_internal_workbook(
 
         # Merged items exactly as the client download treats them (ADR-0052): every merge kept,
         # and a rate stored on a merged row or aimed at a covered cell left out and counted.
-        pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
-        colors, remarks, annotations_skipped = drop_merged_row_annotations(colors, remarks, plan.name)
-        if merged_skipped + annotations_skipped:
-            merged_rates_skipped[sn] = merged_skipped + annotations_skipped
+        pricing, colors, remarks, merged_skipped = leave_out_merged_values(ws, pricing, colors, remarks, plan.name)
+        if merged_skipped:
+            merged_values_skipped[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
@@ -843,7 +841,7 @@ def _generate_internal_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
-        "merged_row_values_skipped": merged_rates_skipped,
+        "merged_row_values_skipped": merged_values_skipped,
         "merged_row_costs_skipped": merged_costs_skipped,
         "remark_columns": remark_cols,
         "cost_blocks": cost_blocks,

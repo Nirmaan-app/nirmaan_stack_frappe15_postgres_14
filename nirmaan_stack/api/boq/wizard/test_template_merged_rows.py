@@ -21,6 +21,32 @@ from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 _MERGED = fx.MERGED_ROWS
 
 
+def template_purge_scopes(template):
+    """The purge scopes of a test's own master template (rows, sheets, the template), each run on its own by
+    `run_purge_scopes`. Shared by every merged-rows fixture that makes a template."""
+    return (
+        ("template rows", lambda: template and frappe.db.delete("BoQ Template Row", {"template": template})),
+        ("template sheets", lambda: template and frappe.db.delete(
+            "BoQ Template Sheet", {"parent": template, "parenttype": "BoQ Template"})),
+        ("template", lambda: template and frappe.db.delete("BoQ Template", {"name": template})),
+    )
+
+
+def run_purge_scopes(scopes) -> list[str]:
+    """CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed; returns the
+    failures for the caller to report, never swallowed."""
+    frappe.db.rollback()
+    failures = []
+    for label, purge in scopes:
+        try:
+            purge()
+            frappe.db.commit()
+        except Exception as exc:  # noqa: BLE001 -- returned to the caller, which raises on any
+            frappe.db.rollback()
+            failures.append(f"{label}: {exc!r}")
+    return failures
+
+
 def _commit(boq_name):
     draft = frappe.get_all("BoQ Sheet Draft", filters={"parent": boq_name}, pluck="name")[0]
     frappe.db.set_value("BoQ Sheet Draft", draft, "wizard_status", "Finalized")
@@ -59,23 +85,10 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
 
     @classmethod
     def _purge(cls):
-        frappe.db.rollback()
-        failures = []
-        scopes = (
+        failures = run_purge_scopes((
             ("created boq", lambda: cls.created and purge_boq(cls.created)),
-            ("template rows", lambda: cls.template and frappe.db.delete(
-                "BoQ Template Row", {"template": cls.template})),
-            ("template sheets", lambda: cls.template and frappe.db.delete(
-                "BoQ Template Sheet", {"parent": cls.template, "parenttype": "BoQ Template"})),
-            ("template", lambda: cls.template and frappe.db.delete("BoQ Template", {"name": cls.template})),
-        )
-        for label, purge in scopes:
-            try:
-                purge()
-                frappe.db.commit()
-            except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
-                frappe.db.rollback()
-                failures.append(f"{label}: {exc!r}")
+            *template_purge_scopes(cls.template),
+        ))
         super()._purge()
         if failures:
             raise AssertionError(f"clean-up of the template test left records: {failures}")

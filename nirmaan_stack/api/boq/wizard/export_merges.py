@@ -8,7 +8,7 @@ description runs on. The rows below the merge's top are merged rows (#1774); the
 to the top row. A priced download keeps every merge of the client's file, and before rates are
 stamped it leaves out, and counts, any rate still stored on a merged row and any rate aimed at a
 covered cell of a merge, which a BoQ whose merged rows are not yet marked can still hold
-(`leave_out_merged`), and any remark or colour stored on a merged row (`drop_merged_row_annotations`).
+(`leave_out_merged`), and any remark or colour stored on a merged row (`leave_out_merged_values`).
 
 A merge it leaves past the mapped columns still takes its columns: every column the download adds
 (Nirmaan Remarks, and the internal download's cost block) goes in the first column that
@@ -46,12 +46,16 @@ def drop_merged_row_records(records: list[dict], boq_sheet: str) -> tuple[list[d
     return kept, len(records) - len(kept)
 
 
-def drop_merged_row_annotations(colors: list[dict], remarks: list[dict], boq_sheet: str):
-    """The colours and remarks of `boq_sheet` both priced downloads may write, and the count left
-    out because their row is a merged row (`drop_merged_row_records`). -> (colors, remarks, count)"""
+def leave_out_merged_values(ws, pricing: list[dict], colors: list[dict], remarks: list[dict],
+                            boq_sheet: str) -> tuple[list[dict], list[dict], list[dict], int]:
+    """The rates, colours and remarks of `boq_sheet` both priced downloads may write on `ws`, and
+    the count of values left out (the response's `merged_row_values_skipped`): rates through
+    `leave_out_merged`, colours and remarks stored on a merged row through
+    `drop_merged_row_records`. -> (pricing, colors, remarks, count left out)"""
+    pricing, rates_left = leave_out_merged(ws, pricing, boq_sheet)
     colors, colors_left = drop_merged_row_records(colors, boq_sheet)
     remarks, remarks_left = drop_merged_row_records(remarks, boq_sheet)
-    return colors, remarks, colors_left + remarks_left
+    return pricing, colors, remarks, rates_left + colors_left + remarks_left
 
 
 def leave_out_merged(ws, pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:

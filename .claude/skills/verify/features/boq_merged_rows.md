@@ -11,11 +11,6 @@ out and say how many.
 
 What each part proves, and where the server side is proven instead of here:
 
-When a client's BoQ merges a Unit, Qty, Rate or Amount cell down over several rows, each row below the merge's top
-is a merged row (#1774). The parse stores the top's Excel row on it (`merged_into_row`), and the review screen shows
-a grey `Merged into row N` pill at the start of its Description cell and its quantity blank. The top row keeps its
-own quantity, rate and amount.
-
 A merged row is a Note under its merge's top row (#1788), whatever its own cells hold. On the review screen it has
 no expand caret (the cell stays, empty), so its detail panel cannot be opened and its type and parent cannot be
 changed there; every other row keeps its caret. The `Change row type` confirm on a top row names the merged rows
@@ -37,8 +32,7 @@ refusal of a category saved on it, the classify run's `merged` skip reason and t
 
 Nothing else is entered on a merged row either (#1781): no BCS Cost box (hover text `Merged with row N in the client's
 file. Make changes on row N.`), no remark editor, no colour picker
-(cell or whole row), no document-vs-formula chooser, and in the review list `Merged row` (same hover text) in place of
-Looks OK and Restore. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
+(cell or whole row), no document-vs-formula chooser, and no entry in the review list. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
 row, a qty-less Preamble included, is unchanged. The server refuses all five saves on a merged row, naming its top
 row (`TestMergedRowInputsRefused` in the same test module).
 
@@ -141,8 +135,8 @@ each dialog through `Tendering` (copy-forward: the Version picker, then Version 
 - Not walked, with the reason:
   - Undo/redo onto a merged row: no write ever lands on one, so no history entry points at one. The replay gate
     (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest.
-  - Restore on a merged row's review entry: Restore shows only on a dismissed entry, and a merged row can no longer
-    be dismissed. The same branch that withholds Looks OK withholds it.
+  - Looks OK and Restore on a merged row: a merged row has no review-list entry (no flag, and its remark
+    is hidden), so neither shows. `priceability.test.ts` proves it gets no flag or divergence entry.
   - The server refusals: the screen never lets a save reach them; `TestMergedRowInputsRefused` proves them.
   - The downloads' result-note lines (`HVAC BOQ: 2 values on merged rows were left out.`): a priced download
     fetches the client's workbook from S3, and a seeded BoQ's `source_file_url` is the local fixture, so the

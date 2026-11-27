@@ -65,8 +65,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
-    drop_merged_row_annotations,
-    leave_out_merged,
+    leave_out_merged_values,
 )
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
 
@@ -377,10 +376,9 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
-        pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
-        colors, remarks, annotations_skipped = drop_merged_row_annotations(colors, remarks, plan.name)
-        if merged_skipped + annotations_skipped:
-            merged_skipped_by_sheet[sn] = merged_skipped + annotations_skipped
+        pricing, colors, remarks, merged_skipped = leave_out_merged_values(ws, pricing, colors, remarks, plan.name)
+        if merged_skipped:
+            merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         # System priced-cell highlight LAST so it WINS over any user color on a stamped rate

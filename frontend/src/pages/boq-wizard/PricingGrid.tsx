@@ -5067,7 +5067,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         if (!cell) {
           // A merged row's input cells read as holes (canCopyFrom), but a cut there is a refused
           // write, so it is counted as skipped, not passed over like an amount cell.
-          if (row && !canCopyFrom(row) && cellKindAt(c) !== "other") skips.push({ r, c });
+          if (row && isMergedRow(row) && cellKindAt(c) !== "other") skips.push({ r, c });
           continue;
         }
         if (!row) continue;

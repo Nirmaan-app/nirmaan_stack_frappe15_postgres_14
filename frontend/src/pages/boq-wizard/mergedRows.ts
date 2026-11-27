@@ -117,17 +117,18 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
  * order as the server sent them, values' sheets first. Empty when nothing was left out.
  */
 export function mergedRowLeftOutLines(
-  values: Record<string, number> | undefined,
-  costs?: Record<string, number>,
+  values: Record<string, number>,
+  costs: Record<string, number> = {},
 ): string[] {
-  const sheets = [...new Set([...Object.keys(values ?? {}), ...Object.keys(costs ?? {})])];
+  const sheets = [...new Set([...Object.keys(values), ...Object.keys(costs)])];
   return sheets.flatMap((sheet) => {
-    const v = values?.[sheet] ?? 0;
-    const c = costs?.[sheet] ?? 0;
+    const v = values[sheet] ?? 0;
+    const c = costs[sheet] ?? 0;
     const parts = [v ? plural(v, "value", "values") : null, c ? plural(c, "BCS cost", "BCS costs") : null]
       .filter((p): p is string => p !== null);
     if (parts.length === 0) return [];
     const were = v + c === 1 ? "was" : "were";
+    // The sheet name as the hub's other result lines print it: trimmed, unless that leaves nothing (#152).
     return [`${sheet.trim() || sheet}: ${parts.join(" and ")} on merged rows ${were} left out.`];
   });
 }

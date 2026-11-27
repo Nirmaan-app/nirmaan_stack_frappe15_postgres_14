@@ -12,14 +12,17 @@ every layer a person writes, through that layer's own write. The job runs on thi
 """
 import contextlib
 import io
+import json
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils.redis_wrapper import RedisWrapper
 
 from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, merged_rows_job, pricing
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
+from nirmaan_stack.api.boq.wizard.test_template_merged_rows import run_purge_scopes, template_purge_scopes
 from nirmaan_stack.patches.v3_0 import mark_merged_rows_on_committed_sheets as the_patch
 from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category import persist
@@ -154,6 +157,7 @@ class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
     def test_migrate_does_not_fail_when_redis_is_down(self):
         # Frappe's own cache client on a port nothing listens on: Redis down, as during a migrate.
         down = RedisWrapper.from_url("redis://127.0.0.1:1/0")
+        started = frappe.utils.now()
         with patch.object(frappe, "cache", down), patch.object(frappe, "enqueue") as enqueue, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             the_patch.execute()
@@ -161,7 +165,8 @@ class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
         self.assertIn("not queued", out.getvalue())
         self.assertIn(".queue", out.getvalue(), "it says how to queue it later")
         # One printed line scrolls away in a long migrate: an Error Log entry keeps it (#1773 review).
-        logs = frappe.get_all("Error Log", filters={"method": merged_rows_job.NOT_QUEUED_TITLE},
+        logs = frappe.get_all("Error Log", filters={"method": merged_rows_job.NOT_QUEUED_TITLE,
+                                                    "creation": [">=", started]},
                               fields=["name", "error"], order_by="creation desc", limit=1)
         self.assertTrue(logs, "no Error Log entry says the job was not queued")
         self.addCleanup(lambda: (frappe.db.delete("Error Log", {"name": logs[0].name}), frappe.db.commit()))
@@ -324,19 +329,16 @@ class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
 
     @classmethod
     def setUpClass(cls):
+        cls.template = None  # read by _purge, which runs even when setUpClass fails
         super().setUpClass()
-        cls.template = None
         cls._run()
 
     @classmethod
-    def tearDownClass(cls):
-        frappe.db.rollback()
-        if cls.template:
-            frappe.db.delete("BoQ Template Row", {"template": cls.template})
-            frappe.db.delete("BoQ Template Sheet", {"parent": cls.template, "parenttype": "BoQ Template"})
-            frappe.db.delete("BoQ Template", {"name": cls.template})
-            frappe.db.commit()
-        super().tearDownClass()
+    def _purge(cls):
+        failures = run_purge_scopes(template_purge_scopes(cls.template))
+        super()._purge()
+        if failures:
+            raise AssertionError(f"clean-up of the job test's template left records: {failures}")
 
     def test_the_review_rows_name_each_merged_rows_top_and_carry_no_copies(self):
         rows = {r.source_row_number: r for r in frappe.get_all(
@@ -375,3 +377,35 @@ class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
         rows = frappe.get_all("BoQ Template Row", filters={"template": self.template, "sheet_name": _SHEET},
                               fields=["source_row_number", "merged_into_row"])
         self.assertEqual({r.source_row_number: r.merged_into_row for r in rows if r.merged_into_row}, _MERGED)
+
+
+class TestTheReviewRowPerAreaShapes(FrappeTestCase):
+    """The review row's per-area JSON, read and zeroed the way the commit explodes it into node children: a nested
+    rate or amount keeps its other kinds, a flat one is a combined rate or a total (#1773 review)."""
+
+    ROW = {
+        "qty_total": 2, "rate_supply": 0, "rate_install": 0, "rate_combined": 0,
+        "amount_supply": 0, "amount_install": 0, "amount_total": 0,
+        "qty_by_area": json.dumps({"A": 2, "B": 1}),
+        "rate_by_area": json.dumps({"A": {"supply_rate": 10, "install_rate": 3}, "B": 7}),
+        "amount_by_area": json.dumps({"A": {"supply": 20, "install": 6, "total": 26}, "B": 7}),
+    }
+
+    def test_each_shape_is_read_as_the_commit_reads_it(self):
+        figures = merged_rows_job._review_figures(self.ROW)
+        self.assertEqual(
+            {k: v for k, v in figures.items() if k[0] is not None},
+            {("A", "qty"): 2, ("B", "qty"): 1, ("A", "supply_rate"): 10, ("A", "install_rate"): 3,
+             ("B", "combined_rate"): 7, ("A", "supply_amount"): 20, ("A", "install_amount"): 6,
+             ("A", "total_amount"): 26, ("B", "total_amount"): 7},
+        )
+
+    def test_zeroing_keeps_every_figure_not_named(self):
+        updates = merged_rows_job._zeroed_review_copies(
+            self.ROW, [(None, "qty"), ("A", "supply_rate"), ("B", "combined_rate"), ("A", "total_amount"),
+                       ("B", "total_amount"), ("B", "qty")])
+        self.assertEqual(updates["qty_total"], 0)
+        self.assertEqual(json.loads(updates["qty_by_area"]), {"A": 2, "B": 0})
+        self.assertEqual(json.loads(updates["rate_by_area"]), {"A": {"supply_rate": 0, "install_rate": 3}, "B": 0})
+        self.assertEqual(json.loads(updates["amount_by_area"]),
+                         {"A": {"supply": 20, "install": 6, "total": 0}, "B": 0})

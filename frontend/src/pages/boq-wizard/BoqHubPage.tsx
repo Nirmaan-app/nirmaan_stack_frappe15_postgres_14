@@ -80,7 +80,7 @@ import {
   summariseCostBlocks,
 } from "./PricedTenderBcsDialog";
 import { buildAndDownloadReviewCsv } from "./exportReviewCsv";
-import { MergedRowsLeftOut } from "./MergedRowPill";
+import { MergedRowsLeftOut } from "./MergedRowsLeftOut";
 import { mergedRowLeftOutLines } from "./mergedRows";
 
 // Keyword list for presentation-only "likely non-data" hint.

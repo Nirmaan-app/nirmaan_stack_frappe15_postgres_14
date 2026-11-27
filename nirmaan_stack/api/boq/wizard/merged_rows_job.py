@@ -65,6 +65,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 import frappe
 
+from nirmaan_stack.api.boq.wizard.commit_pipeline import _as_json_dict
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.revision_carry import _committed_data_sheet
 from nirmaan_stack.services import background_ops
@@ -112,7 +113,10 @@ def queue() -> str | None:
         print(message)
         frappe.logger("merged_rows_job", allow_site=True).warning(f"not queued: {exc}")
         # A printed line scrolls away in a long migrate; the Error Log keeps it where an admin looks.
-        frappe.log_error(title=NOT_QUEUED_TITLE, message=message)
+        try:
+            frappe.log_error(title=NOT_QUEUED_TITLE, message=message)
+        except Exception:  # noqa: BLE001 -- the log is a courtesy; it never fails the migrate
+            pass
         return None
     print(f"Merged rows: the marking job is queued as background operation {op_id}")
     return op_id
@@ -245,9 +249,7 @@ def _areas(node_name) -> dict:
 
 
 def _area_json(rr, field) -> dict:
-    value = rr.get(field)
-    value = json.loads(value) if isinstance(value, str) and value else value
-    return value if isinstance(value, dict) else {}
+    return _as_json_dict(rr.get(field))
 
 
 def _area_field(figure: str) -> str:
@@ -339,7 +341,11 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
             fields=["name", "source_row_number", *NODE_FIGURES],
         )
     }
-    review_rows = {
+    # Review rows a parse since #1774 already marked are left alone: they are that parse's rows (maybe not the
+    # committed ones), and their copies are already blank.
+    review_marked = frappe.db.exists(_REVIEW_ROW, {"boq": boq, "sheet_name": sheet.sheet_name,
+                                                   "merged_into_row": [">", 0]})
+    review_rows = {} if review_marked else {
         r.source_row_number: r for r in frappe.get_all(
             _REVIEW_ROW, filters={"boq": boq, "sheet_name": sheet.sheet_name,
                                   "source_row_number": ["in", list(set(cells) | tops)]},
