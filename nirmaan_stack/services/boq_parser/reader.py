@@ -87,6 +87,38 @@ BUG_18_MERGE_PROPAGATION_BLANK_ENABLED: bool = True
 # Set False for regression isolation only.
 MERGED_ROW_BLANK_ENABLED: bool = True
 
+
+def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
+    """The first data row (GLOSSARY): header_row + 1, advanced past the excluded rows that immediately follow the
+    header. An excluded row further down the sheet does not count."""
+    skip = {header_row, *skip_top_rows_after_header}
+    row = (header_row or 0) + 1
+    while row in skip:
+        row += 1
+    return row
+
+
+def is_merged_row_cell(col_letter: str, row: int, top_row: int, merge_role_columns, first_data_row: int) -> bool:
+    """THE merged-row test (spec #1773): a cell of `row` covered by a merge whose top-left is on `top_row` makes
+    `row` a merged row of `top_row` when its column is one of the unit / qty / rate / amount columns and the
+    merge runs down from the data (its top at or below the first data row, the cell below its top)."""
+    return col_letter in merge_role_columns and first_data_row <= top_row < row
+
+
+def merged_row_cells(merged_ranges, merge_role_columns, first_data_row: int) -> dict[int, dict[str, int]]:
+    """{merged row: {column letter: its merge's top row}} for each cell of the sheet's merged ranges that makes a
+    merged row (`is_merged_row_cell`), read off the ranges alone, no cell values. A row's top row is the lowest
+    of its columns' tops, as `iter_rows` reports it."""
+    cells: dict[int, dict[str, int]] = {}
+    for rng in merged_ranges:
+        for c in range(rng.min_col, rng.max_col + 1):
+            col = get_column_letter(c)
+            for r in range(rng.min_row + 1, rng.max_row + 1):
+                if is_merged_row_cell(col, r, rng.min_row, merge_role_columns, first_data_row):
+                    cells.setdefault(r, {})[col] = rng.min_row
+    return cells
+
+
 # ------------------------------------------------------------------
 # Data structures
 # ------------------------------------------------------------------
@@ -364,9 +396,8 @@ class BoqReader:
                 if (
                     MERGED_ROW_BLANK_ENABLED
                     and merge_role_columns is not None
-                    and col_letter in merge_role_columns
                     and covered is not None
-                    and first_data_row <= origin_row < row_num
+                    and is_merged_row_cell(col_letter, row_num, origin_row, merge_role_columns, first_data_row)
                 ):
                     computed_value = None
                     formula_text = None

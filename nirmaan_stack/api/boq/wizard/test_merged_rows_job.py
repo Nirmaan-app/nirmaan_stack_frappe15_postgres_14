@@ -1,23 +1,28 @@
-"""The merged-row patch (spec #1773, ticket #1778): old committed BoQs are marked once, at upgrade.
+"""The merged-rows job (spec #1773, tickets #1778, #1790): old committed BoQs are marked once, after upgrade.
+
+The upgrade patch only queues the job. The job reads each stored workbook's merge ranges and each committed
+sheet's column map and header row (no parse), marks the merged rows and clears their copied qty, rate and amount.
 
 The shared fixture workbook `synthetic_merged_items.xlsx` (layout in
 services/boq_parser/tests/fixtures/merged_items.py) is parsed with the merged-row rule switched
 off, as every BoQ committed before #1774 was, and committed: its merged rows are unmarked and
 carry the qty, rate and amount copied down from their merge's top. A value is then stored in
-every layer a person writes, through that layer's own write. The patch runs on this BoQ only
-(`mark_merged_rows(boqs=[...])`); expected values are read off the workbook's layout.
+every layer a person writes, through that layer's own write. The job runs on this BoQ only
+(`run(boqs=[...])`); expected values are read off the workbook's layout.
 """
 import contextlib
 import io
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import redis
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
 
-from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, pricing
+from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, merged_rows_job, pricing
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
-from nirmaan_stack.patches.v3_0.mark_merged_rows_on_committed_sheets import copies_to_blank, mark_merged_rows
+from nirmaan_stack.patches.v3_0 import mark_merged_rows_on_committed_sheets as the_patch
+from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category import persist
 from nirmaan_stack.services.boq_parser import reader
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
@@ -25,11 +30,15 @@ from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 _MERGED = fx.MERGED_ROWS
 _SHEET = fx.SHEET_NAME
 
-# Every record a person enters on a committed sheet; the patch must leave each exactly as it was.
+# Every record a person enters on a committed sheet; the job must leave each exactly as it was.
 _PERSON_LAYERS = (
     "BoQ Cell Pricing", "BoQ Row BCS Rate", "BoQ Row Category", "BoQ Cell Remark",
     "BoQ Cell Color", "BoQ Cell Dismissal", "BoQ Cell Reconciliation Choice",
 )
+
+
+class _Crash(BaseException):
+    """What kills a worker mid-BoQ (a job timeout, a lost worker): not an `Exception`, so nothing catches it."""
 
 
 class _CommittedTheOldWay(_ParsedFixture):
@@ -51,6 +60,13 @@ class _CommittedTheOldWay(_ParsedFixture):
         )
         cls._store_values()
         frappe.db.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        merged_rows_job.forget_finished(cls.boq_name)
+        frappe.db.commit()
+        super().tearDownClass()
 
     @classmethod
     def _node_name(cls, excel_row):
@@ -82,7 +98,7 @@ class _CommittedTheOldWay(_ParsedFixture):
         return {
             n.source_row_number: n for n in frappe.get_all(
                 "BOQ Nodes", filters={"boq": cls.boq_name, "is_current": 1},
-                fields=["name", "source_row_number", "merged_into_row", "qty", "combined_rate",
+                fields=["name", "source_row_number", "merged_into_row", "node_type", "qty", "combined_rate",
                         "total_amount", "modified"],
             )
         }
@@ -102,13 +118,66 @@ class _CommittedTheOldWay(_ParsedFixture):
     def _run(cls):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            summary = mark_merged_rows(boqs=[cls.boq_name])
+            summary = merged_rows_job.run(boqs=[cls.boq_name])
         frappe.db.commit()
         return summary, out.getvalue()
 
+    def _assert_unmarked(self):
+        nodes = self._nodes()
+        self.assertEqual({r: nodes[r].merged_into_row for r in _MERGED}, {r: 0 for r in _MERGED})
+        self.assertEqual(nodes[8].combined_rate, 100000, "the copied rate is left as it was")
 
-class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
-    """The patch runs once in setUpClass; each test reads what it left."""
+
+class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
+    def test_migrate_queues_the_job_and_reads_no_workbook(self):
+        with patch.object(frappe, "enqueue") as enqueue, \
+                patch("openpyxl.load_workbook", side_effect=AssertionError("a workbook was read")):
+            the_patch.execute()
+            frappe.db.commit()  # migrate commits each patch; the operation is queued on that commit
+        enqueue.assert_called_once()
+        queued = enqueue.call_args.kwargs
+        self.addCleanup(background_ops._end, queued["op_id"], background_ops.FAILED, error="a test's queue")
+        self.assertEqual(queued.get("queue"), "long")
+        self.assertEqual(queued["work"], f"{merged_rows_job.__name__}.run_queued")
+        self._assert_unmarked()
+
+    def test_a_second_queue_while_one_waits_is_refused_and_does_not_raise(self):
+        with patch.object(frappe, "enqueue") as enqueue, contextlib.redirect_stdout(io.StringIO()) as out:
+            first = merged_rows_job.queue()
+            frappe.db.commit()
+            self.addCleanup(background_ops._end, first, background_ops.FAILED, error="a test's queue")
+            second = merged_rows_job.queue()
+            frappe.db.commit()
+        self.assertIsNone(second)
+        enqueue.assert_called_once()
+        self.assertIn("already queued or running", out.getvalue())
+
+    def test_migrate_does_not_fail_when_redis_is_down(self):
+        down = MagicMock()
+        down.set.side_effect = redis.exceptions.ConnectionError("Redis is down")
+        with patch.object(frappe, "cache", return_value=down), patch.object(frappe, "enqueue") as enqueue, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            the_patch.execute()
+        enqueue.assert_not_called()
+        self.assertIn("not queued", out.getvalue())
+        self.assertIn(".queue", out.getvalue(), "it says how to queue it later")
+
+    def test_the_job_refuses_to_run_inside_migrate(self):
+        # frappe.enqueue runs a job in place when Redis is down during migrate; the job must not.
+        before = frappe.flags.in_migrate
+        frappe.flags.in_migrate = True  # a frappe._dict: patch.object cannot reach its keys
+        try:
+            with patch("openpyxl.load_workbook", side_effect=AssertionError("a workbook was read")):
+                summary, printed = self._run()
+        finally:
+            frappe.flags.in_migrate = before
+        self.assertEqual(summary["marked"], [])
+        self.assertIn("not run inside migrate", printed)
+        self._assert_unmarked()
+
+
+class TestTheJobMarksOldCommittedSheets(_CommittedTheOldWay):
+    """The job runs once in setUpClass; each test reads what it left."""
 
     @classmethod
     def setUpClass(cls):
@@ -117,7 +186,10 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
         frappe.db.set_value("BOQ Nodes", cls._node_name(10), "qty", 5)
         frappe.db.commit()
         cls.person_before = cls._person_records()
-        cls.summary, cls.printed = cls._run()
+        cls.types_before = {r: n.node_type for r, n in cls._nodes().items()}
+        with patch("nirmaan_stack.services.boq_parser.orchestrator.parse_boq",
+                   side_effect=AssertionError("the job parsed the workbook")):
+            cls.summary, cls.printed = cls._run()
 
     def test_it_marks_exactly_the_merged_rows_with_their_top_row(self):
         nodes = self._nodes()
@@ -132,19 +204,25 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
                 self.assertEqual((n.qty, n.combined_rate, n.total_amount), (expected_qty, 0, 0))
         area_qty = frappe.get_all("BOQ Node Qty By Area", filters={"parent": nodes[16].name}, pluck="qty")
         self.assertFalse(any(area_qty), "row 16's per-area qty copied from row 15")
-        # The tops keep the figures the workbook gives them (merged_items.py).
+        # The tops and the unmerged rows keep the figures the workbook gives them (merged_items.py).
         self.assertEqual((nodes[7].qty, nodes[7].combined_rate, nodes[7].total_amount), (1, 100000, 100000))
         self.assertEqual((nodes[9].qty, nodes[9].combined_rate, nodes[9].total_amount), (3, 25000, 75000))
+        self.assertEqual((nodes[13].qty, nodes[13].combined_rate, nodes[13].total_amount), (4, 1200, 4800))
+
+    def test_no_row_type_changes(self):
+        self.assertEqual({r: n.node_type for r, n in self._nodes().items()}, self.types_before)
 
     def test_no_record_a_person_entered_is_changed_or_removed(self):
         self.assertEqual(self._person_records(), self.person_before)
 
-    def test_a_second_run_changes_nothing(self):
+    def test_a_second_run_changes_nothing_and_does_not_read_the_finished_boq(self):
         nodes_before = self._nodes()
-        summary, _ = self._run()
+        with patch("openpyxl.load_workbook", side_effect=AssertionError("a finished BoQ was read again")):
+            summary, _ = self._run()
         self.assertEqual(self._nodes(), nodes_before)
         self.assertEqual(self._person_records(), self.person_before)
-        self.assertEqual(summary["marked"], [])
+        self.assertEqual((summary["marked"], summary["skipped"]), ([], []))
+        self.assertEqual(summary["already_finished"], [self.boq_name])
 
     def test_it_reports_what_it_marked(self):
         self.assertEqual(self.summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
@@ -156,39 +234,32 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
         self.assertIn("kept qty", self.printed)
 
 
-class TestTheCopyRule(FrappeTestCase):
-    """copies_to_blank: which fields of a merged row are the parser's copies."""
-
-    FIELDS = ("qty", "combined_rate", "total_amount")
-
-    def test_a_field_the_fresh_parse_leaves_empty_and_equal_to_the_top_is_a_copy(self):
-        self.assertEqual(
-            copies_to_blank({"qty": 3, "combined_rate": 25000, "total_amount": 75000},
-                            {"qty": 3, "combined_rate": 25000, "total_amount": 75000}, {}, self.FIELDS),
-            (["qty", "combined_rate", "total_amount"], []),
-        )
-
-    def test_the_clients_own_value_in_an_unmerged_cell_stays(self):
-        # Only Unit was merged: the fresh parse still reads the row's own qty, rate and amount.
-        row = {"qty": 4, "combined_rate": 1200, "total_amount": 4800}
-        self.assertEqual(
-            copies_to_blank(row, {"qty": 10, "combined_rate": 1500, "total_amount": 15000}, row, self.FIELDS),
-            ([], []),
-        )
-
-    def test_a_value_that_differs_from_the_top_was_typed_and_stays(self):
-        self.assertEqual(
-            copies_to_blank({"qty": 5, "combined_rate": 25000}, {"qty": 3, "combined_rate": 25000}, {},
-                            self.FIELDS),
-            (["combined_rate"], ["qty"]),
-        )
-
-    def test_an_empty_field_is_neither(self):
-        self.assertEqual(copies_to_blank({"qty": 0}, {"qty": 3}, {}, ("qty",)), ([], []))
+class TestTheJobResumesAfterACrash(_CommittedTheOldWay):
+    def test_a_boq_the_crash_stopped_is_done_on_the_next_run(self):
+        with patch("openpyxl.load_workbook", side_effect=_Crash()), self.assertRaises(_Crash):
+            self._run()
+        frappe.db.rollback()
+        self._assert_unmarked()
+        summary, _ = self._run()
+        self.assertEqual(summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
+        self.assertEqual({r: self._nodes()[r].merged_into_row for r in _MERGED}, _MERGED)
 
 
-class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
-    """Each test changes the BoQ so it cannot be read, runs the patch, and puts the BoQ back."""
+class TestTheJobRetriesASheetAWriteFailedOn(_CommittedTheOldWay):
+    """A failure on one sheet (a lock timeout, a lost connection) must not record its BoQ as finished."""
+
+    def test_a_sheet_a_write_failed_on_is_skipped_logged_and_done_on_the_next_run(self):
+        with patch.object(frappe.db, "set_value", side_effect=frappe.QueryTimeoutError("lock timeout")):
+            summary, printed = self._run()
+        self.assertEqual([(b, s) for b, s, _ in summary["skipped"]], [(self.boq_name, _SHEET)])
+        self.assertIn("lock timeout", printed)
+        self._assert_unmarked()
+        summary, _ = self._run()
+        self.assertEqual(summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
+
+
+class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
+    """Each test changes the BoQ so it cannot be read, runs the job, and puts the BoQ back."""
 
     def _with_boq_fields(self, values):
         before = frappe.db.get_value("BOQs", self.boq_name, list(values), as_dict=True)
@@ -199,12 +270,8 @@ class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
     def _restore(self, before):
         frappe.db.rollback()
         frappe.db.set_value("BOQs", self.boq_name, dict(before), update_modified=False)
+        merged_rows_job.forget_finished(self.boq_name)
         frappe.db.commit()
-
-    def _assert_unmarked(self):
-        nodes = self._nodes()
-        self.assertEqual({r: nodes[r].merged_into_row for r in _MERGED}, {r: 0 for r in _MERGED})
-        self.assertEqual(nodes[8].combined_rate, 100000, "the copied rate is left as it was")
 
     def test_an_unreadable_workbook_is_skipped_and_logged_and_does_not_fail(self):
         self._with_boq_fields({"source_file_url": "/no/such/workbook.xlsx"})
@@ -214,8 +281,15 @@ class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
         self.assertIn(_SHEET, printed)
         self._assert_unmarked()
 
+    def test_a_workbook_that_cannot_be_opened_is_skipped_and_logged(self):
+        with patch("openpyxl.load_workbook", side_effect=ValueError("not a zip file")):
+            summary, printed = self._run()
+        self.assertEqual([(b, s) for b, s, _ in summary["skipped"]], [(self.boq_name, _SHEET)])
+        self.assertIn("could not be read", printed)
+        self._assert_unmarked()
+
     def test_a_sheet_already_marked_by_its_parse_is_left_alone(self):
-        # A commit since #1774 marks its merged rows itself; the patch must not read the sheet at all.
+        # A commit since #1774 marks its merged rows itself; the job must not read the sheet at all.
         node = self._node_name(8)
         frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 7, update_modified=False)
         frappe.db.commit()
@@ -228,6 +302,7 @@ class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
     def _unmark(self, node):
         frappe.db.rollback()
         frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 0, update_modified=False)
+        merged_rows_job.forget_finished(self.boq_name)
         frappe.db.commit()
 
     def test_a_template_origin_boq_is_skipped_and_logged(self):
