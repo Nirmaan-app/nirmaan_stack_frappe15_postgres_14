@@ -13,6 +13,42 @@ export function isMergedRow(row: MaybeMerged): boolean {
   return !!row.merged_into_row;
 }
 
+/**
+ * Can the review screen open this row's detail panel? Not on a merged row: it is a Note under its
+ * top row, and the server refuses any change to its type or parent (#1788).
+ */
+export function canOpenRowDetail(row: MaybeMerged): boolean {
+  return !isMergedRow(row);
+}
+
+/**
+ * The children of `parentIdx` a restructure places when that row is reclassified. A merged child
+ * stays under its top row whatever the top row becomes, so it is never offered for a move.
+ */
+export function placeableChildren<R extends MaybeMerged & { effective_parent_index?: number | null }>(
+  rows: R[],
+  parentIdx: number,
+): R[] {
+  return rows.filter((r) => r.effective_parent_index === parentIdx && !isMergedRow(r));
+}
+
+/**
+ * The reclassify confirm's line naming the rows merged into `top` that stay under it when it is
+ * reclassified (owner, 2026-11-27), or null when it has none. A merged row hung under `top` only
+ * because its own top row is a Spacer is merged into another row, so it is not named.
+ */
+export function mergedChildrenStayLine<
+  R extends MaybeMerged & { effective_parent_index?: number | null; source_row_number: number },
+>(rows: R[], top: { row_index: number; source_row_number: number }): string | null {
+  const nums = rows
+    .filter((r) => r.effective_parent_index === top.row_index && r.merged_into_row === top.source_row_number)
+    .map((r) => r.source_row_number);
+  if (nums.length === 0) return null;
+  if (nums.length === 1) return `Row ${nums[0]} is merged into this row and stays under it.`;
+  const list = `${nums.slice(0, -1).join(", ")} and ${nums[nums.length - 1]}`;
+  return `Rows ${list} are merged into this row and stay under it.`;
+}
+
 /** What the review screen shows on a merged row: its label and the hover text. */
 export interface MergedRowBadge {
   label: string;

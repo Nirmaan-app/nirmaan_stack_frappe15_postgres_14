@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canOpenRowDetail,
   isBlankMergedFigure,
   isMergedRow,
+  mergedChildrenStayLine,
   mergedRowBadge,
   mergedRowInputLockText,
   mergedRowLockText,
+  placeableChildren,
   shownCellValue,
 } from "./mergedRows";
 
@@ -94,5 +97,69 @@ describe("mergedRowInputLockText (#1781)", () => {
   it("says nothing for a row that is not merged", () => {
     expect(mergedRowInputLockText({ merged_into_row: 0 })).toBeNull();
     expect(mergedRowInputLockText({})).toBeNull();
+  });
+});
+
+describe("canOpenRowDetail", () => {
+  it("keeps a merged row's detail panel shut: its type and parent follow its top row", () => {
+    expect(canOpenRowDetail({ merged_into_row: 9 })).toBe(false);
+  });
+
+  it("opens every other row's detail panel", () => {
+    expect(canOpenRowDetail({ merged_into_row: 0 })).toBe(true);
+    expect(canOpenRowDetail({})).toBe(true);
+  });
+});
+
+describe("placeableChildren", () => {
+  const rows = [
+    { row_index: 3, effective_parent_index: -1, merged_into_row: 0 },
+    { row_index: 4, effective_parent_index: 3, merged_into_row: 9 },
+    { row_index: 5, effective_parent_index: 3, merged_into_row: 0 },
+    { row_index: 6, effective_parent_index: 5, merged_into_row: 0 },
+  ];
+
+  it("lists a row's children that a restructure may move, leaving its merged rows under it", () => {
+    expect(placeableChildren(rows, 3).map((r) => r.row_index)).toEqual([5]);
+  });
+
+  it("lists nothing when every child is a merged row", () => {
+    expect(placeableChildren(rows.slice(0, 2), 3)).toEqual([]);
+  });
+});
+
+describe("mergedChildrenStayLine (the Change row type confirm)", () => {
+  const rows = [
+    { row_index: 0, source_row_number: 9, effective_parent_index: null, merged_into_row: 0 },
+    { row_index: 1, source_row_number: 10, effective_parent_index: 0, merged_into_row: 9 },
+    { row_index: 2, source_row_number: 11, effective_parent_index: 0, merged_into_row: 9 },
+    { row_index: 3, source_row_number: 12, effective_parent_index: 0, merged_into_row: 0 },
+    { row_index: 4, source_row_number: 13, effective_parent_index: 3, merged_into_row: 12 },
+  ];
+
+  it("names every merged row that stays under the reclassified row", () => {
+    expect(mergedChildrenStayLine(rows, rows[0])).toBe("Rows 10 and 11 are merged into this row and stay under it.");
+  });
+
+  it("names one merged row in the singular", () => {
+    expect(mergedChildrenStayLine(rows, rows[3])).toBe("Row 13 is merged into this row and stays under it.");
+  });
+
+  it("lists three or more merged rows with commas", () => {
+    const three = [...rows, { row_index: 5, source_row_number: 14, effective_parent_index: 0, merged_into_row: 9 }];
+    expect(mergedChildrenStayLine(three, three[0])).toBe("Rows 10, 11 and 14 are merged into this row and stay under it.");
+  });
+
+  it("leaves out a merged row that hangs under this row but is merged into another (its top row a Spacer)", () => {
+    const fallback = [
+      ...rows,
+      { row_index: 5, source_row_number: 21, effective_parent_index: 3, merged_into_row: 20 },
+    ];
+    expect(mergedChildrenStayLine(fallback, fallback[3])).toBe("Row 13 is merged into this row and stays under it.");
+  });
+
+  it("says nothing for a row with no merged children", () => {
+    expect(mergedChildrenStayLine(rows, rows[1])).toBeNull();
+    expect(mergedChildrenStayLine(rows, rows[4])).toBeNull();
   });
 });

@@ -11,6 +11,8 @@
 Review screen: sidebar "Projects" -> search the project -> its BoQ tab -> "Edit BoQ" on "Merged rows walk" -> Review.
 Each merged row of the fixture (8 -> 7, 10 -> 9, 11 -> 9, 16 -> 15) must show "Merged into row N" and a blank
 quantity, and its top row its real quantity. The env DB's BoQ Review Rows must hold the same merged_into_row.
+Each merged row is a Note under its top row with no expand caret, every other row keeps its caret (#1788), and the
+Change row type confirm on rows 9 and 7 names their merged rows (none on row 6); each confirm is cancelled.
 
 Pricing editor: the same project's BoQ tab -> "Edit BoQ" on "Merged rows pricing walk" -> "Tendering". Each merged
 row must show the lock (with the hover text "Merged with row N in the client's file. Price it on row N."), the grey
@@ -148,6 +150,55 @@ with session(a.task, a.user, a.password) as (page, out):
             got = cells[ix] if cells else None
             check(got == qty, f"review: top row {top} keeps its {name} quantity {qty} (got {got!r})")
 
+    # #1788: a merged row is a Note under its top row, with no expand caret (the cell stays, empty);
+    # every other row keeps its caret, and a top row's caret still opens its detail panel.
+    cls_ix, parent_ix = grid.col("Row Type"), grid.col("Parent")
+    for row_no in range(5, 18):
+        tr, cells = grid.row(row_no, row_ix)
+        if not cells:
+            check(False, f"review: row {row_no} is on screen")
+            continue
+        carets = cells[0].get_by_role("button", name=re.compile("row detail")).count()
+        if row_no in MERGED:
+            top = MERGED[row_no]
+            check(carets == 0, f"review: merged row {row_no} has no expand caret (got {carets})")
+            check(cells[cls_ix].inner_text().strip().startswith("Note"),
+                  f"review: merged row {row_no} is a Note (got {cells[cls_ix].inner_text().strip()!r})")
+            check(cells[parent_ix].inner_text().strip() == f"↑ {top}",
+                  f"review: merged row {row_no}'s parent is row {top} (got {cells[parent_ix].inner_text().strip()!r})")
+        else:
+            check(carets == 1, f"review: row {row_no} keeps its expand caret (got {carets})")
+    grid.row(7, row_ix)[1][0].get_by_role("button", name="Show row detail").click()
+    page.get_by_role("button", name="Hide row detail").first.wait_for(timeout=10_000)
+    save(page, out, "04b-review-top-row-detail")
+    page.get_by_role("button", name="Hide row detail").first.click()
+
+    # #1788 (owner, 2026-11-27): the "Change row type" confirm on a top row names the merged rows
+    # that stay under it; a row with no merged children shows no such line. Cancel writes nothing.
+    def change_type_confirm(excel_row: int, shot: str | None = None) -> str | None:
+        grid.row(excel_row, row_ix)[1][0].get_by_role("button", name="Show row detail").click()
+        page.get_by_role("button", name="Change ▾").first.click()
+        page.get_by_role("menuitem", name="Note", exact=True).click()
+        dialog = page.get_by_role("alertdialog")
+        dialog.wait_for(timeout=10_000)
+        line = dialog.get_by_test_id("merged-children-stay")
+        text = line.inner_text().strip() if line.count() else None
+        if shot:
+            save(page, out, f"{shot}-desktop")
+            page.set_viewport_size({"width": 390, "height": 844})
+            save(page, out, f"{shot}-390")
+            page.set_viewport_size({"width": 1920, "height": 1080})
+        dialog.get_by_role("button", name="Cancel").click()
+        dialog.wait_for(state="hidden", timeout=10_000)
+        page.get_by_role("button", name="Hide row detail").first.click()
+        return text
+
+    want = {9: "Rows 10 and 11 are merged into this row and stay under it.",
+            7: "Row 8 is merged into this row and stays under it.", 6: None}
+    for row_no, line in want.items():
+        got = change_type_confirm(row_no, "04c-change-type-row-9" if row_no == 9 else None)
+        check(got == line, f"review: row {row_no}'s Change row type confirm line is {line!r} (got {got!r})")
+
     page.get_by_text("Merged into row 9").first.hover()
     save(page, out, "05-review-hover")
     page.set_viewport_size({"width": 390, "height": 844})
@@ -158,6 +209,10 @@ with session(a.task, a.user, a.password) as (page, out):
     (out / "db.txt").write_text(db)
     stored = {r[0]: r[1] for r in json_line(db, "ROWS")}
     check({r: t for r, t in stored.items() if t} == MERGED, f"review DB merged_into_row is {MERGED} (got {stored})")
+    structure = {r[0]: (r[1], r[2]) for r in json_line(db, "STRUCTURE")}
+    for row_no, top in MERGED.items():
+        check(structure.get(row_no) == ("note", top),
+              f"review DB: row {row_no} is a note under row {top} (got {structure.get(row_no)})")
 
     # ── Pricing editor (#1775) ──
     page.set_viewport_size({"width": 1920, "height": 1080})

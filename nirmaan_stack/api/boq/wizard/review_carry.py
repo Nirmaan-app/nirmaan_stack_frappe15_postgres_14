@@ -30,7 +30,7 @@ import frappe
 from nirmaan_stack.services.boq_revision.carry import COPIED, decide_review_carry
 from nirmaan_stack.services.boq_revision.diagnose import diagnose_sheet
 from nirmaan_stack.services.boq_revision.normalize import normalize_n2
-from nirmaan_stack.services.boq_revision.reasons import NEEDS_REVIEW
+from nirmaan_stack.services.boq_revision.reasons import NEEDS_REVIEW, PARENT_NOT_CARRIED
 from nirmaan_stack.services.boq_revision.row_match import MatchRow, match_rows
 
 # A removed row's description rides the persisted sheet summary purely to be shown in a warning
@@ -48,7 +48,7 @@ _SUMMARY_DESC_MAX = 200
 _NODE_FIELDS = ["name", "source_row_number", "description", "row_class", "parent_node"]
 
 # Revised review-row fields the match reads.
-_REVIEW_FIELDS = ["name", "row_index", "source_row_number", "description"]
+_REVIEW_FIELDS = ["name", "row_index", "source_row_number", "description", "merged_into_row"]
 
 
 def revision_source_boq(boq_name: str) -> str | None:
@@ -205,6 +205,13 @@ def merge_revision_review_carry(boq_name: str, sheet_name: str, source_boq: str)
         {n.name: n for n in loaded.nodes},
         loaded.match,
     )
+    # Merged rows (spec #1773, #1788) are Notes under their merge's top row in this revision, so a
+    # row whose original parent is now a merged row cannot keep that parent: the parse's answer
+    # stands and the row needs review, as when its parent did not carry at all.
+    merged = {r.row_index for r in loaded.review_rows if r.merged_into_row}
+    for row_index in [i for i, w in carries.items() if i not in merged and w.parent_index in merged]:
+        del carries[row_index]
+        non_carry_reasons[row_index] = PARENT_NOT_CARRIED
     diagnosis = diagnose_sheet(
         loaded.original_rows,
         loaded.revised_rows,
@@ -217,16 +224,17 @@ def merge_revision_review_carry(boq_name: str, sheet_name: str, source_boq: str)
     name_by_row_index = {r.row_index: r.name for r in loaded.review_rows}
     for row_index, write in carries.items():
         # Both payload fields are always present (both-or-neither) -- there is no partial write.
-        frappe.db.set_value(
-            "BoQ Review Row",
-            name_by_row_index[row_index],
-            {
-                "revision_carry_status": write.revision_carry_status,
-                "classification": write.classification,
-                "parent_index": write.parent_index,
-            },
-            update_modified=False,
-        )
+        payload = {
+            "revision_carry_status": write.revision_carry_status,
+            "classification": write.classification,
+            "parent_index": write.parent_index,
+        }
+        if row_index in merged:
+            # A merged row (spec #1773, #1788) is a Note under its merge's top row, as this
+            # revision's own parse found it: it matched its twin, but neither field is taken from it.
+            payload = {"revision_carry_status": write.revision_carry_status}
+        frappe.db.set_value("BoQ Review Row", name_by_row_index[row_index], payload,
+                            update_modified=False)
 
     reason_counts: dict = {}
     for row_index, reason in diagnosis.reasons.items():

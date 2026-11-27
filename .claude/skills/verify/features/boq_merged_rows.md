@@ -5,6 +5,13 @@ is a merged row (#1774). The parse stores the top's Excel row on it (`merged_int
 a grey `Merged into row N` pill at the start of its Description cell and its quantity blank. The top row keeps its
 own quantity, rate and amount.
 
+A merged row is a Note under its merge's top row (#1788), whatever its own cells hold. On the review screen it has
+no expand caret (the cell stays, empty), so its detail panel cannot be opened and its type and parent cannot be
+changed there; every other row keeps its caret. The `Change row type` confirm on a top row names the merged rows
+that stay under it (`Rows 10 and 11 are merged into this row and stay under it.`); the restructure modal, for a top
+row that also has rows to place, shows the same line. The server's refusal of a type or
+parent change on a merged row is proven by `api/boq/wizard/test_merged_rows_note.py`, not by this walk.
+
 In the pricing editor (#1775) a merged row's rate is locked by every path, even under `Price any row`: the row shows a
 lock in its Excel-row cell (hover text `Merged with row N in the client's file. Price it on row N.`), a grey tint, the
 same `Merged into row N` pill, and blank Qty, Rate and Amount; it has no rate box and a paste onto it is skipped. The
@@ -31,6 +38,12 @@ row (`TestMergedRowInputsRefused` in the same test module).
 - `merged-qty-blank` on the review screen, a merged row's quantity cell (Total Quantity, or a per-area Quantity) is
   blank, not 0. The top row shows its real quantity.
 - `merged-db` the BoQ Review Rows and the committed BOQ Nodes hold the same `merged_into_row` (0 = not merged).
+- `merged-note` on the review screen rows 8, 10, 11 and 16 are a Note with parent `↑ N` (their top row) and no
+  expand caret; rows 5-7, 9, 12-15 and 17 keep their caret, and row 7's opens its detail panel. The DB's Review Rows
+  agree (type note, parent the top row).
+- `merged-confirm-line` picking another type for row 9 opens the `Change row type` confirm with `Rows 10 and 11 are
+  merged into this row and stay under it.`, row 7's with `Row 8 is merged into this row and stays under it.`, and
+  row 6's with no such line. The walk cancels each, so nothing is written.
 - `pricing-lock` in the pricing editor each merged row shows the lock, its hover text and the grey tint; no other row
   does.
 - `pricing-blank` a merged row's Qty, Rate and Amount cells are blank, and it has no rate box.
