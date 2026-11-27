@@ -223,8 +223,9 @@ export function computeRowFlags(
     ? qtyBearingAreas(row, descriptors).filter((a) => !isAreaFullyPriced(row, descriptors, a))
     : [];
 
-  // qty on a non-priceable row type.
-  const qtyAnomaly = isQtyOnNonPriceable(row);
+  // qty on a non-priceable row type. Never on a merged row (spec #1773): it may keep a Qty of its
+  // own, but nothing can be entered on it, so nobody could clear the flag.
+  const qtyAnomaly = !isMergedRow(row) && isQtyOnNonPriceable(row);
 
   // F4 not_yet / broken surfaced by READING evaluateAmountCell (no compute re-architecture).
   // GATED behind the priceability spine, SYMMETRIC with needs_rate (cert fix): they fire ONLY
@@ -390,6 +391,8 @@ export function buildDivergenceEntries(
   const choiceMap = buildReconChoiceMap(reconChoices);
   const out: ReviewEntry[] = [];
   for (const row of rows) {
+    // A merged row (spec #1773) takes no choice between its amounts, so it never diverges.
+    if (isMergedRow(row)) continue;
     const unresolvedCols: string[] = [];
     for (const d of descriptors) {
       if (!isAmountDescriptor(d)) continue;
