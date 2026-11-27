@@ -12,6 +12,7 @@ import {
   buildDecisionsBySheet,
   planTotals,
   SKIP_REASON_LABEL,
+  skipReasonLabel,
   sheetCountsDisplay,
   sheetWritableKeys,
   carryButtonState,
@@ -70,6 +71,7 @@ function row(over: Partial<CrossBoqCarryPlanRow> = {}): CrossBoqCarryPlanRow {
     skip_reason: null,
     target_col_letter: "D",
     current_rate: null,
+    merged_into_row: null,
     reason: null,
     ...over,
   };
@@ -1077,8 +1079,12 @@ describe("merged rows (spec #1773, ticket #1783)", () => {
     expect(planTotals([MERGED]).skipCells).toBe(4);
   });
 
-  it("labels a merged-row skip on the skip list", () => {
-    expect(SKIP_REASON_LABEL.merged_row).toBe("Merged into its item's top row in the revision");
+  it("labels a merged-row skip with the row that carries its rate", () => {
+    expect(skipReasonLabel(row({ outcome: 1, skip_reason: "merged_row", merged_into_row: 9 }))).toBe(
+      "Merged into row 9",
+    );
+    expect(skipReasonLabel(row({ outcome: 1, skip_reason: "removed" }))).toBe(SKIP_REASON_LABEL.removed);
+    expect(skipReasonLabel(row({ outcome: 1, skip_reason: null }))).toBe("Not carried");
   });
 
   it("notes the merged-row skips on every layer", () => {

@@ -139,6 +139,16 @@ class TestCopyForwardSkipsMergedRows(_CommittedFixture):
         self.assertEqual(plan["counts"]["merged_row"], len(_MERGED))
         self.assertEqual(plan["counts"]["clean"], 1 + len(_TOPS))
 
+    def test_each_merged_row_skip_names_its_top_row(self):
+        """Owner, 2026-11-27: the reason names the row that carries the rate, like the
+        "Merged into row N" pill. Row 11's top is row 9, not the row above it."""
+        rows = {r["excel_row"]: r for r in self._plan()["plan"] if r["outcome"] == 1}
+        for row, top in fx.MERGED_ROWS.items():
+            with self.subTest(row=row):
+                self.assertEqual(rows[row]["merged_into_row"], top)
+                self.assertEqual(rows[row]["reason"],
+                                 f"Merged into row {top} in the current version -- not copied.")
+
     def test_apply_writes_no_rate_on_a_merged_row_and_counts_each_skip(self):
         res = self._apply()
         self.assertEqual(res["skipped"]["merged_row"], len(_MERGED))
@@ -268,6 +278,12 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
         skips = {r["dest_excel_row"]: r["skip_reason"] for r in sheet["plan"] if r["outcome"] == 1}
         self.assertEqual(skips, {row: "merged_row" for row in _MERGED})
         self.assertEqual(sheet["counts"]["merged_row"], len(_MERGED))
+        rows = {r["dest_excel_row"]: r for r in sheet["plan"] if r["outcome"] == 1}
+        for row, top in fx.MERGED_ROWS.items():
+            with self.subTest(row=row):
+                self.assertEqual(rows[row]["merged_into_row"], top)
+                self.assertEqual(rows[row]["reason"],
+                                 f"Merged into row {top} in the revision -- not carried.")
         for key in committed_carry.LAYER_KEYS:
             with self.subTest(layer=key):
                 self.assertEqual(sheet["layers"][key]["merged_row"], len(_MERGED_LAYER_ROWS))

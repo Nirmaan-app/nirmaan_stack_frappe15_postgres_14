@@ -1209,6 +1209,8 @@ export interface CopyForwardPlanRow {
   target_col_letter: string | null;
   current_rate: number | null;
   reason: string | null;
+  /** The top row a merged_row skip is merged into (spec #1773); null on every other row. */
+  merged_into_row: number | null;
 }
 
 /** Response shape of get_copy_forward_plan (Phase 5 version-view slice 2). */
@@ -1288,6 +1290,8 @@ export interface CrossBoqCarryPlanRow {
   target_col_letter: string | null;
   current_rate: number | null;
   reason: string | null;
+  /** The top row a merged_row skip is merged into (spec #1773); null on every other row. */
+  merged_into_row: number | null;
 }
 
 /** The plan-count rollup for one sheet (each PLAN skip reason; `invalid` is apply-time only). */

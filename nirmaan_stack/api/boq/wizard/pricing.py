@@ -2872,11 +2872,11 @@ _CF_SKIP, _CF_CLEAN, _CF_CONFLICT = 1, 2, 3
 
 #: Copy-forward's wording for each skip `_resolve_rate_carry_target` returns (the revision carry
 #: keeps its own, `cross_boq_carry._RESOLVER_SKIP_TEXT`). A reason missing here raises KeyError
-#: rather than letting the row fall through to a write with no target column.
+#: rather than letting the row fall through to a write with no target column. `{top}` is the merged
+#: row's top row (owner, 2026-11-27: name it, like the "Merged into row N" pill).
 _CF_RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column no longer exists in the current version -- not copied.",
-    "merged_row": ("This row is merged into its item's top row in the current version, which "
-                   "carries its rate -- not copied."),
+    "merged_row": "Merged into row {top} in the current version -- not copied.",
     "non_priceable": "This row is no longer priceable in the current version -- not copied.",
 }
 
@@ -2890,7 +2890,8 @@ def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_r
     CF3 rate-column re-resolution, the priceability re-gate, and clean-vs-conflict detection
     (ADR-0014 D9 / the plan's "plan and apply must not drift"). PURE READ.
 
-    Returns (target_col, skip_reason, dest_cell):
+    Returns (target_col, skip_reason, dest_cell, merged_into_row); `merged_into_row` is the top row
+    on a "merged_row" skip and None otherwise:
       * skip_reason == "no_rate_column" -> (None, ..., None): (area, rate_kind) is unresolvable on
         the target version's columns.
       * skip_reason == "merged_row"     -> (None, ..., None): the target node is a merged row (spec
@@ -2905,13 +2906,14 @@ def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_r
     the SOURCE cell's bare col_letter is NEVER a write target (the CF3 safety rule)."""
     target_col = rate_index.get((area, rate_kind))
     if not target_col:
-        return None, "no_rate_column", None
+        return None, "no_rate_column", None, None
     node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
-    if node_merged_into_row(node["name"]):
-        return None, "merged_row", None
+    top = node_merged_into_row(node["name"])
+    if top:
+        return None, "merged_row", None, top
     if not _node_priceable_without_override(node.get("node_type"), node["name"], node.get("qty")):
-        return None, "non_priceable", None
-    return target_col, None, filled.get((excel_row, target_col))
+        return None, "non_priceable", None, None
+    return target_col, None, filled.get((excel_row, target_col)), None
 
 
 def _assert_carry_versions_distinct(source_boq, source_version, dest_boq, dest_version) -> None:
@@ -2965,6 +2967,7 @@ def get_copy_forward_plan(boq_name=None, sheet_name=None, from_version=None) -> 
        outcome: 1|2|3,            # 1 HARD SKIP / 2 clean copy / 3 conflict
        skip_reason,               # outcome 1 only: non_match | no_rate_column | merged_row |
                                   #                 non_priceable
+       merged_into_row,           # the top row on a merged_row skip; else null
        target_col_letter,         # the RE-RESOLVED current column (null on a skip)
        current_rate,              # the existing current rate (outcome 3 only; else null)
        reason}                    # human string (outcome 1 only)
@@ -3201,6 +3204,7 @@ def _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version
             "target_col_letter": None,
             "current_rate": None,
             "reason": None,
+            "merged_into_row": None,  # the top row, on a merged_row skip only
         }
         # (1a) TWIN -- the SHARED N2 row match (R5), in place of the old raw byte-equality on
         # description. Same Excel position + same N2 description, each position unique per side; a
@@ -3214,12 +3218,13 @@ def _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version
         # (1b/1c/2/3) SHARED resolver: re-resolve the rate column by (area, rate_kind) -- NEVER the
         # bare col_letter -- + priceability re-gate + clean-vs-conflict. (Same-BOQ: the dest excel_row
         # equals the source excel_row.) The reason STRINGS stay local (context-specific phrasing).
-        target_col, skip_reason, dest = _resolve_rate_carry_target(
+        target_col, skip_reason, dest, top = _resolve_rate_carry_target(
             rate_index, cur_filled, boq_name, sheet_name, excel_row, current_version, area, rate_kind
         )
         if skip_reason:
             row["skip_reason"] = skip_reason
-            row["reason"] = _CF_RESOLVER_SKIP_TEXT[skip_reason]  # KeyError on a reason with no text
+            row["merged_into_row"] = top
+            row["reason"] = _CF_RESOLVER_SKIP_TEXT[skip_reason].format(top=top)  # KeyError: no text
             plan.append(row); continue
         row["target_col_letter"] = target_col
         if dest is not None:

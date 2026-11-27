@@ -107,10 +107,10 @@ _APPLY_SKIP_REASONS = _PLAN_SKIP_REASONS + ("invalid",)
 
 #: The revision's wording for each skip the shared rate resolver returns. A reason missing here
 #: raises KeyError rather than letting the row fall through to a write with no target column.
+#: `{top}` is the merged row's top row (owner, 2026-11-27).
 _RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column does not exist in the revision -- not carried.",
-    "merged_row": ("This row is merged into its item's top row in the revision, which carries "
-                   "its rate -- not carried."),
+    "merged_row": "Merged into row {top} in the revision -- not carried.",
     "non_priceable": "This row is not priceable in the revision -- not carried.",
 }
 
@@ -291,6 +291,7 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
             "target_col_letter": None,
             "current_rate": None,
             "reason": None,
+            "merged_into_row": None,  # the top row, on a merged_row skip only
         }
         # (1a) TWIN -- the source row must have a matched dest twin. Amendment B collapsed the
         # match to "paired or not", so the old ambiguous/removed split is gone: there is exactly one
@@ -319,13 +320,14 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
         # free; the source's bare col_letter is NEVER a write target), the priceability re-gate on
         # the DEST node (allow_non_priceable NOT honoured), and clean-vs-conflict. Reason strings
         # stay local (revision phrasing).
-        target_col, skip_reason, dest = pricing._resolve_rate_carry_target(
+        target_col, skip_reason, dest, top = pricing._resolve_rate_carry_target(
             rate_index, dest_filled, ctx.dest_boq, ctx.dest_sheet_name, dest_excel_row,
             ctx.dest_version, area, rate_kind,
         )
         if skip_reason:
             row["skip_reason"] = skip_reason
-            row["reason"] = _RESOLVER_SKIP_TEXT[skip_reason]  # KeyError on a reason with no text
+            row["merged_into_row"] = top
+            row["reason"] = _RESOLVER_SKIP_TEXT[skip_reason].format(top=top)  # KeyError: no text
             plan.append(row)
             continue
         row["target_col_letter"] = target_col

@@ -50,6 +50,7 @@ function row(over: Partial<CopyForwardPlanRow> = {}): CopyForwardPlanRow {
     skip_reason: null,
     target_col_letter: "D",
     current_rate: null,
+    merged_into_row: null,
     reason: null,
     ...over,
   };

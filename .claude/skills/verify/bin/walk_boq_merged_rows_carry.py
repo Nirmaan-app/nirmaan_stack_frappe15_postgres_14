@@ -20,9 +20,7 @@ import sys
 
 from drive import save, session, sidebar
 
-MERGED = (8, 10, 11, 16)
-CF_REASON = "This row is merged into its item's top row in the current version"
-CARRY_LABEL = "Merged into its item's top row in the revision"
+MERGED = {8: 7, 10: 9, 11: 9, 16: 15}  # each merged row -> the top row its reason must name
 LAYER_NOTE = "skipped — merged rows take nothing; their item is on its top row"
 
 ap = argparse.ArgumentParser()
@@ -74,9 +72,10 @@ with session(a.task, a.user, a.password) as (page, out):
         cells = [c.inner_text().strip() for c in r.get_by_role("cell").all()]
         if len(cells) >= 5 and cells[1].isdigit():
             reasons[int(cells[1])] = (cells[2], cells[4])
-    for row in MERGED:
+    for row, top in MERGED.items():
         desc, status = reasons.get(row, ("", ""))
-        check(CF_REASON in desc and status.lower().startswith("skipped"),
+        want = f"Merged into row {top} in the current version -- not copied."
+        check(want in desc and status.lower().startswith("skipped"),
               f"copy-forward row {row}: Skipped with the merged-row reason (got {status!r} / {desc!r})")
     for row in (6, 7, 9, 15):
         check(row in reasons and not reasons[row][1].lower().startswith("skipped"),
@@ -97,9 +96,12 @@ with session(a.task, a.user, a.password) as (page, out):
     dialog.get_by_text(re.compile(r"^\d+ not carried$")).first.click()
     page.wait_for_timeout(500)
     save(page, out, "04-revision-carry-dialog")
-    items = dialog.get_by_role("listitem").filter(has_text=CARRY_LABEL)
-    rows_seen = sorted(int(li.inner_text().split()[0]) for li in items.all())
-    check(rows_seen == list(MERGED), f"revision carry: not-carried list names rows {MERGED} as merged (got {rows_seen})")
+    labels = {}
+    for li in dialog.get_by_role("listitem").filter(has_text="Merged into row").all():
+        words = li.inner_text().split()
+        labels[int(words[0])] = " ".join(words[-4:])
+    want = {row: f"Merged into row {top}" for row, top in MERGED.items()}
+    check(labels == want, f"revision carry: the not-carried list labels each merged row with its top row (got {labels})")
     note = dialog.get_by_text(re.compile("1 " + re.escape(LAYER_NOTE)))
     check(note.count() >= 2, f"revision carry layers note 1 merged-row skip on Remarks and Colours ({note.count()} seen)")
     if note.count():

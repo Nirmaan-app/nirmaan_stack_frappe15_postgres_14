@@ -327,13 +327,22 @@ export function summarizeSheetCarry(
   return parts.join(" ");
 }
 
-/** Human labels for each PLAN skip reason (shown on the muted per-sheet skip list). */
+/** Human labels for each PLAN skip reason (shown on the muted per-sheet skip list). A merged row's
+ *  label names its top row instead (`skipReasonLabel`); this entry is the fallback with no row. */
 export const SKIP_REASON_LABEL: Record<NonNullable<CrossBoqCarryPlanRow["skip_reason"]>, string> = {
   removed: "Removed in the revision",
   no_rate_column: "Rate column not in the revision",
-  merged_row: "Merged into its item's top row in the revision",
+  merged_row: "Merged row",
   non_priceable: "Not priceable in the revision",
 };
+
+/** One skipped row's label. A merged row names the row that carries its rate, like the review and
+ *  pricing screens' "Merged into row N" pill (owner, 2026-11-27). */
+export function skipReasonLabel(row: CrossBoqCarryPlanRow): string {
+  if (!row.skip_reason) return "Not carried";
+  if (row.skip_reason === "merged_row" && row.merged_into_row) return `Merged into row ${row.merged_into_row}`;
+  return SKIP_REASON_LABEL[row.skip_reason];
+}
 
 /**
  * How many rate cells the apply will actually WRITE: every selected CLEAN copy, plus the selected
@@ -890,7 +899,7 @@ function CarrySheetSection({
                       {row.description || "(no description)"}
                     </span>
                     <span className="shrink-0">
-                      {row.skip_reason ? SKIP_REASON_LABEL[row.skip_reason] : "Not carried"}
+                      {skipReasonLabel(row)}
                     </span>
                   </li>
                 ))}

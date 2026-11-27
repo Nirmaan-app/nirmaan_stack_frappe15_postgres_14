@@ -77,10 +77,11 @@ DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_d
 Copy-forward and the revision carry land nothing on a merged row of the version they write to: no rate, BCS cost,
 category, remark, colour or dismissal. Each such skip is reported under the merged-row reason.
 
-- `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the merged-row reason, and a layer
+- `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the reason `Merged into row N in the
+  current version -- not copied.` (N its top row: row 11's is 9), and a layer
   that had a record on a merged row notes its merged-row skips.
 - `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
-  list labels each one `Merged into its item's top row in the revision`, and the layers note their merged-row skips.
+  list labels each one `Merged into row N`, and the layers note their merged-row skips.
 
 Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
 Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens
