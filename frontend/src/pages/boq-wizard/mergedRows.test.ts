@@ -7,6 +7,7 @@ import {
   mergedChildrenStayLine,
   mergedRowBadge,
   mergedRowInputLockText,
+  mergedRowLeftOutLines,
   mergedRowLockText,
   placeableChildren,
   shownCellValue,
@@ -161,5 +162,26 @@ describe("mergedChildrenStayLine (the Change row type confirm)", () => {
   it("says nothing for a row with no merged children", () => {
     expect(mergedChildrenStayLine(rows, rows[1])).toBeNull();
     expect(mergedChildrenStayLine(rows, rows[4])).toBeNull();
+  });
+});
+
+describe("mergedRowLeftOutLines (#1773 review)", () => {
+  it("says per sheet how many values on merged rows a download left out", () => {
+    expect(mergedRowLeftOutLines({ "HVAC BOQ": 3, Electrical: 1 })).toEqual([
+      "HVAC BOQ: 3 values on merged rows were left out.",
+      "Electrical: 1 value on merged rows was left out.",
+    ]);
+  });
+
+  it("adds the internal download's BCS costs to the same sheet's line", () => {
+    expect(mergedRowLeftOutLines({ "HVAC BOQ": 2 }, { "HVAC BOQ": 1, Plumbing: 4 })).toEqual([
+      "HVAC BOQ: 2 values and 1 BCS cost on merged rows were left out.",
+      "Plumbing: 4 BCS costs on merged rows were left out.",
+    ]);
+  });
+
+  it("says nothing when nothing was left out, or the response predates the counts", () => {
+    expect(mergedRowLeftOutLines({}, {})).toEqual([]);
+    expect(mergedRowLeftOutLines(undefined, undefined)).toEqual([]);
   });
 });

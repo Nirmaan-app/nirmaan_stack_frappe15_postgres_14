@@ -80,6 +80,8 @@ import {
   summariseCostBlocks,
 } from "./PricedTenderBcsDialog";
 import { buildAndDownloadReviewCsv } from "./exportReviewCsv";
+import { MergedRowsLeftOut } from "./MergedRowPill";
+import { mergedRowLeftOutLines } from "./mergedRows";
 
 // Keyword list for presentation-only "likely non-data" hint.
 const LIKELY_SKIP_KEYWORDS = [
@@ -619,6 +621,14 @@ const BoqHubPage = () => {
   const bcsLines = bcsResult
     ? summariseCostBlocks(bcsResult)
     : { written: [] as string[], skipped: [] as string[] };
+
+  // What each download left out because it sits on a merged row, one line per sheet (#1773).
+  const bcsMergedLines = bcsResult
+    ? mergedRowLeftOutLines(bcsResult.merged_row_values_skipped, bcsResult.merged_row_costs_skipped)
+    : [];
+  const pricedMergedLines = pricedResult
+    ? mergedRowLeftOutLines(pricedResult.merged_row_values_skipped)
+    : [];
 
   // The skipped-formula columns as flat "Sheet: A, B" lines (empty when none skipped).
   const pricedSkippedLines = pricedResult
@@ -1514,6 +1524,7 @@ const BoqHubPage = () => {
               </ul>
             </div>
           )}
+          <MergedRowsLeftOut lines={bcsMergedLines} />
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setBcsResultsOpen(false)}>OK</AlertDialogAction>
           </AlertDialogFooter>
@@ -1552,6 +1563,7 @@ const BoqHubPage = () => {
               </ul>
             </div>
           )}
+          <MergedRowsLeftOut lines={pricedMergedLines} />
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setPricedResultsOpen(false)}>OK</AlertDialogAction>
           </AlertDialogFooter>

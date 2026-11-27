@@ -107,3 +107,27 @@ const PRICING_FIGURE_FIELDS = new Set([
 export function isBlankMergedFigure(row: MaybeMerged, d: { value_field: string }): boolean {
   return isMergedRow(row) && PRICING_FIGURE_FIELDS.has(d.value_field);
 }
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The priced downloads' result-note lines (#1773 review): per sheet, how many values (rates, remarks,
+ * colours) and, in the internal download, BCS costs stored on merged rows were left out of the file.
+ * Takes the responses' `merged_row_values_skipped` and `merged_row_costs_skipped`; sheets in workbook
+ * order as the server sent them, values' sheets first. Empty when nothing was left out.
+ */
+export function mergedRowLeftOutLines(
+  values: Record<string, number> | undefined,
+  costs?: Record<string, number>,
+): string[] {
+  const sheets = [...new Set([...Object.keys(values ?? {}), ...Object.keys(costs ?? {})])];
+  return sheets.flatMap((sheet) => {
+    const v = values?.[sheet] ?? 0;
+    const c = costs?.[sheet] ?? 0;
+    const parts = [v ? plural(v, "value", "values") : null, c ? plural(c, "BCS cost", "BCS costs") : null]
+      .filter((p): p is string => p !== null);
+    if (parts.length === 0) return [];
+    const were = v + c === 1 ? "was" : "were";
+    return [`${sheet.trim() || sheet}: ${parts.join(" and ")} on merged rows ${were} left out.`];
+  });
+}
