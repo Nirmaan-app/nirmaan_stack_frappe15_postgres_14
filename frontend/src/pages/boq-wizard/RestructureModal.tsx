@@ -50,6 +50,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ReviewRowParentPicker } from "./ReviewRowParentPicker";
+import { placeableChildren } from "./mergedRows";
 import { suggestedParentLine } from "./reviewCheckFlags";
 import type { ReviewRow } from "./boqTypes";
 
@@ -179,14 +180,14 @@ export function RestructureModal({
   const [rowPosition, setRowPosition] = useState<"keep" | "move">(
     () => (presetRowParent !== undefined
       ? "move"
-      : rows.filter((r) => r.effective_parent_index === row.row_index).length === 0 ? "move" : "keep"),
+      : placeableChildren(rows, row.row_index).length === 0 ? "move" : "keep"),
   );
   const [rowParentIdx, setRowParentIdx] = useState<number | null>(
     presetRowParent !== undefined ? presetRowParent : null,
   );
 
   const children = useMemo(
-    () => rows.filter((r) => r.effective_parent_index === row.row_index),
+    () => placeableChildren(rows, row.row_index),
     [rows, row.row_index],
   );
 

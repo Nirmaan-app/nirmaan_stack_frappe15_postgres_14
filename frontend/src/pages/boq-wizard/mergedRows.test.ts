@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canOpenRowDetail,
   isBlankMergedFigure,
   isMergedRow,
   mergedRowBadge,
   mergedRowInputLockText,
   mergedRowLockText,
+  placeableChildren,
   shownCellValue,
 } from "./mergedRows";
 
@@ -94,5 +96,33 @@ describe("mergedRowInputLockText (#1781)", () => {
   it("says nothing for a row that is not merged", () => {
     expect(mergedRowInputLockText({ merged_into_row: 0 })).toBeNull();
     expect(mergedRowInputLockText({})).toBeNull();
+  });
+});
+
+describe("canOpenRowDetail", () => {
+  it("keeps a merged row's detail panel shut: its type and parent follow its top row", () => {
+    expect(canOpenRowDetail({ merged_into_row: 9 })).toBe(false);
+  });
+
+  it("opens every other row's detail panel", () => {
+    expect(canOpenRowDetail({ merged_into_row: 0 })).toBe(true);
+    expect(canOpenRowDetail({})).toBe(true);
+  });
+});
+
+describe("placeableChildren", () => {
+  const rows = [
+    { row_index: 3, effective_parent_index: -1, merged_into_row: 0 },
+    { row_index: 4, effective_parent_index: 3, merged_into_row: 9 },
+    { row_index: 5, effective_parent_index: 3, merged_into_row: 0 },
+    { row_index: 6, effective_parent_index: 5, merged_into_row: 0 },
+  ];
+
+  it("lists a row's children that a restructure may move, leaving its merged rows under it", () => {
+    expect(placeableChildren(rows, 3).map((r) => r.row_index)).toEqual([5]);
+  });
+
+  it("lists nothing when every child is a merged row", () => {
+    expect(placeableChildren(rows.slice(0, 2), 3)).toEqual([]);
   });
 });

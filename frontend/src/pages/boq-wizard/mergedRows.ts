@@ -13,6 +13,25 @@ export function isMergedRow(row: MaybeMerged): boolean {
   return !!row.merged_into_row;
 }
 
+/**
+ * Can the review screen open this row's detail panel? Not on a merged row: it is a Note under its
+ * top row, and the server refuses any change to its type or parent (#1788).
+ */
+export function canOpenRowDetail(row: MaybeMerged): boolean {
+  return !isMergedRow(row);
+}
+
+/**
+ * The children of `parentIdx` a restructure places when that row is reclassified. A merged child
+ * stays under its top row whatever the top row becomes, so it is never offered for a move.
+ */
+export function placeableChildren<R extends MaybeMerged & { effective_parent_index?: number | null }>(
+  rows: R[],
+  parentIdx: number,
+): R[] {
+  return rows.filter((r) => r.effective_parent_index === parentIdx && !isMergedRow(r));
+}
+
 /** What the review screen shows on a merged row: its label and the hover text. */
 export interface MergedRowBadge {
   label: string;

@@ -179,7 +179,7 @@ import {
   descriptionCellValue,
   sheetHasDescriptionParts,
 } from "./reviewRender";
-import { shownCellValue } from "./mergedRows";
+import { canOpenRowDetail, placeableChildren, shownCellValue } from "./mergedRows";
 import { MergedRowPill } from "./MergedRowPill";
 // A2-D1 (decision D5): isolated per-row per-area qty cells with LOCAL draft state so the
 // multi-area "Total Quantity" cell live-sums as the user types, WITHOUT re-rendering the
@@ -568,7 +568,8 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
   const onPickClass = (row: ReviewRow, newClassification: string) => {
     onEditIntent?.(); // B1: reclassify is a real edit -> acquire the draft lock on intent
     setRestructureError(null);
-    const childCount = rows.filter(r => r.effective_parent_index === row.row_index).length;
+    // A merged child stays under its top row (#1788), so it is not one to place.
+    const childCount = placeableChildren(rows, row.row_index).length;
     if (childCount === 0) {
       setChildlessConfirm({ row, newClassification });
     } else {
@@ -2398,7 +2399,10 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                 // the ml-auto marker wrapper also drops when the remark was its only occupant.
                 // Consequence: a cloned row carrying a source remark does not surface it on a template
                 // review. Accepted -- remarks are not a template-review concern (owner call).
-                const remarkMarkerShown = hasRemark && !templateOrigin;
+                // #1788: a merged row's detail panel never opens (its type and parent follow its
+                // top row), so its caret and the remark marker that opens the panel are left out.
+                const detailOpenable = !templateOrigin && canOpenRowDetail(row);
+                const remarkMarkerShown = hasRemark && detailOpenable;
                 // B2c: colSpan for flag-reasons + detail panel rows -- 8 fixed anchors
                 // (expander, Excel Row, Status, Check [S4a], Sl.No, Parent, Classification,
                 // Description). append-to-notes-as-columns: +1 when "Append Notes" is shown.
@@ -2507,16 +2511,18 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                         matching <th>, the detail-panel row, and the totalCols base-8 decrement. */}
                       {!templateOrigin && (
                         <td className="px-1 py-1.5 align-top w-8 border-r border-border sticky left-0 z-10 bg-background">
-                          <button
-                            type="button"
-                            onClick={(e) => { e.stopPropagation(); toggleDetailRow(row.row_index); }}
-                            aria-label={expandedDetailRow === row.row_index ? "Hide row detail" : "Show row detail"}
-                            className="h-4 w-4 flex items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
-                          >
-                            {expandedDetailRow === row.row_index
-                              ? <ChevronDown className="h-3 w-3" />
-                              : <ChevronRight className="h-3 w-3" />}
-                          </button>
+                          {detailOpenable && (
+                            <button
+                              type="button"
+                              onClick={(e) => { e.stopPropagation(); toggleDetailRow(row.row_index); }}
+                              aria-label={expandedDetailRow === row.row_index ? "Hide row detail" : "Show row detail"}
+                              className="h-4 w-4 flex items-center justify-center rounded text-muted-foreground hover:text-foreground transition-colors"
+                            >
+                              {expandedDetailRow === row.row_index
+                                ? <ChevronDown className="h-3 w-3" />
+                                : <ChevronRight className="h-3 w-3" />}
+                            </button>
+                          )}
                         </td>
                       )}
 
@@ -2995,7 +3001,7 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                       A2: suppressed entirely for template origin (its caret is gone above). The
                       !templateOrigin term is defence -- navigateToRow can still set expandedDetailRow,
                       but it is only reachable from INSIDE this panel, so no live path opens it. */}
-                    {!templateOrigin && expandedDetailRow === row.row_index && (
+                    {detailOpenable && expandedDetailRow === row.row_index && (
                       <tr className="bg-muted/30">
                         <td colSpan={totalCols} className="px-3 py-3 border-b border-border">
                           {/* Detail-panel layout pass (FINDING B): a DISTINCT nested card.
