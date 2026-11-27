@@ -8,9 +8,9 @@ original .xlsx with the user's pricing + annotations stamped IN, and returns its
 for download. It NEVER touches the original on S3 (copy-on-write) and NEVER writes
 amounts, formulas, or structure -- the tendering document is client-owned (governing
 principle 0): we write RATES only (and the user's own color/remark annotations).
-THE ONE EXCEPTION (ADR-0051, #1776): on each ticked sheet it splits the data rows' vertical merges
-over a unit / qty / rate / amount column (export_merges.split_role_column_merges), keeping
-each split cell's look, so a merged item downloads; rates still land on top rows only.
+Every merge of the client's file stays (ADR-0052, #1789): a merged item's rate lands in its
+merge's top cell, and a rate stored on a merged row or aimed at a cell a merge covers is left
+out and counted (export_merges.leave_out_merged).
 
 What it stamps, per ticked sheet, onto a fresh copy:
   - RATES (BoQ Cell Pricing, is_current + is_filled): the rate value INTO its
@@ -36,8 +36,8 @@ What it stamps, per ticked sheet, onto a fresh copy:
     write-back NEVER overwrites real data or writes into a merge, yet never dead-ends the export.
 
 After stamping + saving the copy, a POST-SAVE FIDELITY ASSERTION re-opens the saved file
-and verifies the amount-formula count, worksheet count and defined-name count are unchanged
-vs the pre-stamp copy, and the merged-range count fell by exactly the merges split -- a
+and verifies the amount-formula count, worksheet count, defined-name count
+and the merged-range count are unchanged vs the pre-stamp copy -- a
 mismatch FAILS the export (nothing is handed to a client and last_exported_at is not stamped).
 
 Grid-only general-specs sheets (treat_as == "master_preamble") carry no rates/nodes; they
@@ -65,8 +65,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
-    drop_merged_row_rates,
-    split_role_column_merges,
+    leave_out_merged,
 )
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
 
@@ -346,7 +345,6 @@ def _generate_priced_workbook(
     skipped_by_sheet: dict[str, list[str]] = {}
     remark_cols: dict[str, str] = {}
     merged_skipped_by_sheet: dict[str, int] = {}
-    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -378,8 +376,7 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
-        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
-        pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
+        pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
         if merged_skipped:
             merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
@@ -403,8 +400,7 @@ def _generate_priced_workbook(
         wb2 = openpyxl.load_workbook(saved, data_only=False)
         after = _fidelity_snapshot(wb2)
         wb2.close()
-        # The one structural change (ADR-0051): exactly the merges split above are gone.
-        _assert_fidelity({**before, "merges": before["merges"] - merges_split}, after)
+        _assert_fidelity(before, after)
         with open(saved, "rb") as f:
             data = f.read()
     finally:
@@ -449,8 +445,9 @@ def export_priced_workbook(boq_name: str = None, sheet_names: Any = None) -> dic
     forever-reference).
 
     Returns {filename, content_type, content_base64, exported_sheets,
-    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates stored on a
-    merged row, left out}), remark_columns, last_exported_at}. 5b decodes content_base64 ->
+    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates left out because
+    they are stored on a merged row or aimed at a covered cell of a merge}), remark_columns,
+    last_exported_at}. 5b decodes content_base64 ->
     Blob -> browser download and surfaces skipped_formula_columns.
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_writeback.export_priced_workbook
     """

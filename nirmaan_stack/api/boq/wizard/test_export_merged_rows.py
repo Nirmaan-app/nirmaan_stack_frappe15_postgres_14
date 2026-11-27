@@ -1,5 +1,5 @@
-"""Merged rows (spec #1773, ticket #1776): the client priced workbook download on a sheet with
-merged items.
+"""Merged rows (spec #1773, tickets #1776 and #1789): both priced workbook downloads on a sheet
+with merged items. They keep every merge of the client's file.
 
 Every test parses and commits the shared fixture workbook `synthetic_merged_items.xlsx` (layout in
 services/boq_parser/tests/fixtures/merged_items.py), stores rates on it, and downloads it through
@@ -15,7 +15,6 @@ from unittest.mock import patch
 import frappe
 import openpyxl
 from frappe.tests.utils import FrappeTestCase
-from openpyxl.styles import Border, PatternFill, Side
 
 from nirmaan_stack.api.boq.wizard import (
     commit_pipeline,
@@ -29,9 +28,9 @@ from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, 
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
-# The fixture's merges, read off merged_items.build().
-_SPLIT = {f"{col}7:{col}8" for col in "CDEF"} | {f"{col}9:{col}11" for col in "CDEF"} | {"G15:G16"}
-_KEPT = {"A1:G1", "A2:G2", "A3:G3", "B12:B13", "E14:F14"}
+# The fixture's merges, read off merged_items.build(): a priced download keeps every one (#1789).
+_ALL_MERGES = ({"A1:G1", "A2:G2", "A3:G3", "B12:B13", "E14:F14", "G15:G16"}
+               | {f"{col}7:{col}8" for col in "CDEF"} | {f"{col}9:{col}11" for col in "CDEF"})
 
 
 class _CommittedFixture(FrappeTestCase):
@@ -180,13 +179,6 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         self.assertIsNone(ws["E10"].value)
         self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
 
-    def test_exactly_the_vertical_merges_over_unit_qty_rate_or_amount_are_split(self):
-        source = {r.coord for r in openpyxl.load_workbook(fx.FIXTURE_PATH)[fx.SHEET_NAME]
-                  .merged_cells.ranges}
-        self.assertEqual(source, _SPLIT | _KEPT, "the fixture's merges are as listed above")
-        _, ws = self._export()
-        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
-
     def test_rates_land_on_top_rows_and_every_amount_value_stays(self):
         self._add_rate(9, 333.0)
         res, ws = self._export()
@@ -198,85 +190,6 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
                          [102000, 100000, None, 75000, None, None, 15000, 4800, None, 5400,
                           None, 2000])
         self.assertEqual(res["merged_row_values_skipped"], {})
-
-    def test_the_safety_check_catches_one_split_too_many(self):
-        real = export_writeback.split_role_column_merges
-
-        def one_extra(ws, *args):
-            n = real(ws, *args)
-            ws.unmerge_cells("B12:B13")  # a Description merge the download must keep
-            return n
-
-        with patch.object(export_writeback, "split_role_column_merges", side_effect=one_extra):
-            with self.assertRaises(frappe.ValidationError) as ctx:
-                self._export()
-        # Expected the fixture's merges less the splits; the extra split leaves one fewer.
-        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) - 1}", str(ctx.exception))
-
-    def test_the_safety_check_catches_one_split_missing(self):
-        real = export_writeback.split_role_column_merges
-
-        def one_missing(ws, *args):
-            n = real(ws, *args)
-            ws.merge_cells("G15:G16")  # one split put back while still counted as split
-            return n
-
-        with patch.object(export_writeback, "split_role_column_merges", side_effect=one_missing):
-            with self.assertRaises(frappe.ValidationError) as ctx:
-                self._export()
-        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) + 1}", str(ctx.exception))
-
-    def test_a_split_cell_keeps_the_merges_border(self):
-        thin = Side(style="thin")
-
-        def box_the_rate_merge(ws):
-            ws["E9"].border = Border(left=thin, right=thin, top=thin, bottom=thin)
-
-        path = self._edited_copy(box_the_rate_merge)
-        try:
-            _, ws = self._export(path)
-        finally:
-            os.unlink(path)
-
-        def sides(cell):
-            return tuple(getattr(cell.border, s).style for s in ("left", "right", "top", "bottom"))
-
-        # Inside the merge E9:E11 the client saw one box: E10 drew its sides, E11 its sides and
-        # bottom. After the split each cell still draws exactly that part of the box.
-        self.assertEqual(sides(ws["E10"]), ("thin", "thin", None, None))
-        self.assertEqual(sides(ws["E11"]), ("thin", "thin", None, "thin"))
-
-    def test_a_split_cell_keeps_the_merges_fill(self):
-        # Owner, 2026-11-27: a filled merge looks the same after the split, so the rows below
-        # its top come back with the top cell's fill.
-        def fill_the_qty_merge(ws):
-            ws["D9"].fill = PatternFill(fill_type="solid", fgColor="FFEB9C")
-
-        path = self._edited_copy(fill_the_qty_merge)
-        try:
-            _, ws = self._export(path)
-        finally:
-            os.unlink(path)
-        for coord in ("D9", "D10", "D11"):
-            with self.subTest(cell=coord):
-                self.assertEqual(ws[coord].fill.fill_type, "solid")
-                self.assertIn("FFEB9C", ws[coord].fill.fgColor.rgb)
-        self.assertIsNone(ws["C10"].fill.fill_type, "an unfilled merge stays unfilled")
-
-    def test_a_split_cell_keeps_the_merges_number_format(self):
-        # A rate the client later types into a split cell shows as the merge did.
-        def format_the_rate_merge(ws):
-            ws["E9"].number_format = "#,##0.00"
-
-        path = self._edited_copy(format_the_rate_merge)
-        try:
-            _, ws = self._export(path)
-        finally:
-            os.unlink(path)
-        for coord in ("E10", "E11"):
-            with self.subTest(cell=coord):
-                self.assertEqual(ws[coord].number_format, "#,##0.00")
-        self.assertEqual(ws["D10"].number_format, "General", "an unformatted merge stays General")
 
     def test_a_sheet_not_being_downloaded_keeps_its_merges(self):
         def add_other_sheet(ws):
@@ -290,31 +203,6 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         finally:
             os.unlink(path)
         self.assertEqual({r.coord for r in ws.parent["Other"].merged_cells.ranges}, {"E7:E8"})
-
-
-class TestWhichMergesSplit(FrappeTestCase):
-    """The split helper on merges the shared fixture does not draw."""
-
-    def test_header_merges_stay_and_a_merge_over_two_figure_columns_splits(self):
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.merge_cells("C3:C4")  # a two-tier "Qty" header over the header row 4
-        ws.merge_cells("E7:F8")  # Rate and Amount merged across and down: one merged item
-        ws.merge_cells("B9:B10")  # Description only
-        split = export_merges.split_role_column_merges(ws, fx.SHEET_CONFIG["column_role_map"],
-                                                       header_row=fx.HEADER_ROW)
-        self.assertEqual(split, 1)
-        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, {"C3:C4", "B9:B10"})
-
-    def test_a_role_on_an_unreadable_column_letter_is_ignored(self):
-        # A committed map can carry a letter that names no column; the download still goes ahead.
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.merge_cells("E7:E8")
-        role_map = {**fx.SHEET_CONFIG["column_role_map"], "??": {"role": "rate_supply", "area": None}}
-        split = export_merges.split_role_column_merges(ws, role_map, header_row=fx.HEADER_ROW)
-        self.assertEqual(split, 1)
-        self.assertEqual(list(ws.merged_cells.ranges), [])
 
 
 class TestWhichColumnsAreFree(FrappeTestCase):
@@ -362,16 +250,11 @@ class _CommittedFixtureWithCosts(_CommittedFixture):
 
 
 class TestInternalWorkbookOnMergedItems(_CommittedFixtureWithCosts):
-    """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
-    same merges as the client download and writes its BCS columns on top rows only."""
+    """The internal priced workbook with BCS (#1782) on the same committed fixture: it keeps every
+    merge, as the client download does, and writes its BCS columns on top rows only."""
 
     def _export_internal(self):
         return self._export(generate=_generate_internal_workbook)
-
-    def test_the_internal_download_splits_the_same_merges_as_the_client_download(self):
-        self._add_cost(7, 90000.0)
-        _, ws = self._export_internal()
-        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
 
     @staticmethod
     def _column_under(ws, header):
@@ -413,21 +296,7 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixtureWithCosts):
                          "every cost on this sheet is on a merged row, below its item's top row, "
                          "so none was written")
         self.assertEqual(res["merged_row_costs_skipped"], {fx.SHEET_NAME: 2})
-        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT)
-
-    def test_the_safety_check_expects_exactly_the_merges_split(self):
-        self._add_cost(7, 90000.0)
-        real = export_bcs_writeback.split_role_column_merges
-
-        def one_extra(ws, *args):
-            n = real(ws, *args)
-            ws.unmerge_cells("B12:B13")  # a Description merge the download must keep
-            return n
-
-        with patch.object(export_bcs_writeback, "split_role_column_merges", side_effect=one_extra):
-            with self.assertRaises(frappe.ValidationError) as ctx:
-                self._export_internal()
-        self.assertIn(f"merges: {len(_KEPT)} -> {len(_KEPT) - 1}", str(ctx.exception))
+        self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES)
 
     def test_a_rate_stored_on_a_merged_row_is_not_written_and_is_counted(self):
         self._add_rate(7, 111.0)
@@ -520,7 +389,7 @@ class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixtureWithCost
                 # Each download runs its own safety check on the saved file and fails on a
                 # merge count other than the one it expects; reaching here means it passed.
                 _, ws = self._export_edited(_merge_past_the_mapped_edge, generate=generate)
-                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT | {"H6:H7"})
+                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES | {"H6:H7"})
 
     def test_a_title_merge_above_the_header_row_leaves_the_column_free(self):
         # Title row 2 merged out to J: nothing is written above the header row, so the added
@@ -538,3 +407,84 @@ class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixtureWithCost
         self.assertEqual(self._headers_past_the_mapped_edge(ws), {
             "H": "Nirmaan Remarks", "I": "BCS Cost", "J": "BCS Total Amount", "K": "% Margin",
         })
+
+
+class TestBothDownloadsKeepEveryMerge(_CommittedFixtureWithCosts):
+    """#1789: neither priced download splits a merge of the client's file."""
+
+    def test_both_downloads_keep_every_merge_of_the_fixture(self):
+        self._add_rate(7, 111.0)
+        self._add_cost(7, 90000.0)
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                _, ws = self._export(generate=generate)
+                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES)
+
+    def _unmark_merged_rows(self):
+        """Clear the merged-row mark on the committed nodes, as on a BoQ committed before #1774,
+        and put it back after the test. set_value skips the BOQ Nodes hooks on purpose: none of
+        them derives anything from merged_into_row, and the test wants the bare stored state."""
+        marks = {n.name: n.merged_into_row for n in frappe.get_all(
+            "BOQ Nodes", filters={"boq": self.boq_name, "merged_into_row": [">", 0]},
+            fields=["name", "merged_into_row"])}
+        self.assertEqual(len(marks), len(fx.MERGED_ROWS), "the fixture's merged rows are marked")
+
+        def restore():
+            frappe.db.rollback()  # CODING_STANDARDS § Writing tests: a failed statement aborts it
+            for name, top in marks.items():
+                frappe.db.set_value("BOQ Nodes", name, "merged_into_row", top,
+                                    update_modified=False)
+            frappe.db.commit()
+
+        self.addCleanup(restore)
+        for name in marks:
+            frappe.db.set_value("BOQ Nodes", name, "merged_into_row", 0, update_modified=False)
+        frappe.db.commit()
+
+    def test_a_boq_whose_merged_rows_are_not_marked_still_downloads(self):
+        # E8 and E10 are covered cells of the merges E7:E8 and E9:E11: never written, counted.
+        # The BCS costs on rows 7 and 8 go in a BCS column no merge covers, so neither crashes.
+        self._unmark_merged_rows()
+        self._add_rate(7, 111.0)
+        self._add_rate(8, 222.0)
+        self._add_rate(10, 333.0)
+        self._add_cost(7, 90000.0)
+        self._add_cost(8, 1.0)
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                res, ws = self._export(generate=generate)
+                self.assertEqual(ws["E7"].value, 111.0)
+                self.assertEqual([ws["E8"].value, ws["E10"].value], [None, None])
+                self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 2})
+                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES)
+
+    def test_a_value_aimed_at_a_covered_cell_of_an_across_merge_is_not_written(self):
+        # Row 14 is no merged row, but its E14:F14 merge covers F14: a rate stored there (as on a
+        # sheet whose supply and install rates sit side by side under one merge) is counted.
+        self._add_rate(14, 2000.0, col_letter="E")
+        self._add_rate(14, 50.0, col_letter="F")
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                res, ws = self._export(generate=generate)
+                self.assertEqual(ws["E14"].value, 2000.0, "the merge's top cell takes its rate")
+                self.assertIsNone(ws["F14"].value)
+                self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
+
+    def test_the_safety_check_refuses_a_merge_lost_or_added(self):
+        n = len(_ALL_MERGES)
+        cases = (("lost", lambda ws: ws.unmerge_cells("B12:B13"), n - 1),
+                 ("added", lambda ws: ws.merge_cells("B6:B7"), n + 1))
+        for module, generate in ((export_writeback, _generate_priced_workbook),
+                                 (export_bcs_writeback, _generate_internal_workbook)):
+            real = module._stamp_rates
+            for label, change, after in cases:
+                def stamp_and_change(ws, pricing, change=change):
+                    result = real(ws, pricing)
+                    change(ws)
+                    return result
+
+                with self.subTest(download=generate.__name__, merge=label):
+                    with patch.object(module, "_stamp_rates", side_effect=stamp_and_change):
+                        with self.assertRaises(frappe.ValidationError) as ctx:
+                            self._export(generate=generate)
+                    self.assertIn(f"merges: {n} -> {after}", str(ctx.exception))
