@@ -597,6 +597,8 @@ def _is_section_header_candidate(row: "ClassifiedRow") -> bool:
     """
     if row.classification != RowClassification.NOTE:
         return False
+    if row.raw_row.merged_into_row:
+        return False  # a merged row stays a Note under its top row (#1788)
     if row.description and row.description.strip():
         return True
     sl = (row.sl_no_value or "").strip()
@@ -1146,6 +1148,16 @@ def classify_row(
                 )
 
     # ---------------------------------------------------------------- #
+    # Merged rows (spec #1773, #1788)                                    #
+    # ---------------------------------------------------------------- #
+    # A row below the top of a merge over its Unit / Qty / Rate / Amount belongs to that top row:
+    # it is a Note under it, whatever its own cells hold (even its own Sl No). The emptiness guard
+    # below still turns a merged row with no content into a Spacer.
+    if raw_row.merged_into_row:
+        classification = RowClassification.NOTE
+        warnings = []
+
+    # ---------------------------------------------------------------- #
     # Post-extraction emptiness guard                                    #
     # ---------------------------------------------------------------- #
     # A row classified as NOTE that has no meaningful extracted content is
@@ -1174,7 +1186,7 @@ def classify_row(
     # a data filter (Option B). Warnings from the generic path (e.g. the "unclear
     # classification — defaulted to note" default) are spurious for a subtotal and are
     # dropped to match the pre-Option-B subtotal contract (which emitted none).
-    if is_subtotal:
+    if is_subtotal and not raw_row.merged_into_row:
         classification = RowClassification.SUBTOTAL_MARKER
         warnings = []
 
