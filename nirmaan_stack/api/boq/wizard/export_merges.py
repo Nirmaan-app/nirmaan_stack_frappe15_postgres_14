@@ -13,6 +13,10 @@ to the top row. Before rates are stamped, a priced download:
     and leaves every other merge. The fidelity check then expects exactly that many fewer merged
     ranges.
 
+A merge it leaves past the mapped columns still takes its columns: every column the download adds
+(Nirmaan Remarks, and the internal download's cost block) goes in the first column that
+`column_is_free` passes (#1786).
+
 Both priced downloads use them: the client download (export_writeback) and the internal one
 with BCS (export_bcs_writeback, #1782), which also leaves out a BCS cost stored on a merged row.
 They live here because export_writeback may never name BCS.
@@ -52,6 +56,22 @@ def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[lis
     merged = merged_excel_rows(boq_sheet)
     kept = [p for p in pricing_rows if int(p["excel_row"]) not in merged]
     return kept, len(pricing_rows) - len(kept)
+
+
+def column_is_free(ws, col_idx: int, header_row: int) -> bool:
+    """True iff a download may add a column at `col_idx` (#1786): no cell of it holds a value (a
+    formula cell's .value is its formula string, so it counts) and no merge reaching `header_row`
+    or below covers it. A covered cell reads as empty but cannot be written, and a merge whose
+    top-left cell is in the column counts too, so the ranges are checked, not the cell types. A
+    title merge wholly above the header row is never written into, so it leaves the column free.
+    Both placers call it: the Nirmaan Remarks column and the internal download's added columns."""
+    for mcr in ws.merged_cells.ranges:
+        if mcr.min_col <= col_idx <= mcr.max_col and mcr.max_row >= header_row:
+            return False
+    for r in range(1, (ws.max_row or 0) + 1):
+        if ws.cell(row=r, column=col_idx).value not in (None, ""):
+            return False
+    return True
 
 
 def _merge_role_column_indexes(column_role_map: dict) -> set[int]:

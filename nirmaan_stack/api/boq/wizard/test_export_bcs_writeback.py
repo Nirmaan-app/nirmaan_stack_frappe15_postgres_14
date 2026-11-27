@@ -33,10 +33,10 @@ from nirmaan_stack.api.boq.wizard.export_bcs_writeback import (
     _amount_body,
     _builtin_total,
     _margin_body,
-    _next_empty_col,
+    _next_free_col,
     _generate_internal_workbook,
     _guarded,
-    _next_empty_col,
+    _next_free_col,
     _ref_to_excel,
     _tree_to_excel,
     export_priced_workbook_with_bcs,
@@ -239,9 +239,9 @@ class TestExcelEmitters(FrappeTestCase):
         ws["G2"] = "an estimator note one past the mapped edge"
         ws["H5"] = 0                      # a genuine 0 is CONTENT, not emptiness
         ws["I3"] = ""                     # an empty string is NOT content
-        self.assertEqual(_next_empty_col(ws, 7), 9, "G and H are taken; I is free")
-        self.assertEqual(_next_empty_col(ws, 9), 9, "an already-empty start is returned as is")
-        self.assertEqual(_next_empty_col(ws, 20), 20)
+        self.assertEqual(_next_free_col(ws, 7, 1), 9, "G and H are taken; I is free")
+        self.assertEqual(_next_free_col(ws, 9, 1), 9, "an already-empty start is returned as is")
+        self.assertEqual(_next_free_col(ws, 20, 1), 20)
 
     def test_every_emitted_formula_starts_with_an_equals_sign(self):
         """openpyxl types a cell as a formula from the leading `=`. Without it the workbook

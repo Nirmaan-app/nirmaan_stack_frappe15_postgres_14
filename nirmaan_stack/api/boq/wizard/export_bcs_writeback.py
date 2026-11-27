@@ -71,6 +71,7 @@ from openpyxl.utils import get_column_letter
 
 # ── api -> api. Every stamping rule has ONE definition and it is over there. ──────
 from nirmaan_stack.api.boq.wizard.export_merges import (
+    column_is_free,
     drop_merged_row_rates,
     split_role_column_merges,
 )
@@ -80,7 +81,6 @@ from nirmaan_stack.api.boq.wizard.export_writeback import (
     _apply_priced_highlight,
     _assert_fidelity,
     _coerce_names,
-    _col_is_empty,
     _fidelity_snapshot,
     _find_ws,
     _MAX_EXCEL_COLS,
@@ -212,13 +212,14 @@ def _require_bcs_export_access() -> str:
 
 
 # ── the cost block ────────────────────────────────────────────────────────────────
-def _next_empty_col(ws, start_idx: int) -> int:
-    """The first genuinely-empty column at or after `start_idx`, scanning RIGHT past anything
-    that carries real data. The same rule -- and the same `_col_is_empty` -- the remark column
-    has always used, so the block can never overwrite a stray annotation sitting past the
-    mapped edge and can never dead-end the export either."""
+def _next_free_col(ws, start_idx: int, header_row: int) -> int:
+    """The first free column at or after `start_idx`, scanning RIGHT past anything that carries
+    real data or is covered by a merge from `header_row` down. The same rule -- and the same
+    `column_is_free` -- the remark column uses, so the block can never overwrite a stray
+    annotation sitting past the mapped edge, never writes into a merged cell (#1786), and can
+    never dead-end the export either."""
     idx = start_idx
-    while not _col_is_empty(ws, idx):
+    while not column_is_free(ws, idx, header_row):
         idx += 1
         if idx > _MAX_EXCEL_COLS:
             frappe.throw(
@@ -485,7 +486,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     cost_cols: dict = {}
     filled: list = []          # every BCS cell that ends up carrying a figure
     for kind in kinds:
-        idx = _next_empty_col(ws, cursor)
+        idx = _next_free_col(ws, cursor, hrow)
         letter = get_column_letter(idx)
         ws.cell(row=hrow, column=idx).value = _KIND_HEADER[kind]
         field = _KIND_FIELD[kind]
@@ -519,7 +520,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
 
     total_letter = None
     if bodies:
-        idx = _next_empty_col(ws, cursor)
+        idx = _next_free_col(ws, cursor, hrow)
         total_letter = get_column_letter(idx)
         ws.cell(row=hrow, column=idx).value = _TOTAL_HEADER
         for excel_row, formula in bodies.items():
@@ -638,7 +639,7 @@ def _write_margin_column(ws, plan, boq_name: str, sheet_name: str, cv, descripto
         return {**empty, "reason": "this sheet's amount columns could not be resolved on any "
                                    "costed row, so no % Margin column was written"}
 
-    idx = _next_empty_col(ws, cursor)
+    idx = _next_free_col(ws, cursor, hrow)
     letter = get_column_letter(idx)
     ws.cell(row=hrow, column=idx).value = _MARGIN_HEADER
     cells = []

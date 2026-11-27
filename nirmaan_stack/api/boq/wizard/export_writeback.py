@@ -27,12 +27,13 @@ What it stamps, per ticked sheet, onto a fresh copy:
     the rates-only + formula-skip rule). Applied AFTER the user-color pass, so on a stamped
     rate cell that also carries a user color tag the system teal WINS (the one place a system
     fill beats a user fill -- the aid must be exhaustive over written cells).
-  - REMARKS (BoQ Cell Remark, per-row): a NEW TRAILING COLUMN at the first genuinely-empty
+  - REMARKS (BoQ Cell Remark, per-row): a NEW TRAILING COLUMN at the first free
     column at/after the TRUE data edge (the rightmost MAPPED column from the committed
     column_role_map -- NOT openpyxl max_column, which is inflated by empty styled cells). The
     placement SCANS rightward past any pre-existing content (a stray annotation or a trailing
     column the mapping did not cover -- e.g. an estimator note sitting one column past the
-    mapped edge) so the write-back NEVER overwrites real data yet never dead-ends the export.
+    mapped edge) and any column a merge covers from the header row down (#1786), so the
+    write-back NEVER overwrites real data or writes into a merge, yet never dead-ends the export.
 
 After stamping + saving the copy, a POST-SAVE FIDELITY ASSERTION re-opens the saved file
 and verifies the amount-formula count, worksheet count and defined-name count are unchanged
@@ -63,6 +64,7 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 from nirmaan_stack.api.boq.wizard.export_merges import (
+    column_is_free,
     drop_merged_row_rates,
     split_role_column_merges,
 )
@@ -158,15 +160,6 @@ def _rightmost_mapped_col_index(column_role_map: dict) -> int:
     return max(idxs) if idxs else 0
 
 
-def _col_is_empty(ws, col_idx: int) -> bool:
-    """True iff every cell in column col_idx is empty across the sheet (no value, no
-    formula). A formula cell has its formula string as .value, so it is caught too."""
-    for r in range(1, (ws.max_row or 0) + 1):
-        if ws.cell(row=r, column=col_idx).value not in (None, ""):
-            return False
-    return True
-
-
 def _stamp_rates(ws, pricing_rows: list[dict]) -> tuple[list[dict], list[tuple]]:
     """Stamp each filled rate into its (col_letter, excel_row) cell -- RATES ONLY.
     PER-CELL FORMULA SKIP: a cell whose data_type == 'f' is LEFT UNTOUCHED and recorded as
@@ -218,11 +211,12 @@ def _apply_colors(ws, color_rows: list[dict]) -> int:
 
 
 def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, header_row) -> str:
-    """Append the remark column at the first genuinely-empty column at/after the TRUE data
+    """Append the remark column at the first free column at/after the TRUE data
     edge and write the header + each remark at its excel_row. SAFE PLACEMENT: scan rightward
     past any column that carries real data (a stray annotation or a trailing column the mapping
-    did not cover) so the write-back never overwrites existing data AND never dead-ends the
-    export. Returns the column letter actually used."""
+    did not cover) or a merge from the header row down (`export_merges.column_is_free`), so the
+    write-back never overwrites existing data AND never dead-ends the export. Returns the column
+    letter used."""
     rightmost = _rightmost_mapped_col_index(column_role_map)
     if rightmost <= 0:
         frappe.throw(
@@ -231,9 +225,10 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
             title="Remark column undefined",
         )
     target_idx = rightmost + 1
-    while not _col_is_empty(ws, target_idx):
-        # A pre-existing cell in this column (e.g. an estimator note one past the mapped edge)
-        # -- step right rather than clobber it. Bounded by Excel's column ceiling.
+    hrow = int(header_row) if (header_row and int(header_row) >= 1) else 1
+    while not column_is_free(ws, target_idx, hrow):
+        # A pre-existing cell or a merge in this column (e.g. an estimator note one past the
+        # mapped edge) -- step right rather than clobber it. Bounded by Excel's column ceiling.
         target_idx += 1
         if target_idx > _MAX_EXCEL_COLS:
             frappe.throw(
@@ -241,9 +236,8 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
                 f"(scanned past the {_MAX_EXCEL_COLS}-column limit).",
                 title="Remark column: no space",
             )
-    target_letter = get_column_letter(target_idx)  # first empty column at/after the data edge
-    hrow = header_row if (header_row and int(header_row) >= 1) else 1
-    ws.cell(row=int(hrow), column=target_idx).value = _REMARK_HEADER
+    target_letter = get_column_letter(target_idx)  # first free column at/after the data edge
+    ws.cell(row=hrow, column=target_idx).value = _REMARK_HEADER
     for r in remark_rows:
         text = r.get("remark")
         if text in (None, ""):
