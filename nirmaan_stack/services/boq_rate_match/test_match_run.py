@@ -109,7 +109,8 @@ def _target(er, same=False):
 class _Harness:
     """Patches every seam of run_match; records the writes."""
 
-    def __init__(self, test, *, enabled=True, suggest=None, prev=None, stop=None, same_text=False, no_pool=False):
+    def __init__(self, test, *, enabled=True, suggest=None, prev=None, stop=None, same_text=False, no_pool=False,
+                 editable=(10, 11, 12, 13)):
         self.writes, self.cards_asked, self.judged, self.clients = [], [], [], []
         self.t = test
         run = {"boq": "T", "sheet_name": "S", "commit_version": None, "suggest_run": "BRSR-1"}
@@ -158,6 +159,9 @@ class _Harness:
             patch("nirmaan_stack.api.boq.wizard.ai_settings.get_boq_match_settings", return_value={"match_enabled": enabled}),
             patch("nirmaan_stack.api.boq.wizard.ai_settings.require_match_settings", return_value=js),
             patch("nirmaan_stack.api.boq.wizard.ai_settings.match_lane_workers", return_value=2),
+            # the sheet's rate-editable rows now (a row the merged-rows job marked after the Suggest run is not one)
+            patch("nirmaan_stack.services.boq_rate_master.extraction._rate_editable_excel_rows",
+                  return_value=set(editable)),
             patch.object(MR, "job_pool", return_value=(None, dict(NO_POOL_INFO)) if no_pool else (_pool(), dict(POOL_INFO))),
             patch("nirmaan_stack.services.boq_rate_match.pricing_step.load_asset", return_value=({"configs": {}}, "v")),
             patch("nirmaan_stack.services.boq_rate_match.cards.card_sheet", side_effect=card_sheet),
@@ -204,6 +208,24 @@ class TestRunMatch(FrappeTestCase):
         # the prior active run is retired, and the Suggest run is never written
         self.assertIn((MR.MATCH_DOCTYPE, "BRMR-OLD", "active", 0), [w[:4] for w in h.writes])
         self.assertEqual([w for w in h.writes if w[0] == MR.SUGGEST_DOCTYPE], [])
+
+    def test_a_row_no_longer_rate_editable_is_not_targeted_and_is_reported(self):
+        # #1773 review: the Suggest run finished before the merged-rows job marked row 11 a merged row.
+        with _Harness(self, editable=(10, 12, 13)) as h:
+            out = MR.run_match("BRMR-1")
+        self.assertEqual(h.cards_asked, [[10, 12, 13]])
+        rows = json.loads(h.final()["results"])["rows"]
+        self.assertEqual([r["excel_row"] for r in rows], [10, 12, 13])
+        self.assertEqual(out["usage"]["not_rate_editable"], [11])
+
+    def test_a_row_no_longer_rate_editable_is_not_carried_by_a_resume(self):
+        prev = {"name": "BRMR-OLD", "commit_version": 3, "results": json.dumps({"rows": [
+            {"excel_row": r, "matches": []} for r in (10, 11)]})}
+        with _Harness(self, prev=prev, editable=(10, 12, 13)) as h:
+            out = MR.run_match("BRMR-1", resume=True)
+        self.assertEqual(h.cards_asked, [[12, 13]])
+        self.assertEqual([r["excel_row"] for r in json.loads(h.final()["results"])["rows"]], [10, 12, 13])
+        self.assertEqual(out["usage"]["not_rate_editable"], [11])
 
     def test_identical_rows_share_one_judge_call(self):
         with _Harness(self, same_text=True) as h:

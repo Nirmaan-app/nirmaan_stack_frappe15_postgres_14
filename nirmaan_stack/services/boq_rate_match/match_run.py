@@ -225,6 +225,7 @@ def run_match(run_name, *, only_rows=None, resume=False, client=None, card_clien
     from nirmaan_stack.api.boq.wizard import ai_settings as AS
     from nirmaan_stack.services.boq_rate_match import call_runner, cards as C, judge as J, lanes as L
     from nirmaan_stack.services.boq_rate_match import match_targets as MTG, pricing_step as PS
+    from nirmaan_stack.services.boq_rate_master import extraction as EX
 
     report = progress or (lambda phase, done: None)
     secs, t0 = {}, time.time()
@@ -250,7 +251,12 @@ def run_match(run_name, *, only_rows=None, resume=False, client=None, card_clien
 
     res_rows = srun["results"]
     res_rows = json.loads(res_rows) if isinstance(res_rows, str) else (res_rows or [])
-    all_rows = sorted({int(x["excel_row"]) for x in res_rows})
+    suggested = {int(x["excel_row"]) for x in res_rows}
+    # A row that stopped being rate-editable since the Suggest run (the merged-rows job marked it a merged row,
+    # spec #1773) is neither targeted nor carried; the usage names it.
+    editable = EX._rate_editable_excel_rows(boq, sheet, cv)
+    all_rows = sorted(suggested & editable)
+    not_rate_editable = sorted(suggested - editable)
     prev_name, prev = _previous_active(boq, sheet, cv, run_name)
     if only_rows:
         scope = sorted(set(int(r) for r in only_rows) & set(all_rows))
@@ -261,7 +267,8 @@ def run_match(run_name, *, only_rows=None, resume=False, client=None, card_clien
     carried = {er: {**e, "carried": True} for er, e in prev.items() if er in set(all_rows) - set(scope)} if (only_rows or resume) else {}
     frappe.db.set_value(MATCH_DOCTYPE, run_name, {"rows_total": len(scope), "rows_done": 0}, update_modified=False)
     frappe.db.commit()
-    extra = {"scope": scope if (only_rows or resume) else None, "carried_from": prev_name if carried else None}
+    extra = {"scope": scope if (only_rows or resume) else None, "carried_from": prev_name if carried else None,
+             "not_rate_editable": not_rate_editable}
     if pool is None:                       # DEV2-B8 S1: no pool file -> nothing built, nothing asked
         report("storing", len(scope))
         return _store_pool_not_ready(run_name, boq, sheet, scope, carried, pool_info, secs, t0, nw, extra)
