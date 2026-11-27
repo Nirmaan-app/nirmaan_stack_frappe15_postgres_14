@@ -508,7 +508,7 @@ describe("summarizeCopyForward (the post-apply line)", () => {
     );
   });
 
-  it("rolls the four skip reasons into one figure", () => {
+  it("rolls every skip reason into one figure", () => {
     expect(
       summarizeCopyForward(
         res({ copied: 1, skipped: { non_match: 2, no_rate_column: 1, merged_row: 0, non_priceable: 0, invalid: 1 } }),

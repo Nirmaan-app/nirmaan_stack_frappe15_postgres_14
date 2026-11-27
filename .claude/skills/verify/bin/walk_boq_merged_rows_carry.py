@@ -21,9 +21,9 @@ import sys
 from drive import save, session, sidebar
 
 MERGED = (8, 10, 11, 16)
-CF_REASON = "This row is merged with the row above it in the current version"
-CARRY_LABEL = "Merged into the row above in the revision"
-LAYER_NOTE = "skipped — merged rows take nothing; their item is on the row above"
+CF_REASON = "This row is merged into its item's top row in the current version"
+CARRY_LABEL = "Merged into its item's top row in the revision"
+LAYER_NOTE = "skipped — merged rows take nothing; their item is on its top row"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--task", required=True)
@@ -76,10 +76,10 @@ with session(a.task, a.user, a.password) as (page, out):
             reasons[int(cells[1])] = (cells[2], cells[4])
     for row in MERGED:
         desc, status = reasons.get(row, ("", ""))
-        check(CF_REASON in desc and status.startswith("Skipped"),
+        check(CF_REASON in desc and status.lower().startswith("skipped"),
               f"copy-forward row {row}: Skipped with the merged-row reason (got {status!r} / {desc!r})")
     for row in (6, 7, 9, 15):
-        check(row in reasons and not reasons[row][1].startswith("Skipped"),
+        check(row in reasons and not reasons[row][1].lower().startswith("skipped"),
               f"copy-forward row {row}: offered to copy (got {reasons.get(row)})")
     note = dialog.get_by_text(re.compile("1 " + re.escape(LAYER_NOTE)))
     check(note.count() >= 2, f"copy-forward layers note 1 merged-row skip on Remarks and Colours ({note.count()} seen)")

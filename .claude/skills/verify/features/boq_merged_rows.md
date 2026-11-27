@@ -80,7 +80,7 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
 - `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the merged-row reason, and a layer
   that had a record on a merged row notes its merged-row skips.
 - `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
-  list labels each one `Merged into the row above in the revision`, and the layers note their merged-row skips.
+  list labels each one `Merged into its item's top row in the revision`, and the layers note their merged-row skips.
 
 Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
 Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens

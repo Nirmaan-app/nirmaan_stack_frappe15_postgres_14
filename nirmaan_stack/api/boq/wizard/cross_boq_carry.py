@@ -16,7 +16,8 @@ classifier pointed cross-BOQ:
   * The `(area, rate_kind)` re-resolution runs against the DESTINATION's rate columns
     (`_current_rate_column_index`), so a column MOVE re-resolves and the source's bare `col_letter`
     is NEVER a write target.
-  * A split skip taxonomy: `removed` (unpaired) / `no_rate_column` / `non_priceable` / `invalid`.
+  * A split skip taxonomy: `removed` (unpaired) / `no_rate_column` / `merged_row` / `non_priceable`
+    / `invalid`.
   * Plan AND apply RE-DERIVE everything server-side via the SAME classifier (`_classify_carry`)
     over a freshly-derived D6 match -- a client-supplied outcome / target column / rate is NEVER
     trusted.
@@ -108,8 +109,8 @@ _APPLY_SKIP_REASONS = _PLAN_SKIP_REASONS + ("invalid",)
 #: raises KeyError rather than letting the row fall through to a write with no target column.
 _RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column does not exist in the revision -- not carried.",
-    "merged_row": ("This row is merged with the row above it in the revision, which carries its "
-                   "rate -- not carried."),
+    "merged_row": ("This row is merged into its item's top row in the revision, which carries "
+                   "its rate -- not carried."),
     "non_priceable": "This row is not priceable in the revision -- not carried.",
 }
 

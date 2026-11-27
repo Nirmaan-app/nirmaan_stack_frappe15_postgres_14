@@ -28,14 +28,15 @@ from nirmaan_stack.api.boq.wizard.pricing import (
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _CommittedFixture
 from nirmaan_stack.services.boq_category import persist
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
-from nirmaan_stack.services.boq_revision.carry import COPIED
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
+from nirmaan_stack.services.boq_revision.carry import COPIED
 
 _RATE_COL = "E"
 _MERGED = sorted(fx.MERGED_ROWS)            # 8, 10, 11, 16
 _TOPS = sorted(set(fx.MERGED_ROWS.values()))  # 7, 9, 15
 _PRICED_ROWS = [6] + _TOPS + _MERGED        # a plain row, every top row, every merged row
 _LAYER_ROWS = (7, 8, 16)                    # one top row and two merged rows carry every layer
+_MERGED_LAYER_ROWS = [r for r in _LAYER_ROWS if r in fx.MERGED_ROWS]  # 8, 16
 
 _PRICING = "BoQ Cell Pricing"
 _REMARK = "BoQ Cell Remark"
@@ -146,13 +147,12 @@ class TestCopyForwardSkipsMergedRows(_CommittedFixture):
 
     def test_no_layer_lands_on_a_merged_row_and_each_reports_its_merged_row_skips(self):
         res = self._apply(_ALL_LAYERS)
-        merged_layer_rows = [r for r in _LAYER_ROWS if r in fx.MERGED_ROWS]  # 8, 16
         for key, doctype in (("categories", _ROW_CATEGORY), ("remarks", _REMARK),
                              ("colors", _COLOR), ("remark_dismissals", _DISMISSAL),
                              ("bcs_costs", _BCS)):
             with self.subTest(layer=key):
                 outcome = res["layers"][key]
-                self.assertEqual(outcome["merged_row"], len(merged_layer_rows))
+                self.assertEqual(outcome["merged_row"], len(_MERGED_LAYER_ROWS))
                 self.assertEqual(outcome["carried"], 1)
                 self.assertEqual(outcome["ineligible"], 0)
                 self.assertEqual(_dest_rows(doctype, self.boq_name, 2), [7])
@@ -161,7 +161,7 @@ class TestCopyForwardSkipsMergedRows(_CommittedFixture):
         layers = self._plan()["layers"]
         for key in committed_carry.LAYER_KEYS:
             with self.subTest(layer=key):
-                self.assertEqual(layers[key]["merged_row"], 2)
+                self.assertEqual(layers[key]["merged_row"], len(_MERGED_LAYER_ROWS))
                 self.assertEqual(layers[key]["carried"], 1)
 
 
@@ -177,6 +177,8 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
         super().setUpClass()  # the original, committed at v1
         original_nodes = frappe.get_all(
             "BOQ Nodes", filters={"boq": cls.boq_name, "merged_into_row": [">", 0]}, pluck="name")
+        # A fixture write: no node hook has anything to recompute from a mark (CODING_STANDARDS
+        # § Writing raw SQL, rule 1).
         for name in original_nodes:
             frappe.db.set_value("BOQ Nodes", name, "merged_into_row", 0, update_modified=False)
         _seed_source(cls.boq_name, 1)
@@ -212,11 +214,24 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
 
     @classmethod
     def tearDownClass(cls):
+        # CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed,
+        # with any failure reported once the original's own teardown has run too.
         frappe.db.rollback()
-        frappe.db.delete("BoQ Review Row", {"boq": cls.rev})
-        purge_boq(cls.rev)
-        frappe.db.commit()
+        failures = []
+        scopes = (
+            ("revision review rows", lambda: frappe.db.delete("BoQ Review Row", {"boq": cls.rev})),
+            ("revision boq", lambda: purge_boq(cls.rev)),
+        )
+        for label, purge in scopes:
+            try:
+                purge()
+                frappe.db.commit()
+            except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
+                frappe.db.rollback()
+                failures.append(f"{label}: {exc!r}")
         super().tearDownClass()
+        if failures:
+            raise AssertionError(f"clean-up of {cls.rev} left records: {failures}")
 
     def setUp(self):
         for doctype in (_PRICING, _REMARK, _COLOR, _DISMISSAL, _BCS, _ROW_CATEGORY):
@@ -255,7 +270,7 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
         self.assertEqual(sheet["counts"]["merged_row"], len(_MERGED))
         for key in committed_carry.LAYER_KEYS:
             with self.subTest(layer=key):
-                self.assertEqual(sheet["layers"][key]["merged_row"], 2)
+                self.assertEqual(sheet["layers"][key]["merged_row"], len(_MERGED_LAYER_ROWS))
 
     def test_apply_writes_nothing_on_a_merged_row_and_counts_each_skip(self):
         res = self._apply(_ALL_LAYERS)
@@ -265,7 +280,7 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
                              ("colors", _COLOR), ("remark_dismissals", _DISMISSAL),
                              ("bcs_costs", _BCS)):
             with self.subTest(layer=key):
-                self.assertEqual(res["layers"][key]["merged_row"], 2)
+                self.assertEqual(res["layers"][key]["merged_row"], len(_MERGED_LAYER_ROWS))
                 self.assertEqual(_dest_rows(doctype, self.rev, 1), [7])
 
     def test_an_unmatched_merged_row_never_needs_a_new_value(self):
@@ -275,6 +290,8 @@ class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
             "BOQ Nodes", {"boq": self.boq_name, "source_row_number": 8}, ["name", "description"])
         revision_8 = frappe.db.get_value(
             "BOQ Nodes", {"boq": self.rev, "source_row_number": 8}, ["name", "node_type"])
+        # Fixture writes restored below; no node hook reads a description or a type
+        # (CODING_STANDARDS § Writing raw SQL, rule 1).
         try:
             frappe.db.set_value("BOQ Nodes", original_8[0], "description", "a different item")
             frappe.db.set_value("BOQ Nodes", revision_8[0], "node_type", "Line Item")

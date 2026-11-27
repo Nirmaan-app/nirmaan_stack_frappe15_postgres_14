@@ -2875,7 +2875,7 @@ _CF_SKIP, _CF_CLEAN, _CF_CONFLICT = 1, 2, 3
 #: rather than letting the row fall through to a write with no target column.
 _CF_RESOLVER_SKIP_TEXT = {
     "no_rate_column": "This rate column no longer exists in the current version -- not copied.",
-    "merged_row": ("This row is merged with the row above it in the current version, which "
+    "merged_row": ("This row is merged into its item's top row in the current version, which "
                    "carries its rate -- not copied."),
     "non_priceable": "This row is no longer priceable in the current version -- not copied.",
 }

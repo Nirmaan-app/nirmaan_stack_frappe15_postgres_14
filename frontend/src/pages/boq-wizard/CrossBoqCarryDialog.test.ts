@@ -1078,20 +1078,20 @@ describe("merged rows (spec #1773, ticket #1783)", () => {
   });
 
   it("labels a merged-row skip on the skip list", () => {
-    expect(SKIP_REASON_LABEL.merged_row).toBe("Merged into the row above in the revision");
+    expect(SKIP_REASON_LABEL.merged_row).toBe("Merged into its item's top row in the revision");
   });
 
   it("notes the merged-row skips on every layer", () => {
     for (const key of CARRY_LAYER_KEYS) {
       expect(layerSkipNote(key, outcome({ carried: 1, merged_row: 2 }))).toBe(
-        "2 skipped — merged rows take nothing; their item is on the row above",
+        "2 skipped — merged rows take nothing; their item is on its top row",
       );
     }
   });
 
   it("keeps a layer's own drop note beside the merged-row note", () => {
     expect(layerSkipNote("categories", outcome({ merged_row: 2, ineligible: 5 }))).toBe(
-      "2 skipped — merged rows take nothing; their item is on the row above · " +
+      "2 skipped — merged rows take nothing; their item is on its top row · " +
         "5 skipped — those rows cannot hold a category",
     );
   });

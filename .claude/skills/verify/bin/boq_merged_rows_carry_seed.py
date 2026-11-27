@@ -57,9 +57,9 @@ def new_boq(title, **extra):
     return boq.name
 
 
-def commit(boq_name):
+def commit(boq_name, confirm_orphan=None):
     with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile", side_effect=_fetch_boq_file_to_tempfile):
-        result = commit_pipeline.commit_boq(boq_name, [fx.SHEET_NAME])
+        result = commit_pipeline.commit_boq(boq_name, [fx.SHEET_NAME], confirm_orphan=confirm_orphan)
     assert result["failed"] == [], result["failed"]
     frappe.db.commit()
 
@@ -108,7 +108,9 @@ copy_boq = frappe.db.get_value("BOQs", {"boq_name": COPY}, "name")
 if not copy_boq:
     copy_boq = new_boq(COPY)  # version 1
     seed_records(copy_boq, 1)
-    commit(copy_boq)  # version 2, from the same parse: the same merged rows
+if current_version(copy_boq) == 1:
+    # Version 2, from the same parse: the same merged rows. It strands version 1's rates on purpose.
+    commit(copy_boq, confirm_orphan=1)
     formula(copy_boq)
 release(copy_boq)
 

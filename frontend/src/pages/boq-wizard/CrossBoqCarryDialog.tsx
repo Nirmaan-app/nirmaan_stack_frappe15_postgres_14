@@ -8,7 +8,7 @@
  * view (counts + a sheet-level tick; conflicts always shown, clean rows folded behind an expander,
  * skips listed muted), collects the user's decisions, and POSTs start_cross_boq_carry (a long
  * job). The SERVER re-derives every outcome + target column + rate (a client-supplied outcome /
- * column / rate is NEVER trusted); the hard skips (removed / no_rate_column / non_priceable) are
+ * column / rate is NEVER trusted); the hard skips (removed / no_rate_column / merged_row / non_priceable) are
  * shown but never selectable. NEW dest rows never enter the plan -- they are
  * reported as "M rows need new values" and found via the pricing editor's "Show unpriced" filter.
  *
@@ -192,11 +192,16 @@ export function planTotals(sheets: CrossBoqCarrySheet[]): PlanTotals {
     t.cleanCells += c.clean;
     t.conflictCells += c.conflict;
     t.writableCells += c.clean + c.conflict;
-    t.skipCells += c.removed + c.no_rate_column + c.merged_row + c.non_priceable;
+    t.skipCells += skipCount(c);
     t.needsNewValues += sheet.needs_new_value_count;
     if (!sheet.formulas_complete) t.blockedSheets.push(sheet.sheet_name);
   }
   return t;
+}
+
+/** Every PLAN skip of one sheet, summed: the one figure both the sheet line and the totals show. */
+function skipCount(c: CrossBoqCarryCounts): number {
+  return c.removed + c.no_rate_column + c.merged_row + c.non_priceable;
 }
 
 export interface SheetCountsDisplay {
@@ -211,7 +216,7 @@ export function sheetCountsDisplay(sheet: CrossBoqCarrySheet): SheetCountsDispla
   return {
     copy: c.clean,
     conflicts: c.conflict,
-    skipped: c.removed + c.no_rate_column + c.merged_row + c.non_priceable,
+    skipped: skipCount(c),
   };
 }
 
@@ -326,7 +331,7 @@ export function summarizeSheetCarry(
 export const SKIP_REASON_LABEL: Record<NonNullable<CrossBoqCarryPlanRow["skip_reason"]>, string> = {
   removed: "Removed in the revision",
   no_rate_column: "Rate column not in the revision",
-  merged_row: "Merged into the row above in the revision",
+  merged_row: "Merged into its item's top row in the revision",
   non_priceable: "Not priceable in the revision",
 };
 

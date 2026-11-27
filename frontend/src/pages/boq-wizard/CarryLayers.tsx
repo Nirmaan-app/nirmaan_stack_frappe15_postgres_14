@@ -190,7 +190,7 @@ export function layerSkipNote(
   if (!outcome) return "";
   const notes: string[] = [];
   if (outcome.merged_row > 0) {
-    notes.push(`${outcome.merged_row} skipped — merged rows take nothing; their item is on the row above`);
+    notes.push(`${outcome.merged_row} skipped — merged rows take nothing; their item is on its top row`);
   }
   if (key === "colors" && outcome.dropped > 0) {
     notes.push(`${outcome.dropped} skipped — that column is not in ${destination}`);
