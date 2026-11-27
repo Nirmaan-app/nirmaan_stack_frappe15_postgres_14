@@ -214,6 +214,7 @@ import { RateHelperPanel, type UseMeta } from "./rate-helper/RateHelperPanel";
 import { buildHelperList, makePreviouslyPricedHelper, type MatchRunData } from "./rate-helper/rateHelperRegistry";
 import type { MatchDetail, PreviousMatch } from "./rate-helper/rateHelperTypes";
 import { canOpenBoqHub } from "./boqAccess";
+import { mergedRowInputLockText } from "./mergedRows";
 import {
   buildExtractionByRow,
   rowUsesPreRunHelper,
@@ -3678,6 +3679,13 @@ const SheetPricingPage = () => {
   // computes simply isn't in allReviewEntries -- so this counts only LIVE dismissed entries).
   const dismissedCount = allReviewEntries.length - activeReviewEntries.length;
   const reviewEntries = showDismissed ? allReviewEntries : activeReviewEntries;
+  // #1781: a merged row takes no Looks OK (nor Restore); the strip says why instead. Keyed by
+  // Excel row, holding the lock text, for the rows that are merged.
+  const mergedLockByExcelRow = new Map<number, string>();
+  for (const r of rows) {
+    const lock = mergedRowInputLockText(r);
+    if (lock) mergedLockByExcelRow.set(r.source_row_number, lock);
+  }
 
   // Slice 3c: the save-status chip state (pure derive) + force-save flush.
   const saveStatus = deriveSaveStatus({
@@ -5160,6 +5168,7 @@ const SheetPricingPage = () => {
               {reviewEntries.map((e) => {
                 const meta = REVIEW_ENTRY_META[e.kind];
                 const entryDismissed = isEntryDismissed(e, dismissedSet);
+                const mergedLock = mergedLockByExcelRow.get(e.excelRow);
                 return (
                   <li key={`${e.kind}:${e.excelRow}`} className="flex items-stretch">
                     <button
@@ -5195,7 +5204,18 @@ const SheetPricingPage = () => {
                         for a "divergence" entry -- a divergence is resolved by the in-grid
                         chooser (keep/take), NOT by an acknowledge dismiss (its kind is not a
                         dismissal token; the backend would reject it). */}
-                    {!locked && e.kind !== "divergence" && (
+                    {!locked && e.kind !== "divergence" && mergedLock && (
+                      <div className="flex shrink-0 items-center pr-2">
+                        <span
+                          className="px-2 text-xs text-muted-foreground"
+                          title={mergedLock}
+                          data-testid="review-entry-merged"
+                        >
+                          Merged row
+                        </span>
+                      </div>
+                    )}
+                    {!locked && e.kind !== "divergence" && !mergedLock && (
                       <div className="flex shrink-0 items-center pr-2">
                         {entryDismissed ? (
                           <Button

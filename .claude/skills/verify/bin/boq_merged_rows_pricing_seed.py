@@ -4,6 +4,9 @@
 
 Its one sheet is the merged-items fixture, parsed and committed, with a formula on its Amount column and a category
 on every row the category gate counts, so the top rows' rates can be typed and only the merged-row lock stops a rate.
+BCS is turned on with Total Quantity (D) and Amount (F) confirmed, so the cost boxes show (#1781), and merged row 8
+holds one remark stored as a plain record, the way a remark saved before #1781 sits (the screen can no longer save one
+there), so the review list has an entry on a merged row.
 Idempotent: a second run finds the BoQ by name and prints it again. The BoQ sits on the oldest project that is not a
 test project, so a test teardown never removes it. Prints `BOQ <name>` and `PROJECT <project_name>`.
 """
@@ -14,6 +17,7 @@ from unittest.mock import patch
 import frappe
 
 from nirmaan_stack.api.boq.wizard import commit_pipeline, pricing_lock
+from nirmaan_stack.api.boq.wizard.bcs import confirm_bcs_columns, set_bcs_enabled
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.api.boq.wizard.pricing import save_amount_formula
 from nirmaan_stack.api.boq.wizard.test_pricing import _categorise_fixture_eligible_rows
@@ -58,8 +62,20 @@ if not boq_name:
     frappe.db.commit()
     boq_name = boq.name
 
-# The formula save above takes the single-editor lock as this script's user; free it so the walk's user can price.
 cv = frappe.db.get_value("BoQ Sheet", {"boq": boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1}, "commit_version")
+# #1781: BCS cost boxes on (idempotent), and the pre-#1781 remark on merged row 8.
+set_bcs_enabled(boq_name=boq_name, sheet_name=fx.SHEET_NAME, committed_version=cv, enabled=1)
+confirm_bcs_columns(boq_name=boq_name, sheet_name=fx.SHEET_NAME, committed_version=cv,
+                    qty_cols=json.dumps(["D"]), amount_cols=json.dumps(["F"]))
+OLD_NOTE = "Old note from before the merge rule"
+if not frappe.db.exists("BoQ Cell Remark", {"boq": boq_name, "excel_row": 8, "is_current": 1}):
+    note = frappe.new_doc("BoQ Cell Remark")
+    note.update({"boq": boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": 8, "committed_version": cv,
+                 "remark": OLD_NOTE, "remark_version": 1, "is_current": 1, "remarked_at": frappe.utils.now()})
+    note.insert(ignore_permissions=True)
+frappe.db.commit()
+
+# The formula save above takes the single-editor lock as this script's user; free it so the walk's user can price.
 pricing_lock.release(boq_name, fx.SHEET_NAME, cv, frappe.session.user)
 frappe.db.commit()
 

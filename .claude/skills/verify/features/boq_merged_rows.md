@@ -17,6 +17,13 @@ needs a category, so the banner, Check Category, the category gate and the freez
 refusal of a category saved on it, the classify run's `merged` skip reason and the freeze's stamps are proven by
 `api/boq/wizard/test_merged_rows_category.py`, not by this walk.
 
+Nothing else is entered on a merged row either (#1781): no BCS Cost box (hover text `Merged with row N in the client's
+file. Make changes on row N.`), no remark editor (a remark stored before #1781 shows as plain text), no colour picker
+(cell or whole row), no document-vs-formula chooser, and in the review list `Merged row` (same hover text) in place of
+Looks OK and Restore. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
+row, a qty-less Preamble included, is unchanged. The server refuses all five saves on a merged row, naming its top
+row (`TestMergedRowInputsRefused` in the same test module).
+
 ## Sub-features
 
 - `merged-pill` each merged row's Description cell starts with `Merged into row N`; its hover text says its figures
@@ -30,11 +37,26 @@ refusal of a category saved on it, the classify run's `merged` skip reason and t
 - `pricing-price-any-row` with `Price any row` on, every other row (the Preamble too) has a rate box; a merged row
   still has none.
 - `pricing-paste-refused` copying a top row's rate and pasting it onto a merged row's rate writes nothing: the screen
-  says `Wrote 0 cells; skipped 1 …`, the cell stays blank, and the DB holds no BoQ Cell Pricing on a merged row.
+  says `Wrote 0 cells; skipped 1 on merged rows.`, the cell stays blank, and the DB holds no BoQ Cell Pricing on a
+  merged row.
 - `category-locked` on a sheet where every other item row has a category, no banner says rows still need one; a
   merged Line Item's or Preamble's Category cell is not amber, shows no pointer and opens no picker on a click, while
   a top row's opens it. The DB's category gate and freeze summary count 0 blank rows, and no merged row holds a
   category.
+- `inputs-bcs` a merged row has no BCS Cost box and its hover text names the top row; the Preamble and every item row
+  keep theirs. Row 7 takes a cost; pasting it onto row 8, or filling it down over rows 7-8, writes nothing
+  (`Wrote 0 cells; skipped 1 on merged rows.`). The right-click menu's Cut is disabled on row 8's cost cell (enabled
+  on row 7's), and Ctrl+X there says `Cut 0 cells; skipped 1 (not writable).`. The DB holds no BoQ Row BCS Rate on a
+  merged row.
+- `inputs-remark` a merged row has no remark editor; row 8's old note shows as plain text. Row 7 takes a remark through
+  its editor; pasting it onto row 8 writes nothing, the menu's Cut is disabled on row 8's remark, and row 8's stored
+  remark is unchanged.
+- `inputs-colour` hovering a top row's Amount cell shows the colour picker; a merged row's never does. The whole-row
+  apply lives inside that picker, so it is gone with it.
+- `inputs-choice` row 14 (Rate and Amount merged across one row, so not a merged row) shows the document-vs-formula
+  chooser in its Amount cell; a merged row's Amount cell has none.
+- `inputs-review-list` row 8's review entry shows `Merged row` with the hover text and no Looks OK; row 7's keeps
+  Looks OK. The DB holds no colour, dismissal or choice on a merged row.
 
 ## How to get to it (user POV)
 
@@ -54,8 +76,12 @@ Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> -
 blank Total and Block A quantity on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the
 pricing editor it asserts the lock, hover text, tint, pill, blank figures and no rate box on those rows and no lock,
 tint or pill on every other row from 5 to 17 (each item row with a rate box), then `Price any row` and the refused
-paste of row 7's 100000. On the category BoQ it asserts `category-locked` on rows 8 and 10 and a picker on row 7.
-DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`) and
+paste of row 7's 100000. Then the other inputs (#1781): the cost boxes, remark editors, colour pickers and choosers
+on every row, a cost of 500 and a remark typed on row 7, and the refused cost paste, cost fill-down and remark paste
+onto row 8, and the review list. The pricing seed turns BCS on and stores row 8's old note as a plain record (the
+screen can no longer save one there). On the category BoQ it asserts `category-locked` on rows 8 and 10 and a
+picker on row 7. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_db.py`
+(`db-pricing.txt`, which also lists the current BCS, remark, colour, dismissal and choice records) and
 `BIN/boq_merged_rows_category_db.py` (`db-category.txt`). It exits 1 on a miss.
 
 ## Gotchas
@@ -71,3 +97,15 @@ DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_d
 - The parser types every merged row of the fixture as a note, which no category surface counts, so the category seed
   retypes rows 8 and 10 on every run. The walk detects an open picker by Radix's popper wrapper
   (`[data-radix-popper-content-wrapper]`), and its row 7 check proves that detection works.
+- Not walked, with the reason:
+  - Undo/redo onto a merged row: no write ever lands on one, so no history entry points at one. The replay gate
+    (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest.
+  - Restore on a merged row's review entry: Restore shows only on a dismissed entry, and a merged row can no longer
+    be dismissed. The same branch that withholds Looks OK withholds it.
+  - The server refusals: the screen never lets a save reach them; `TestMergedRowInputsRefused` proves them.
+- The clipboard message clears itself after 4 s, and the paste and fill checks expect the same text: the walk closes
+  the message before each gesture so a check can never read the previous one.
+- The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
+  disabled, so a fixed text would stall a rerun.
+- Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged
+  row's read-only cell does not extend the selection.

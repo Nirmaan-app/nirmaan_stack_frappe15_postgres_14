@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merged rows on the BoQ review screen (#1774) and in the pricing editor (#1775, #1780), as an Estimates Executive.
+"""Merged rows on the BoQ review screen (#1774) and in the pricing editor (#1775, #1780, #1781), as an Estimates Executive.
 
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_seed.py          # once: prints BOQ and PROJECT
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_pricing_seed.py  # once: prints BOQ (committed)
@@ -16,7 +16,16 @@ Pricing editor: the same project's BoQ tab -> "Edit BoQ" on "Merged rows pricing
 row must show the lock (with the hover text "Merged with row N in the client's file. Price it on row N."), the grey
 tint, the "Merged into row N" pill, blank Qty, Rate and Amount and no rate box; every other row shows none of these.
 With "Price any row" on, a merged row still has no rate box while the Preamble gets one. A paste of a top row's rate
-onto a merged row's rate is refused: the cell stays blank and the DB holds no price on any merged row.
+onto a merged row's rate is refused ("skipped 1 on merged rows"): the cell stays blank and the DB holds no price on
+any merged row.
+
+The other per-row inputs (#1781): a merged row has no BCS Cost box (its hover text "Merged with row N in the client's
+file. Make changes on row N."), no remark editor (its old note shows as plain text), no colour picker and no
+document-vs-formula chooser, while the Preamble and every item row keep a cost box. Row 7 takes a cost and a remark
+through the screen; pasting each onto row 8, and filling row 7's cost down onto row 8, writes nothing ("skipped 1 on
+merged rows"). The review list shows "Merged row" (with the hover text) in place of Looks OK on row 8's entry, and
+Looks OK on row 7's. The DB then holds no cost, colour, dismissal or choice on a merged row, and row 8's remark is
+still the seeded one.
 
 Category column (#1780): "Edit BoQ" on "Merged rows category walk" -> "Tendering". Its merged rows 8 and 10 are a Line
 Item and a Preamble with no category; every other item row has one. No banner says rows still need a category; the
@@ -42,6 +51,9 @@ PRICING_BOQ_TITLE = "Merged rows pricing walk"
 CATEGORY_BOQ_TITLE = "Merged rows category walk"
 # The category seed retypes these merged rows to item types (the parser makes every merged row of the fixture a note).
 CATEGORY_MERGED_ITEMS = {8: "Line Item", 10: "Preamble"}
+# The paste / fill summary for one cell skipped on a merged row (#1781), and the seed's pre-#1781 note on row 8.
+MERGED_SKIP_MSG = "Wrote 0 cells; skipped 1 on merged rows."
+OLD_NOTE = "Old note from before the merge rule"
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 
 ap = argparse.ArgumentParser()
@@ -224,14 +236,168 @@ with session(a.task, a.user, a.password) as (page, out):
         page.keyboard.press("Control+v")
         page.wait_for_timeout(2500)
         save(page, out, "10-paste-refused")
-        check(page.get_by_text("Wrote 0 cells; skipped 1 not priceable.").count() > 0,
-              "pricing: the paste onto row 8 says 'Wrote 0 cells; skipped 1 not priceable.'")
+        check(page.get_by_text(MERGED_SKIP_MSG).count() > 0,
+              f"pricing: the paste onto row 8 says {MERGED_SKIP_MSG!r}")
         target = rate_cell(8)
         got = target.inner_text().strip() if target else None
         check(got == "", f"pricing: after the paste, row 8's rate is still blank (got {got!r})")
 
+    # ── The other per-row inputs on a merged row (#1781) ──
+    bcs_ix, remark_ix, amount_ix = grid.col("BCS Cost"), grid.col("Remarks"), figure_cols["Amount"]
+    # The note carries the run's evidence folder name, so a rerun changes it (an unchanged note leaves Save disabled).
+    COST, NOTE = "500", f"Walk note on the top row {out.name}"
+
+    def input_lock_text(top: int) -> str:
+        return f"Merged with row {top} in the client's file. Make changes on row {top}."
+
+    def cells_of(row_no: int):
+        return grid.row(row_no, p_row_ix)[1]
+
+    def gesture_said(text: str) -> bool:
+        """Did the gesture just made put `text` in the clipboard message? Call clear_msg() before the gesture."""
+        try:
+            page.get_by_text(text).first.wait_for(timeout=5_000)
+            return True
+        except Exception:
+            return False
+
+    def clear_msg() -> None:
+        """Close the clipboard message, so the next check reads only the next gesture's message."""
+        bar = page.get_by_text(re.compile(r"^(Wrote|Cut) \d+ cell"))
+        if bar.count():
+            bar.first.locator("xpath=..").get_by_role("button").first.click()
+            bar.first.wait_for(state="hidden", timeout=5_000)
+
+    for row_no in range(5, 18):
+        cells = cells_of(row_no)
+        if not cells:
+            continue  # recorded as a miss above
+        top = MERGED.get(row_no)
+        cost_boxes = cells[bcs_ix].get_by_role("textbox").count()
+        remark_buttons = cells[remark_ix].get_by_role("button").count()
+        if top:
+            check(cost_boxes == 0, f"bcs: merged row {row_no} has no BCS Cost box")
+            check(cells[bcs_ix].get_attribute("title") == input_lock_text(top),
+                  f"bcs: merged row {row_no} cost cell's hover text is {input_lock_text(top)!r}")
+            check(remark_buttons == 0, f"remark: merged row {row_no} has no remark editor")
+            check(cells[amount_ix].get_by_role("button").count() == 0,
+                  f"document-vs-formula: merged row {row_no} has no chooser in its Amount cell")
+        elif row_no == 5 or row_no in item_rows:
+            check(cost_boxes == 1, f"bcs: row {row_no} (not merged) keeps its BCS Cost box")
+            check(remark_buttons == 1, f"remark: row {row_no} (not merged) keeps its remark editor")
+    row8 = cells_of(8)
+    old_note = row8[remark_ix].inner_text().strip() if row8 else None
+    check(old_note == OLD_NOTE, f"remark: merged row 8 shows its old note as plain text (got {old_note!r})")
+    # The chooser's positive control: row 14 (Rate and Amount merged ACROSS, so not a merged row) has a document
+    # figure that differs from the formula's, so its Amount cell carries the chooser.
+    row14 = cells_of(14)
+    check(bool(row14) and row14[amount_ix].get_by_role("button").count() >= 1,
+          "document-vs-formula: row 14 (not merged) shows the chooser in its Amount cell")
+
+    # Colour: hovering a top row's Amount cell shows the picker; a merged row's never does.
+    for row_no, want in ((7, 1), (8, 0), (10, 0)):
+        cell = cells_of(row_no)[amount_ix]
+        cell.hover()
+        page.wait_for_timeout(300)
+        got = cell.get_by_title("Highlight color").count()
+        check(got == want, f"colour: row {row_no} shows {want} colour picker(s) on hover (got {got})")
+        if row_no in (7, 8):
+            save(page, out, f"13-colour-hover-row-{row_no}")
+
+    # Row 7 takes a cost and a remark through the screen.
+    cost_box = cells_of(7)[bcs_ix].get_by_role("textbox")
+    cost_box.fill(COST)
+    cost_box.press("Enter")
+    page.wait_for_timeout(2500)
+    cells_of(7)[remark_ix].get_by_role("button").click()
+    page.get_by_placeholder("Add a note for this row (optional)").fill(NOTE)
+    page.get_by_role("button", name="Save", exact=True).click()
+    page.get_by_text(NOTE).first.wait_for(timeout=15_000)
+    page.wait_for_timeout(1000)
+    save(page, out, "14-top-row-cost-and-remark")
+
+    # Paste row 7's cost onto row 8's cost cell: refused.
+    clear_msg()
+    cells_of(7)[bcs_ix].get_by_role("textbox").click()
+    page.keyboard.press("Control+c")
+    cells_of(8)[bcs_ix].click()
+    page.keyboard.press("Control+v")
+    page.wait_for_timeout(2000)
+    check(gesture_said(MERGED_SKIP_MSG), f"bcs: pasting row 7's cost onto row 8 says {MERGED_SKIP_MSG!r}")
+    save(page, out, "15-cost-paste-refused")
+
+    # Cut on row 8's cost cell: the menu offers no Cut there (it does on row 7), and Ctrl+X clears nothing.
+    clear_msg()
+    menu_cut = page.get_by_role("menuitem", name=re.compile(r"^Cut"))
+    for row_no, enabled in ((7, True), (8, False)):
+        cells_of(row_no)[bcs_ix].click(button="right", position={"x": 3, "y": 3})
+        menu_cut.wait_for(timeout=5_000)
+        got = menu_cut.get_attribute("aria-disabled") != "true"
+        check(got == enabled, f"bcs: the menu's Cut is {'enabled' if enabled else 'disabled'} on row {row_no}'s cost cell")
+        if row_no == 8:
+            save(page, out, "15b-menu-on-merged-cost")
+        page.keyboard.press("Escape")
+        menu_cut.wait_for(state="hidden", timeout=5_000)
+    cells_of(8)[bcs_ix].click(position={"x": 3, "y": 3})
+    page.keyboard.press("Control+x")
+    check(gesture_said("Cut 0 cells; skipped 1 (not writable)."),
+          "bcs: Ctrl+X on row 8's cost cell says 'Cut 0 cells; skipped 1 (not writable).'")
+
+    # Fill row 7's cost down over rows 7-8 (row 7's box, Escape, Shift+ArrowDown, Ctrl+D): row 8 is skipped.
+    clear_msg()
+    cells_of(7)[bcs_ix].get_by_role("textbox").click()
+    page.keyboard.press("Escape")
+    page.keyboard.press("Shift+ArrowDown")
+    page.keyboard.press("Control+d")
+    page.wait_for_timeout(2000)
+    check(gesture_said(MERGED_SKIP_MSG), f"bcs: filling row 7's cost down onto row 8 says {MERGED_SKIP_MSG!r}")
+    save(page, out, "16-cost-fill-refused")
+
+    # Paste row 7's remark onto row 8's remark cell: refused. The menu offers no Cut on row 8's remark either.
+    clear_msg()
+    cells_of(8)[remark_ix].click(button="right", position={"x": 3, "y": 3})
+    menu_cut.wait_for(timeout=5_000)
+    check(menu_cut.get_attribute("aria-disabled") == "true", "remark: the menu's Cut is disabled on row 8's remark")
+    page.keyboard.press("Escape")
+    menu_cut.wait_for(state="hidden", timeout=5_000)
+    cells_of(7)[remark_ix].click(position={"x": 3, "y": 3})
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+c")
+    cells_of(8)[remark_ix].click(position={"x": 3, "y": 3})
+    page.keyboard.press("Escape")
+    page.keyboard.press("Control+v")
+    page.wait_for_timeout(2000)
+    check(gesture_said(MERGED_SKIP_MSG), f"remark: pasting row 7's remark onto row 8 says {MERGED_SKIP_MSG!r}")
+    save(page, out, "17-remark-paste-refused")
+
+    # The review list: row 8's entry says "Merged row" in place of Looks OK; row 7's keeps Looks OK.
+    page.get_by_role("button", name=re.compile(r"^Review \(\d+\)")).first.click()
+    entry7 = page.get_by_role("listitem").filter(has_text="Row 7").filter(has_text=NOTE).first
+    entry8 = page.get_by_role("listitem").filter(has_text="Row 8").first
+    entry8.wait_for(timeout=10_000)
+    label = entry8.get_by_test_id("review-entry-merged")
+    check(label.count() == 1 and label.inner_text().strip() == "Merged row",
+          "review list: row 8's entry shows 'Merged row'")
+    check(label.count() == 1 and label.get_attribute("title") == input_lock_text(7),
+          f"review list: row 8's 'Merged row' hover text is {input_lock_text(7)!r}")
+    check(entry8.get_by_role("button", name=re.compile("Looks OK")).count() == 0,
+          "review list: row 8's entry has no Looks OK")
+    check(entry7.get_by_role("button", name=re.compile("Looks OK")).count() == 1,
+          "review list: row 7's entry keeps Looks OK")
+    save(page, out, "18-review-list")
+
     db = db_read("boq_merged_rows_pricing_db.py", a.pricing_boq)
     (out / "db-pricing.txt").write_text(db)
+    on_merged = {label: [r for r in json_line(db, label) if r[0] in MERGED]
+                 for label in ("BCS", "COLORS", "DISMISSALS", "CHOICES")}
+    check(all(v == [] for v in on_merged.values()),
+          f"DB holds no BCS cost, colour, dismissal or choice on a merged row (got {on_merged})")
+    remarks = {r[0]: r[1] for r in json_line(db, "REMARKS")}
+    check(remarks.get(8) == OLD_NOTE and not any(r in remarks for r in (10, 11, 16)),
+          f"DB: merged row 8 keeps only its seeded remark and no other merged row has one (got {remarks})")
+    check(remarks.get(7) == NOTE, f"DB: top row 7's remark is {NOTE!r} (got {remarks.get(7)!r})")
+    bcs7 = [r[1] for r in json_line(db, "BCS") if r[0] == 7]
+    check(bcs7 == [float(COST)], f"DB: top row 7's BCS cost is {COST} (got {bcs7})")
     nodes = {r[0]: r[1] for r in json_line(db, "NODES")}
     check({r: t for r, t in nodes.items() if t} == MERGED, f"pricing DB merged_into_row is {MERGED} (got {nodes})")
     priced_merged = [p for p in json_line(db, "PRICES") if p[0] in MERGED]
@@ -243,6 +409,7 @@ with session(a.task, a.user, a.password) as (page, out):
     save(page, out, "11-pricing-768")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(800)
+    page.get_by_test_id("review-entry-merged").first.scroll_into_view_if_needed()
     save(page, out, "12-pricing-390")
 
     # ── Category column (#1780) ──

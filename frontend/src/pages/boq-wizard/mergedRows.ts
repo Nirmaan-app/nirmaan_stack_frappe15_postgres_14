@@ -48,6 +48,16 @@ export function mergedRowLockText(row: MaybeMerged): string | null {
   return `Merged with row ${top} in the client's file. Price it on row ${top}.`;
 }
 
+/**
+ * The pricing editor's text for a merged row's other inputs (#1781: BCS cost, remark, colour, Looks
+ * OK, document-vs-formula), or null for any other row. The rate keeps `mergedRowLockText`.
+ */
+export function mergedRowInputLockText(row: MaybeMerged): string | null {
+  if (!isMergedRow(row)) return null;
+  const top = row.merged_into_row;
+  return `Merged with row ${top} in the client's file. Make changes on row ${top}.`;
+}
+
 const PRICING_FIGURE_FIELDS = new Set([
   ...QTY_FIELDS,
   "rate_supply", "rate_install", "rate_combined", "rate_by_area",

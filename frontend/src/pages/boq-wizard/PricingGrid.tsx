@@ -92,7 +92,7 @@ import {
 } from "./reviewRender";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
-import { isBlankMergedFigure, isMergedRow, mergedRowLockText } from "./mergedRows";
+import { isBlankMergedFigure, isMergedRow, mergedRowInputLockText, mergedRowLockText } from "./mergedRows";
 import { MergedRowPill } from "./MergedRowPill";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
@@ -879,6 +879,18 @@ export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
   if (override) return true;
   if (row.node_type === "Line Item") return true;
   return row.node_type === "Preamble" && isRowQtyBearing(row);
+}
+
+/**
+ * Can this row's BCS cost boxes take a value? (#1781) A merged row's cost belongs to its merge's
+ * top row (the server's `save_row_bcs_rates` refuses it). Otherwise the WHOLE gate is
+ * `canSave` -- the presence of the page's save callback, withheld per bcsCostEntryReason --
+ * and DELIBERATELY none of isRateEditableRow's priceability / formula / category tests:
+ * `save_row_bcs_rates` skips those on purpose (owner-locked, bcs.py's independence section).
+ * Typing, paste, cut, fill, the menu and undo/redo all reach this one predicate.
+ */
+export function isBcsWritableRow(row: PricedRow, canSave: boolean): boolean {
+  return canSave && !isMergedRow(row);
 }
 
 /**
@@ -3478,7 +3490,8 @@ const PricingGridRow = memo(function PricingGridRow({
         const colorBorderClass = cellColor
           ? colorClassForToken(cellColor)
           : "border-l border-border";
-        const colorPicker = onSaveColor ? (
+        // #1781: a merged row offers no picker (cell or whole row); its look belongs to the top row.
+        const colorPicker = onSaveColor && !isMergedRow(row) ? (
           <ColorPicker
             current={cellColor}
             onApply={(token, wholeRow) => {
@@ -3731,7 +3744,7 @@ const PricingGridRow = memo(function PricingGridRow({
                   formulaVal={cell.value}
                   resolved={recon.resolved}
                   onChoose={
-                    onSaveReconChoice
+                    onSaveReconChoice && !isMergedRow(row)
                       ? (choice) =>
                           onSaveReconChoice({
                             excelRow: row.source_row_number,
@@ -3860,7 +3873,8 @@ const PricingGridRow = memo(function PricingGridRow({
               {cell.kind === "value" ? format(cell.value) : null}
             </td>
           );
-          const editable = !!onSaveBcsRates && !!commitBcsRate && !!setDraftBcsRates;
+          const editable =
+            isBcsWritableRow(row, !!onSaveBcsRates) && !!commitBcsRate && !!setDraftBcsRates;
           return (
             <>
               {bcsKinds.map((kind, i) => {
@@ -3875,7 +3889,7 @@ const PricingGridRow = memo(function PricingGridRow({
                       key={field}
                       {...tdFocusProps(colIndex)}
                       data-colkey={bcsWidthKey(kind)}
-                      title={bcsReadOnlyReason ?? undefined}
+                      title={mergedRowInputLockText(row) ?? bcsReadOnlyReason ?? undefined}
                       className={cn(
                         "px-2 py-1.5 text-right align-top tabular-nums border-l border-border",
                         cellNavClass(colIndex),
@@ -3964,7 +3978,7 @@ const PricingGridRow = memo(function PricingGridRow({
         <RemarkCell
           remark={row.remark}
           onSave={
-            onSaveRemark
+            onSaveRemark && !isMergedRow(row)
               ? (remark) =>
                   onSaveRemark({
                     excelRow: row.source_row_number,
@@ -4731,12 +4745,12 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     const d = descriptorAt(c);
     return d && isRateDescriptor(d) ? "rate" : "other";
   };
-  // Is the cost box at colIndex c writable? DELIBERATELY NOT rateWritableAt: save_row_bcs_rates
+  // Is the cost box at (row, c) writable? DELIBERATELY NOT rateWritableAt: save_row_bcs_rates
   // skips the formula, priceability and category gates on purpose (bcs.py:41-59), so cost entry
-  // is available on rows -- a qty-less Preamble included -- where a rate is not. The whole gate
-  // is the presence of the save callback, which the page withholds per bcsCostEntryReason.
-  const bcsWritableAt = (c: number): boolean =>
-    !!onSaveBcsRates && isBcsInputColumn(bcsAt(c));
+  // is available on rows -- a qty-less Preamble included -- where a rate is not. The row gate is
+  // isBcsWritableRow: the save callback (withheld per bcsCostEntryReason) and not a merged row.
+  const bcsWritableAt = (row: PricedRow, c: number): boolean =>
+    isBcsWritableRow(row, !!onSaveBcsRates) && isBcsInputColumn(bcsAt(c));
   // One row's merged cost values (draft-or-stored) -- the SAME merge the cells render from.
   const bcsMergedFor = (row: PricedRow): Record<BcsRateField, string | null> =>
     mergeBcsRowValues(
@@ -4829,11 +4843,13 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     crossKind: number,
     nonPriceable: number,
     notCostable = 0,
+    onMergedRows = 0,
   ): string => {
     const head = `Wrote ${written} cell${written === 1 ? "" : "s"}`;
     const bits: string[] = [];
     if (nonPriceable) bits.push(`${nonPriceable} not priceable`);
     if (notCostable) bits.push(`${notCostable} not costable`);
+    if (onMergedRows) bits.push(`${onMergedRows} on merged rows`);
     if (crossKind) bits.push(`${crossKind} wrong type`);
     return bits.length ? `${head}; skipped ${bits.join(", ")}.` : `${head}.`;
   };
@@ -5049,6 +5065,10 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         const row = rows[r];
         if (!row) continue;
         if (cell.kind === "remark") {
+          if (isMergedRow(row)) {
+            skips.push({ r, c });
+            continue;
+          }
           writes.push({
             kind: "remark",
             args: { excelRow: row.source_row_number, remark: "", description: row.description ?? undefined },
@@ -5057,7 +5077,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         } else if (cell.kind === "bcs") {
           // A cut cost box clears to 0 -- collected, then folded into ONE write per row below.
           const b = bcsAt(c);
-          if (isBcsInputColumn(b) && bcsWritableAt(c)) {
+          if (isBcsInputColumn(b) && bcsWritableAt(row, c)) {
             bcsIntents.push({ row, field: BCS_RATE_FIELD[b], raw: "" });
           } else {
             skips.push({ r, c });
@@ -5117,6 +5137,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     let crossKind = 0;
     let nonPriceable = 0;
     let notCostable = 0;
+    let onMergedRows = 0;
     let cellsWritten = 0;
     for (let i = 0; i < block.rows; i++) {
       for (let j = 0; j < block.cols; j++) {
@@ -5130,7 +5151,8 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           clip.kind,
           cellKindAt(c),
           (clip.kind === "rate" && rateWritableAt(row, c)) ||
-            (clip.kind === "bcs" && bcsWritableAt(c)),
+            (clip.kind === "bcs" && bcsWritableAt(row, c)),
+          isMergedRow(row),
         );
         if (verdict === "WRITE") {
           if (clip.kind === "remark") {
@@ -5167,6 +5189,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           skips.push({ r, c });
           if (verdict === "SKIP_CROSS_KIND") crossKind++;
           else if (verdict === "SKIP_NOT_COSTABLE") notCostable++;
+          else if (verdict === "SKIP_MERGED_ROW") onMergedRows++;
           else nonPriceable++;
         }
       }
@@ -5176,7 +5199,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     void runBatch(writes, drafts, bcsDrafts)?.then((o) =>
       recordLandedBatch(deltas, o.written, bcsGroups),
     );
-    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable));
+    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable, onMergedRows));
   };
 
   const doFillDown = () => {
@@ -5196,6 +5219,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     let crossKind = 0;
     let nonPriceable = 0;
     let notCostable = 0;
+    let onMergedRows = 0;
     let cellsWritten = 0;
     for (let c = rect.left; c <= rect.right; c++) {
       const top = readCellForCopy(rect.top, c);
@@ -5207,7 +5231,8 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           top.kind,
           cellKindAt(c),
           (top.kind === "rate" && rateWritableAt(row, c)) ||
-            (top.kind === "bcs" && bcsWritableAt(c)),
+            (top.kind === "bcs" && bcsWritableAt(row, c)),
+          isMergedRow(row),
         );
         if (verdict === "WRITE") {
           if (top.kind === "remark") {
@@ -5244,6 +5269,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           skips.push({ r, c });
           if (verdict === "SKIP_CROSS_KIND") crossKind++;
           else if (verdict === "SKIP_NOT_COSTABLE") notCostable++;
+          else if (verdict === "SKIP_MERGED_ROW") onMergedRows++;
           else nonPriceable++;
         }
       }
@@ -5253,7 +5279,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     void runBatch(writes, drafts, bcsDrafts)?.then((o) =>
       recordLandedBatch(deltas, o.written, bcsGroups),
     );
-    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable));
+    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable, onMergedRows));
   };
 
   // ── Slice B: undo / redo -- replay rate gestures through the EXISTING save path ────
@@ -5280,11 +5306,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
   // the belt-and-suspenders guard). Skipped deltas are simply not written.
   // BCS-S3a: is this cost delta's target still writable NOW? The box's kind must still be live
   // on this sheet (a re-commit can change the sheet's rate columns under a session's history)
-  // and the row must still be rendered. NO priceability / formula / category test -- the same
-  // deliberate asymmetry the capture path has.
+  // and the row must still be rendered and not merged (#1781). NO priceability / formula / category
+  // test -- the same deliberate asymmetry the capture path has.
   const isBcsDeltaWritable = (d: BcsDelta): boolean => {
-    if (!onSaveBcsRates) return false;
-    if (!rows.some((r) => r.source_row_number === d.excelRow)) return false;
+    const row = rows.find((r) => r.source_row_number === d.excelRow);
+    if (!row || !isBcsWritableRow(row, !!onSaveBcsRates)) return false;
     return bcsKinds.some((k) => BCS_RATE_FIELD[k] === d.field);
   };
 
@@ -5390,7 +5416,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         const row = rows[rect.top + i];
         if (!row) continue;
         const c = rect.left + j;
-        if (cell.kind === "remark" || rateWritableAt(row, c) || bcsWritableAt(c)) writable = true;
+        if ((cell.kind === "remark" && !isMergedRow(row)) || rateWritableAt(row, c) || bcsWritableAt(row, c)) writable = true;
       }
     }
     return {
@@ -5449,7 +5475,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     const b = bcsAt(cell.colIndex);
     if (!isBcsInputColumn(b)) return;
     const row = rows[cell.rowIndex];
-    if (!row) return;
+    if (!row || isMergedRow(row)) return;
     const field = BCS_RATE_FIELD[b];
     const draft = draftBcsRates[bcsCellKey(row.row_index, field)];
     if (draft === undefined) return; // nothing typed -> nothing to commit
@@ -5507,7 +5533,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     // but only when editable (onSaveRemark present). A read-only remarks cell has nothing
     // to open, so Enter falls through to the generic Enter->down below (matching every other
     // read-only cell). preventDefault stops the cell's native button/Enter side effects.
-    if (activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark) {
+    const activeRow = rows[activeCell.rowIndex];
+    if (
+      activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark &&
+      activeRow && !isMergedRow(activeRow)
+    ) {
       e.preventDefault();
       // V2: open by the row's DURABLE excel row (the active cell is a mounted array index -> resolve).
       setOpenRemarkExcelRow(rows[activeCell.rowIndex]?.source_row_number ?? null);

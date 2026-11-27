@@ -45,6 +45,7 @@ import {
   isNonZeroNum,
   isRowQtyBearing,
   isRateEditableRow,
+  isBcsWritableRow,
   shouldExitFullscreenOnEsc,
   parentExcelRowOf,
   isJumpFlashRow,
@@ -1250,6 +1251,23 @@ describe("isRowQtyBearing (qty ANYWHERE: qty_total OR any qty_by_area)", () => {
     expect(isRowQtyBearing(prow({ qty_total: 0, qty_by_area: { "Phase 1": 0, "Phase 2": 0 } }))).toBe(false);
     expect(isRowQtyBearing(prow({ qty_total: null, qty_by_area: {} }))).toBe(false);
     expect(isRowQtyBearing(prow({ qty_total: 0, qty_by_area: null }))).toBe(false);
+  });
+});
+
+describe("isBcsWritableRow (#1781: a merged row takes no cost; nothing else gates it)", () => {
+  it("a merged row's cost boxes are never writable, even with the save callback", () => {
+    expect(isBcsWritableRow(prow({ node_type: "Line Item", merged_into_row: 7 }), true)).toBe(false);
+  });
+
+  it("any unmerged row is writable when the page offers the save -- no priceability, formula or category test", () => {
+    // A qty-less Preamble and a non-priceable type are refused a RATE, never a cost.
+    expect(isBcsWritableRow(prow({ node_type: "Preamble", qty_total: 0, qty_by_area: null }), true)).toBe(true);
+    expect(isBcsWritableRow(prow({ node_type: "Other", merged_into_row: 0 }), true)).toBe(true);
+    expect(isBcsWritableRow(prow({ node_type: "Line Item" }), true)).toBe(true);
+  });
+
+  it("no save callback (locked / BCS not set up) -> nothing is writable", () => {
+    expect(isBcsWritableRow(prow({ node_type: "Line Item" }), false)).toBe(false);
   });
 });
 
