@@ -292,7 +292,6 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
         self.assertEqual({r.coord for r in ws.parent["Other"].merged_cells.ranges}, {"E7:E8"})
 
 
-
 class TestWhichMergesSplit(FrappeTestCase):
     """The split helper on merges the shared fixture does not draw."""
 
@@ -318,9 +317,24 @@ class TestWhichMergesSplit(FrappeTestCase):
         self.assertEqual(list(ws.merged_cells.ranges), [])
 
 
-class TestInternalWorkbookOnMergedItems(_CommittedFixture):
-    """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
-    same merges as the client download and writes its BCS columns on top rows only."""
+class TestWhichColumnsAreFree(FrappeTestCase):
+    """The one rule both downloads place their added columns by (#1786), on merges alone."""
+
+    def test_a_merge_takes_a_column_only_when_it_reaches_the_header_row_or_below(self):
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.merge_cells("H1:J1")  # a title, wholly above header row 4
+        ws.merge_cells("K3:K5")  # starts above the header row, runs into the data
+        ws.merge_cells("L4:M4")  # on the header row itself
+        ws.merge_cells("N9:O9")  # in the data, across: its top-left cell is in N
+        free = {letter: export_merges.column_is_free(ws, idx, fx.HEADER_ROW)
+                for idx, letter in enumerate("HIJKLMNOP", start=8)}
+        self.assertEqual(free, {"H": True, "I": True, "J": True, "K": False, "L": False,
+                                "M": False, "N": False, "O": False, "P": True})
+
+
+class _CommittedFixtureWithCosts(_CommittedFixture):
+    """The committed fixture with cost tracking switched on, and its BCS costs cleared per test."""
 
     @classmethod
     def setUpClass(cls):
@@ -345,6 +359,11 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixture):
         })
         doc.insert(ignore_permissions=True)
         frappe.db.commit()
+
+
+class TestInternalWorkbookOnMergedItems(_CommittedFixtureWithCosts):
+    """The internal priced workbook with BCS (#1782) on the same committed fixture: it splits the
+    same merges as the client download and writes its BCS columns on top rows only."""
 
     def _export_internal(self):
         return self._export(generate=_generate_internal_workbook)
@@ -425,22 +444,13 @@ def _merge_past_the_mapped_edge(ws):
     ws.merge_cells("H6:H7")
 
 
-class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixture):
+class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixtureWithCosts):
     """#1786: both priced downloads place each added column in the first column none of whose
-    cells, from the header row down, holds a value or is part of a merge."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        frappe.db.set_value("BoQ Sheet",
-                            {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
-                            "bcs_enabled", 1, update_modified=False)
-        frappe.db.commit()
+    cells holds a value and none of whose cells from the header row down is part of a merge."""
 
     def setUp(self):
         super().setUp()
-        for doctype in ("BoQ Cell Remark", "BoQ Row BCS Rate"):
-            frappe.db.delete(doctype, {"boq": self.boq_name})
+        frappe.db.delete("BoQ Cell Remark", {"boq": self.boq_name})
         frappe.db.commit()
 
     def _add_remark(self, excel_row, text):
@@ -452,8 +462,6 @@ class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixture):
         })
         doc.insert(ignore_permissions=True)
         frappe.db.commit()
-
-    _add_cost = TestInternalWorkbookOnMergedItems._add_cost
 
     def _export_edited(self, edit, generate=_generate_priced_workbook):
         path = self._edited_copy(edit)

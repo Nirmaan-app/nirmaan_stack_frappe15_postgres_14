@@ -225,8 +225,8 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
             title="Remark column undefined",
         )
     target_idx = rightmost + 1
-    hrow = header_row if (header_row and int(header_row) >= 1) else 1
-    while not column_is_free(ws, target_idx, int(hrow)):
+    hrow = int(header_row) if (header_row and int(header_row) >= 1) else 1
+    while not column_is_free(ws, target_idx, hrow):
         # A pre-existing cell or a merge in this column (e.g. an estimator note one past the
         # mapped edge) -- step right rather than clobber it. Bounded by Excel's column ceiling.
         target_idx += 1
@@ -237,7 +237,7 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
                 title="Remark column: no space",
             )
     target_letter = get_column_letter(target_idx)  # first free column at/after the data edge
-    ws.cell(row=int(hrow), column=target_idx).value = _REMARK_HEADER
+    ws.cell(row=hrow, column=target_idx).value = _REMARK_HEADER
     for r in remark_rows:
         text = r.get("remark")
         if text in (None, ""):
