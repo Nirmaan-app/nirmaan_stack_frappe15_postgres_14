@@ -11,7 +11,7 @@ import frappe
 from nirmaan_stack.api.boq.wizard import ai_assist, gemini_assist, review_screen
 from nirmaan_stack.api.boq.wizard.parse_run import _run_parse_worker
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
-from nirmaan_stack.api.boq.wizard.test_merged_rows_patch import _CommittedTheOldWay
+from nirmaan_stack.api.boq.wizard.test_merged_rows_job import _CommittedTheOldWay
 from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
@@ -128,7 +128,7 @@ class _RetypedBeforeTheRule(_CommittedTheOldWay):
         for excel_row, (row_class, node_type, parent) in cls.RETYPED.items():
             # A fixture write of a reviewer's old answer (CODING_STANDARDS § Writing raw SQL, rule 1):
             # the BOQ Nodes hooks would also recompute `path` and audit the change, but the code under
-            # test reads neither (the carry reads row_class and parent_node; the patch reads no type).
+            # test reads neither (the carry reads row_class and parent_node; the merged-rows job reads no type).
             frappe.db.set_value("BOQ Nodes", cls._node_name(excel_row), {
                 "row_class": row_class, "node_type": node_type, "parent_node": cls._node_name(parent),
             }, update_modified=False)
@@ -211,7 +211,7 @@ class TestRevisionCarryKeepsMergedNotes(_RetypedBeforeTheRule):
 
 
 class TestOldCommittedBoqsKeepTheirTypes(_RetypedBeforeTheRule):
-    """A BoQ committed before #1788, then marked by the #1778 patch (which parses the sheet again)."""
+    """A BoQ committed before #1788, then marked by the merged-rows job (#1790)."""
 
     def _types(self):
         return {
@@ -220,7 +220,7 @@ class TestOldCommittedBoqsKeepTheirTypes(_RetypedBeforeTheRule):
                 fields=["source_row_number", "row_class", "node_type", "parent_node"])
         }
 
-    def test_the_merged_row_patch_changes_no_row_type_or_parent(self):
+    def test_the_merged_rows_job_changes_no_row_type_or_parent(self):
         before = self._types()
         self.assertEqual(before[8][:2], ("preamble", "Preamble"))
         self._run()
