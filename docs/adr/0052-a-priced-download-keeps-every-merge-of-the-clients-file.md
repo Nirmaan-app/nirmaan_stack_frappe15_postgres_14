@@ -1,7 +1,7 @@
 # ADR 0052 — A priced download keeps every merge of the client's file
 
-**Status:** Proposed · 2026-11-27 (built on box/s1773-keepmerges for #1789; spec #1773; the owner says yes on the
-result) · supersedes [ADR-0051](0051-a-priced-download-splits-the-vertical-merges-over-figure-columns.md)
+**Status:** Accepted · 2026-11-27 (owner's yes on the result) · built 2026-11-27 (box/s1773-keepmerges for #1789;
+spec #1773) · supersedes [ADR-0051](0051-a-priced-download-splits-the-vertical-merges-over-figure-columns.md)
 
 Both priced downloads, the client one (`api/boq/wizard/export_writeback.py`) and the internal one with BCS
 (`export_bcs_writeback.py`), are a copy of the client's own workbook with our figures written in. ADR-0051 had them
