@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Merged rows on the BoQ review screen (#1774) and in the pricing editor (#1775), as an Estimates Executive.
+"""Merged rows on the BoQ review screen (#1774) and in the pricing editor (#1775, #1780), as an Estimates Executive.
 
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_seed.py          # once: prints BOQ and PROJECT
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_pricing_seed.py  # once: prints BOQ (committed)
+    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_category_seed.py # once: prints BOQ (categorised)
     python3 .claude/skills/verify/bin/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> \
-        --boq <review BOQ name> --pricing-boq <pricing BOQ name> --project "<project_name>"
+        --boq <review BOQ name> --pricing-boq <pricing BOQ name> --category-boq <category BOQ name> \
+        --project "<project_name>"
 
 Review screen: sidebar "Projects" -> search the project -> its BoQ tab -> "Edit BoQ" on "Merged rows walk" -> Review.
 Each merged row of the fixture (8 -> 7, 10 -> 9, 11 -> 9, 16 -> 15) must show "Merged into row N" and a blank
@@ -16,7 +18,12 @@ tint, the "Merged into row N" pill, blank Qty, Rate and Amount and no rate box; 
 With "Price any row" on, a merged row still has no rate box while the Preamble gets one. A paste of a top row's rate
 onto a merged row's rate is refused: the cell stays blank and the DB holds no price on any merged row.
 
-DB reads are saved beside the screenshots (db.txt, db-pricing.txt). Exits 1 on any miss.
+Category column (#1780): "Edit BoQ" on "Merged rows category walk" -> "Tendering". Its merged rows 8 and 10 are a Line
+Item and a Preamble with no category; every other item row has one. No banner says rows still need a category; the
+Category cell of rows 8 and 10 is not amber, and a click on it opens no category picker, while a click on row 7's
+opens one. The DB's category gate and freeze summary count 0 blank rows, and no merged row holds a category.
+
+DB reads are saved beside the screenshots (db.txt, db-pricing.txt, db-category.txt). Exits 1 on any miss.
 """
 
 import argparse
@@ -32,6 +39,9 @@ from drive import save, session, sidebar
 MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
 TOP_QTY = {7: "1", 9: "3", 15: "6"}
 PRICING_BOQ_TITLE = "Merged rows pricing walk"
+CATEGORY_BOQ_TITLE = "Merged rows category walk"
+# The category seed retypes these merged rows to item types (the parser makes every merged row of the fixture a note).
+CATEGORY_MERGED_ITEMS = {8: "Line Item", 10: "Preamble"}
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 
 ap = argparse.ArgumentParser()
@@ -40,6 +50,7 @@ ap.add_argument("--user", required=True)
 ap.add_argument("--password", required=True)
 ap.add_argument("--boq", required=True)
 ap.add_argument("--pricing-boq", required=True)
+ap.add_argument("--category-boq", required=True)
 ap.add_argument("--project", required=True)
 a = ap.parse_args()
 
@@ -233,6 +244,65 @@ with session(a.task, a.user, a.password) as (page, out):
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(800)
     save(page, out, "12-pricing-390")
+
+    # ── Category column (#1780) ──
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    open_boq(page, CATEGORY_BOQ_TITLE)
+    page.get_by_role("button", name="Tendering").first.click()
+    page.get_by_text("complete with vibration isolators").first.wait_for(timeout=60_000)
+    page.wait_for_timeout(1500)
+    save(page, out, "13-category")
+    check(page.get_by_text(re.compile(r"still needs? a category")).count() == 0,
+          "category: no banner says rows still need a category")
+
+    grid = Grid(page, "Rate (Combined)")
+    c_row_ix = grid.col("Excel")
+    picker = page.locator("[data-radix-popper-content-wrapper]")
+
+    def category_cell(row_no: int):
+        tr = grid.row(row_no, c_row_ix)[0]
+        check(tr is not None, f"category: row {row_no} is on screen")
+        return tr.locator('td[data-colkey="category"]') if tr is not None else None
+
+    def opens_picker(cell) -> bool:
+        cell.click()
+        page.wait_for_timeout(600)
+        opened = picker.count() > 0
+        if opened:
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(300)
+        return opened
+
+    for row_no in CATEGORY_MERGED_ITEMS:
+        cell = category_cell(row_no)
+        if cell is None:
+            continue
+        cls = cell.get_attribute("class") or ""
+        check("bg-amber" not in cls, f"category: merged row {row_no}'s Category cell is not amber")
+        check("cursor-pointer" not in cls, f"category: merged row {row_no}'s Category cell shows no pointer")
+        check(not opens_picker(cell), f"category: a click on merged row {row_no}'s Category cell opens no picker")
+    cell = category_cell(7)
+    if cell is not None:
+        check(opens_picker(cell), "category: a click on top row 7's Category cell opens the picker")
+    save(page, out, "14-category-after-clicks")
+
+    db = db_read("boq_merged_rows_category_db.py", a.category_boq)
+    (out / "db-category.txt").write_text(db)
+    gate = int(next(ln for ln in db.splitlines() if ln.startswith("GATE "))[5:])
+    summary = json_line(db, "SUMMARY")
+    check(gate == 0, f"category DB gate counts 0 blank rows (got {gate})")
+    check(summary == {"uncategorised_preambles": 0, "uncategorised_line_items": 0},
+          f"category DB freeze summary counts 0 blank rows (got {summary})")
+    merged_db = json_line(db, "MERGED")
+    check({r[0]: r[1] for r in merged_db} == MERGED, f"category DB merged_into_row is {MERGED} (got {merged_db})")
+    check({r[0]: r[2] for r in merged_db if r[0] in CATEGORY_MERGED_ITEMS} == CATEGORY_MERGED_ITEMS,
+          f"category DB rows 8 and 10 are {CATEGORY_MERGED_ITEMS} (got {merged_db})")
+    check(all(r[3] == "" for r in merged_db), f"category DB: no merged row holds a category (got {merged_db})")
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(800)
+    page.locator('td[data-colkey="category"]').nth(3).scroll_into_view_if_needed()
+    save(page, out, "15-category-390")
 
     print(f"evidence: {out}")
 
