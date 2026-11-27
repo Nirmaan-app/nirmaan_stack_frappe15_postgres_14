@@ -148,6 +148,29 @@ with session(a.task, a.user, a.password) as (page, out):
             got = cells[ix] if cells else None
             check(got == qty, f"review: top row {top} keeps its {name} quantity {qty} (got {got!r})")
 
+    # #1788: a merged row is a Note under its top row, with no expand caret (the cell stays, empty);
+    # every other row keeps its caret, and a top row's caret still opens its detail panel.
+    cls_ix, parent_ix = grid.col("Row Type"), grid.col("Parent")
+    for row_no in range(5, 18):
+        tr, cells = grid.row(row_no, row_ix)
+        if not cells:
+            check(False, f"review: row {row_no} is on screen")
+            continue
+        carets = cells[0].get_by_role("button", name=re.compile("row detail")).count()
+        if row_no in MERGED:
+            top = MERGED[row_no]
+            check(carets == 0, f"review: merged row {row_no} has no expand caret (got {carets})")
+            check(cells[cls_ix].inner_text().strip().startswith("Note"),
+                  f"review: merged row {row_no} is a Note (got {cells[cls_ix].inner_text().strip()!r})")
+            check(cells[parent_ix].inner_text().strip() == f"↑ {top}",
+                  f"review: merged row {row_no}'s parent is row {top} (got {cells[parent_ix].inner_text().strip()!r})")
+        else:
+            check(carets == 1, f"review: row {row_no} keeps its expand caret (got {carets})")
+    grid.row(7, row_ix)[1][0].get_by_role("button", name="Show row detail").click()
+    page.get_by_role("button", name="Hide row detail").first.wait_for(timeout=10_000)
+    save(page, out, "04b-review-top-row-detail")
+    page.get_by_role("button", name="Hide row detail").first.click()
+
     page.get_by_text("Merged into row 9").first.hover()
     save(page, out, "05-review-hover")
     page.set_viewport_size({"width": 390, "height": 844})
@@ -158,6 +181,10 @@ with session(a.task, a.user, a.password) as (page, out):
     (out / "db.txt").write_text(db)
     stored = {r[0]: r[1] for r in json_line(db, "ROWS")}
     check({r: t for r, t in stored.items() if t} == MERGED, f"review DB merged_into_row is {MERGED} (got {stored})")
+    structure = {r[0]: (r[1], r[2]) for r in json_line(db, "STRUCTURE")}
+    for row_no, top in MERGED.items():
+        check(structure.get(row_no) == ("note", top),
+              f"review DB: row {row_no} is a note under row {top} (got {structure.get(row_no)})")
 
     # ── Pricing editor (#1775) ──
     page.set_viewport_size({"width": 1920, "height": 1080})
