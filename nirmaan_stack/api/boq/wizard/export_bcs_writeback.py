@@ -72,7 +72,8 @@ from openpyxl.utils import get_column_letter
 # ── api -> api. Every stamping rule has ONE definition and it is over there. ──────
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
-    drop_merged_row_rates,
+    drop_merged_row_annotations,
+    drop_merged_row_records,
     leave_out_merged,
 )
 from nirmaan_stack.api.boq.wizard.export_writeback import (
@@ -466,7 +467,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     stored = _cost_rows(boq_name, sheet_name, cv)
     if not stored:
         return {**empty, "reason": "no costs have been entered on this sheet yet"}
-    kept, merged_skipped = drop_merged_row_rates(list(stored.values()), plan.name)
+    kept, merged_skipped = drop_merged_row_records(list(stored.values()), plan.name)
     empty = {**empty, "merged_skipped": merged_skipped}
     cost_rows = {int(r["excel_row"]): r for r in kept}
     if not cost_rows:
@@ -692,8 +693,8 @@ def _generate_internal_workbook(
 
     ⚠️ THE PASS ORDER MIRRORS THE CLIENT EXPORT'S AND THEN ADDS ONE STEP. Rates, then user
     colours, then the system teal LAST so it wins on a stamped rate cell, then the REMARK
-    COLUMN, then the COST BLOCK. Every merge of the client's file stays (ADR-0052). A rate or a
-    cost stored on a merged row is left out and counted (`merged_row_values_skipped`,
+    COLUMN, then the COST BLOCK. Every merge of the client's file stays (ADR-0052). A rate, remark,
+    colour or cost stored on a merged row is left out and counted (`merged_row_values_skipped`,
     `merged_row_costs_skipped`), as is a rate aimed at a covered cell of a merge, so on a BoQ
     whose merged rows are marked every figure the block writes sits on a merged item's top row.
     On one not yet marked a cost stored on a merged row is written on that row, in a BCS
@@ -764,8 +765,9 @@ def _generate_internal_workbook(
         # Merged items exactly as the client download treats them (ADR-0052): every merge kept,
         # and a rate stored on a merged row or aimed at a covered cell left out and counted.
         pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
-        if merged_skipped:
-            merged_rates_skipped[sn] = merged_skipped
+        colors, remarks, annotations_skipped = drop_merged_row_annotations(colors, remarks, plan.name)
+        if merged_skipped + annotations_skipped:
+            merged_rates_skipped[sn] = merged_skipped + annotations_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
@@ -866,8 +868,8 @@ def export_priced_workbook_with_bcs(boq_name: str = None, sheet_names: Any = Non
     on a missing `source_file_url`.
 
     Returns {filename, content_type, content_base64, exported_sheets, skipped_formula_columns,
-    merged_row_values_skipped ({sheet: count of rate cells left out because they are stored on a
-    merged row or aimed at a covered cell of a merge}),
+    merged_row_values_skipped ({sheet: count of rates, remarks and colours left out because they are
+    stored on a merged row, and of rates aimed at a covered cell of a merge}),
     merged_row_costs_skipped ({sheet: count of BCS cost rows stored on a merged row, left out}),
     remark_columns, cost_blocks, cost_skipped}. NOTHING is written to the database -- in
     particular `last_exported_at` is left alone (see `_generate_internal_workbook`).

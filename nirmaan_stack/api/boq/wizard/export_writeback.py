@@ -65,6 +65,7 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
+    drop_merged_row_annotations,
     leave_out_merged,
 )
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
@@ -377,8 +378,9 @@ def _generate_priced_workbook(
         )
 
         pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
-        if merged_skipped:
-            merged_skipped_by_sheet[sn] = merged_skipped
+        colors, remarks, annotations_skipped = drop_merged_row_annotations(colors, remarks, plan.name)
+        if merged_skipped + annotations_skipped:
+            merged_skipped_by_sheet[sn] = merged_skipped + annotations_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         # System priced-cell highlight LAST so it WINS over any user color on a stamped rate
@@ -445,8 +447,9 @@ def export_priced_workbook(boq_name: str = None, sheet_names: Any = None) -> dic
     forever-reference).
 
     Returns {filename, content_type, content_base64, exported_sheets,
-    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates left out because
-    they are stored on a merged row or aimed at a covered cell of a merge}), remark_columns,
+    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates, remarks and colours
+    left out because they are stored on a merged row, and of rates aimed at a covered cell of a
+    merge}), remark_columns,
     last_exported_at}. 5b decodes content_base64 ->
     Blob -> browser download and surfaces skipped_formula_columns.
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_writeback.export_priced_workbook

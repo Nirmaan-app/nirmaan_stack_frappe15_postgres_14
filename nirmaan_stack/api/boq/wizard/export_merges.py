@@ -8,7 +8,7 @@ description runs on. The rows below the merge's top are merged rows (#1774); the
 to the top row. A priced download keeps every merge of the client's file, and before rates are
 stamped it leaves out, and counts, any rate still stored on a merged row and any rate aimed at a
 covered cell of a merge, which a BoQ whose merged rows are not yet marked can still hold
-(`leave_out_merged`).
+(`leave_out_merged`), and any remark or colour stored on a merged row (`drop_merged_row_annotations`).
 
 A merge it leaves past the mapped columns still takes its columns: every column the download adds
 (Nirmaan Remarks, and the internal download's cost block) goes in the first column that
@@ -36,22 +36,30 @@ def merged_excel_rows(boq_sheet: str) -> set[int]:
     return {row_by_node[name] for name in merged_into_row_by_node(row_by_node)}
 
 
-def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
-    """Split the stored rates of a committed BoQ Sheet into those to write and the count left out
-    because their row is a merged row. Decided by the rate's Excel row, so a rate stored without
-    its node is left out too. Any stored records carrying `excel_row` work the same way: the
-    internal download passes its BCS cost rows through it too."""
+def drop_merged_row_records(records: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
+    """Split the stored records of a committed BoQ Sheet (rates, BCS cost rows, remarks, colours: any
+    record carrying `excel_row`) into those to write and the count left out because their row is a
+    merged row: a dormant value never reaches a download. Decided by the record's Excel row, so a
+    record stored without its node is left out too."""
     merged = merged_excel_rows(boq_sheet)
-    kept = [p for p in pricing_rows if int(p["excel_row"]) not in merged]
-    return kept, len(pricing_rows) - len(kept)
+    kept = [p for p in records if int(p["excel_row"]) not in merged]
+    return kept, len(records) - len(kept)
+
+
+def drop_merged_row_annotations(colors: list[dict], remarks: list[dict], boq_sheet: str):
+    """The colours and remarks of `boq_sheet` both priced downloads may write, and the count left
+    out because their row is a merged row (`drop_merged_row_records`). -> (colors, remarks, count)"""
+    colors, colors_left = drop_merged_row_records(colors, boq_sheet)
+    remarks, remarks_left = drop_merged_row_records(remarks, boq_sheet)
+    return colors, remarks, colors_left + remarks_left
 
 
 def leave_out_merged(ws, pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
     """The rates of `boq_sheet` both priced downloads may write on `ws` (ADR-0052), and the count
-    left out: those stored on a merged row (`drop_merged_row_rates`) and those aimed at a covered
+    left out: those stored on a merged row (`drop_merged_row_records`) and those aimed at a covered
     cell of a merge, any cell of it but its top-left, which openpyxl refuses a value. The merge
     stays whole; its top-left cell is where its figure goes."""
-    kept, _ = drop_merged_row_rates(pricing_rows, boq_sheet)
+    kept, _ = drop_merged_row_records(pricing_rows, boq_sheet)
     writable = [p for p in kept
                 if not isinstance(ws[f"{p['col_letter']}{int(p['excel_row'])}"], MergedCell)]
     return writable, len(pricing_rows) - len(writable)

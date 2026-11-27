@@ -35,8 +35,37 @@ class _CommittedFixture(test_merged_rows._CommittedFixture):
     """The shared committed fixture (test_merged_rows), its rates cleared per test."""
 
     def setUp(self):
-        frappe.db.delete("BoQ Cell Pricing", {"boq": self.boq_name})
+        for doctype in ("BoQ Cell Pricing", "BoQ Cell Remark", "BoQ Cell Color"):
+            frappe.db.delete(doctype, {"boq": self.boq_name})
         frappe.db.commit()
+
+    def _add_remark_and_color(self, excel_row, remark):
+        """A remark and a yellow fill on Unit (D) of `excel_row`, stored as a person did before the row was
+        known to be merged (the editor refuses both on a merged row now)."""
+        common = {"boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
+                  "committed_version": self.cv, "is_current": 1}
+        frappe.get_doc({"doctype": "BoQ Cell Remark", **common, "remark": remark, "remark_version": 1,
+                        "remarked_at": frappe.utils.now()}).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "BoQ Cell Color", **common, "col_letter": "D", "color": "yellow",
+                        "color_version": 1, "colored_at": frappe.utils.now()}).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    @staticmethod
+    def _remark_column(ws):
+        for cell in ws[fx.HEADER_ROW]:
+            if cell.value == "Nirmaan Remarks":
+                return cell.column_letter
+        raise AssertionError("no Nirmaan Remarks column on the header row")
+
+    def _assert_merged_row_annotations_left_out(self, res, ws):
+        col = self._remark_column(ws)
+        self.assertEqual(ws[f"{col}7"].value, "top row remark")
+        self.assertIsNone(ws[f"{col}16"].value, "a merged row's remark is never written")
+        self.assertEqual(ws["D7"].fill.fgColor.rgb[-6:], "FFEB9C", "the top row's colour is applied")
+        self.assertNotEqual((ws["D16"].fill.fgColor.rgb or "")[-6:], "FFEB9C",
+                            "a merged row's colour is never applied")
+        # Row 16's remark and colour, left out and counted with the values on merged rows.
+        self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 2})
 
     _OWN_NODE = object()
 
@@ -111,6 +140,13 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
                          [102000, 100000, None, 75000, None, None, 15000, 4800, None, 5400,
                           None, 2000])
         self.assertEqual(res["merged_row_values_skipped"], {})
+
+    def test_a_remark_and_colour_on_a_merged_row_are_left_out_and_counted(self):
+        # #1773 review: a dormant value never reaches a download.
+        self._add_remark_and_color(7, "top row remark")
+        self._add_remark_and_color(16, "merged row remark")
+        res, ws = self._export()
+        self._assert_merged_row_annotations_left_out(res, ws)
 
     def test_a_sheet_not_being_downloaded_keeps_its_merges(self):
         def add_other_sheet(ws):
@@ -197,6 +233,12 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixtureWithCosts):
                 self.assertIsNotNone(ws[f"{col}9"].value)
                 self.assertEqual([ws[f"{col}{r}"].value for r in (8, 10, 11)], [None] * 3)
         self.assertEqual(ws[f"{self._column_under(ws, 'BCS Cost')}9"].value, 20000.0)
+
+    def test_a_remark_and_colour_on_a_merged_row_are_left_out_and_counted(self):
+        self._add_remark_and_color(7, "top row remark")
+        self._add_remark_and_color(16, "merged row remark")
+        res, ws = self._export_internal()
+        self._assert_merged_row_annotations_left_out(res, ws)
 
     def test_a_stale_bcs_cost_on_a_merged_row_is_not_written_and_is_counted(self):
         self._add_cost(7, 90000.0)
