@@ -54,7 +54,7 @@ MERGE_ROLE_ROLES: frozenset[str] = frozenset({
 
 
 # ------------------------------------------------------------------
-# The sheet's data rows, read once by parse and by the merged-row re-scan
+# The sheet's data rows, read once by parse and by the merged-row patch
 # ------------------------------------------------------------------
 
 def _skip_rows(sheet_config: SheetConfig) -> set[int]:
@@ -105,7 +105,7 @@ def _data_rows(reader: BoqReader, sheet_config: SheetConfig, skip_rows: set[int]
 
 def detect_merged_rows(file_path: str, sheet_config: SheetConfig) -> dict[int, int]:
     """{Excel row: the top row it is merged into} for every merged row of one sheet, by the
-    rule parse applies (spec #1773). The merged-row re-scan of a committed sheet (ticket #1778)
+    rule parse applies (spec #1773). The patch that marks merged rows on old committed sheets (#1778)
     reads its stored workbook through this, so the two can never find different rows."""
     reader = BoqReader(file_path)
     rows = _data_rows(reader, sheet_config, _skip_rows(sheet_config), text_role_columns=None)

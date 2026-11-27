@@ -33,7 +33,7 @@ import { useUserData } from "@/hooks/useUserData";
 import { isNirmaanAdmin } from "@/constants/roles";
 import type { RateMasterItem } from "@/pages/pricing/rate-master/rateMasterTypes";
 import { BoqPresence } from "./BoqPresence";
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, ScanSearch, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, Undo2, Unlock, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, Undo2, Unlock, X } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -137,8 +137,6 @@ import {
   carryButtonState,
   summarizeSheetCarry,
 } from "./CrossBoqCarryDialog";
-import { MergedRescanDialog } from "./MergedRescanDialog";
-import { useMergedRescan } from "./useMergedRescan";
 import { CategoryVerdictPicker, buildEngineGroups, labelFor } from "./CategoryVerdictPicker";
 import {
   buildSheetEngineCatalogs,
@@ -515,9 +513,6 @@ const SheetPricingPage = () => {
   // the same act, cross-BOQ instead of cross-version.
   const [carryOpen, setCarryOpen] = useState(false);
   const [carryMsg, setCarryMsg] = useState<string | null>(null);
-  // Spec #1773 / #1778: the Re-scan merges dialog (its calls live in the hook) and its one-line result.
-  const rescan = useMergedRescan(boqId ?? "", sheetName ?? "");
-  const [rescanMsg, setRescanMsg] = useState<string | null>(null);
   // The live read's committed version -- the single source of "which version is live".
   const liveCommitVersion = pricedData?.message?.commit_version ?? null;
   // Per-sheet Work Packages -- carried onto the committed BoQ Sheet at commit time and returned
@@ -3826,27 +3821,6 @@ const SheetPricingPage = () => {
         />
       )}
 
-      {sheetName && (
-        <MergedRescanDialog
-          rescan={rescan}
-          onApplied={(message) => {
-            setRescanMsg(message);
-            void mutate();
-            void mutateCategories();
-          }}
-        />
-      )}
-
-      {rescanMsg && (
-        <div className="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
-          <Check className="h-3.5 w-3.5 shrink-0" />
-          <span className="flex-1">{rescanMsg}</span>
-          <button type="button" onClick={() => setRescanMsg(null)} aria-label="Dismiss">
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
       {carryMsg && (
         <div className="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-100">
           <Check className="h-3.5 w-3.5 shrink-0" />
@@ -4159,24 +4133,6 @@ const SheetPricingPage = () => {
               Carry rates from original
             </Button>
           )}
-          {/* Spec #1773 / #1778 (DRAFT, awaiting owner approval): re-read the client's workbook and
-              mark the merged rows a pre-#1774 commit left unmarked. A sheet-level data action, so it
-              sits with Carry; disabled whenever this screen cannot write (the same `locked` gate). */}
-          <Button
-            size="sm"
-            variant="outline"
-            className="gap-1.5"
-            disabled={locked || !sheetLoad.isUsable}
-            onClick={() => {
-              gridRef.current?.flush();
-              setRescanMsg(null);
-              rescan.open();
-            }}
-            title="Find the rows the client merged into the row above, and clear the values copied onto them."
-          >
-            <ScanSearch className="h-4 w-4" />
-            Re-scan merges
-          </Button>
           </>
           )}
         </div>

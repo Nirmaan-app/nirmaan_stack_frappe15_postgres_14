@@ -49,7 +49,7 @@ class TestMergedRowsParse(unittest.TestCase):
 
 
 class TestDetectMergedRows(unittest.TestCase):
-    """The re-scan's read (ticket #1778): the same rule parse uses, on a committed sheet's config."""
+    """The merged-row patch's read (ticket #1778): the same rule parse uses, on a committed sheet's config."""
 
     def _sheet(self, **overrides) -> SheetConfig:
         return _config(**overrides).sheets[0]
@@ -58,7 +58,7 @@ class TestDetectMergedRows(unittest.TestCase):
         self.assertEqual(detect_merged_rows(str(fx.build()), self._sheet()), _MERGED)
 
     def test_an_excluded_merged_row_is_not_reported(self):
-        # The reviewer excluded row 10: it has no committed node, so nothing to re-scan.
+        # The reviewer excluded row 10: it has no committed node, so nothing to mark.
         expected = {row: top for row, top in _MERGED.items() if row != 10}
         self.assertEqual(
             detect_merged_rows(str(fx.build()), self._sheet(skip_top_rows_after_header=[10])),
