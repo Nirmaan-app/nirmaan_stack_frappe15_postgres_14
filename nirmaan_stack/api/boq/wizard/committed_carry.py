@@ -376,6 +376,9 @@ def zero_layer_outcome() -> dict:
     replaced   -- written over an existing current record (overwrite armed)
     kept       -- a destination record already existed and overwrite was NOT armed
     unmatched  -- the source row has no D6 twin in the revision (moved / reworded / removed)
+    merged_row -- EVERY layer: the twin is a merged row of the destination (spec #1773), which takes
+                  no rate, cost, category or annotation of its own -- its item lives on its top row.
+                  Tested before `ineligible` and `dropped`, so a merged row is always reported as one.
     ineligible -- CATEGORIES ONLY: the twin exists but is not a Line Item / Preamble in the
                   revision, so it cannot hold a category. Annotations have no such restriction --
                   a note or a colour on a subtotal row is meaningful -- so this stays 0 for them.
@@ -383,7 +386,32 @@ def zero_layer_outcome() -> dict:
                   revision. Row-addressed layers have no column to lose, so this stays 0 for them.
     """
     return {"carried": 0, "replaced": 0, "kept": 0, "unmatched": 0,
-            "ineligible": 0, "dropped": 0}
+            "merged_row": 0, "ineligible": 0, "dropped": 0}
+
+
+def _dest_merged_rows(ctx: _CarryCtx) -> set:
+    """The destination's merged rows (spec #1773), as Excel rows: the sheet-version's committed
+    nodes read once, then judged by the one merged-row rule, `persist.merged_into_row_by_node`.
+    Every layer reads it, so no layer can land a record on a row whose item lives on its top row.
+    A read inside the caller's transaction, so the carry stays one atomic write."""
+    sheet = frappe.db.get_value(
+        _BOQ_SHEET,
+        {
+            "boq": ctx.dest_boq,
+            "sheet_name": ctx.dest_sheet_name,  # VERBATIM (#152)
+            "commit_version": ctx.dest_version,
+        },
+        "name",
+    )
+    if not sheet:
+        return set()
+    nodes = frappe.db.get_all(
+        _NODE,
+        filters={"boq": ctx.dest_boq, "sheet": sheet, "commit_version": ctx.dest_version},
+        fields=["name", "source_row_number"],
+    )
+    merged = category_persist.merged_into_row_by_node(n.name for n in nodes)
+    return {n.source_row_number for n in nodes if n.name in merged}
 
 
 def carry_category_layer(ctx: _CarryCtx, *, apply: bool, overwrite: bool) -> dict:
@@ -444,12 +472,18 @@ def carry_category_layer(ctx: _CarryCtx, *, apply: bool, overwrite: bool) -> dic
     eligible = category_persist.eligible_excel_rows(
         ctx.dest_boq, ctx.dest_sheet_name, ctx.dest_version
     )
+    merged = _dest_merged_rows(ctx)
 
     carry_rows = []
     for r in rows:
         dest_row = ctx.twin.get(r.excel_row)
         if dest_row is None:
             outcome["unmatched"] += 1
+            continue
+        if dest_row in merged:
+            # `eligible` already leaves merged rows out (#1780); testing them first reports the
+            # skip under its own reason instead of folding it into `ineligible`.
+            outcome["merged_row"] += 1
             continue
         if dest_row not in eligible:
             # The twin is real but the revision does not classify rows of its kind. Skipped
@@ -605,6 +639,7 @@ def _walk_annot_layer(ctx: _CarryCtx, spec: _AnnotLayer, *, apply: bool, overwri
     carried_at = frappe.utils.now()
     dest_current = _dest_current_map(ctx, spec)
     dest_max_version = _dest_max_version_map(ctx, spec) if apply else {}
+    merged = _dest_merged_rows(ctx)
     survivors = (
         _dest_column_letters(ctx.dest_boq, ctx.dest_sheet_name, ctx.dest_version, ctx.grid_rows)
         if spec.cell_addressed
@@ -615,6 +650,9 @@ def _walk_annot_layer(ctx: _CarryCtx, spec: _AnnotLayer, *, apply: bool, overwri
         dest_row = ctx.twin.get(r.excel_row)
         if dest_row is None:
             outcome["unmatched"] += 1  # non-MATCHED source row -> cannot land
+            continue
+        if dest_row in merged:
+            outcome["merged_row"] += 1  # a merged row's item lives on its top row
             continue
         col = r.col_letter if spec.cell_addressed else None
         if spec.cell_addressed and col not in survivors:
@@ -931,6 +969,7 @@ def carry_bcs_cost_layer(ctx: _CarryCtx, *, apply: bool, overwrite: bool) -> dic
 
     dest_current = _dest_current_bcs(ctx)
     dest_max_version = _dest_max_bcs_version(ctx) if apply else {}
+    merged = _dest_merged_rows(ctx)
     dest_nodes = _dest_bcs_node_index(ctx) if apply else {}
 
     carry_rows = []
@@ -938,6 +977,9 @@ def carry_bcs_cost_layer(ctx: _CarryCtx, *, apply: bool, overwrite: bool) -> dic
         dest_row = ctx.twin.get(r.excel_row)
         if dest_row is None:
             outcome["unmatched"] += 1  # moved / reworded / removed -> cannot land
+            continue
+        if dest_row in merged:
+            outcome["merged_row"] += 1  # its cost belongs on its top row, like its rate
             continue
         prior_name = dest_current.get(dest_row)
         if prior_name and not overwrite:
