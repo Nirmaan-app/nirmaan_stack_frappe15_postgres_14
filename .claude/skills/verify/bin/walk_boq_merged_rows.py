@@ -22,12 +22,16 @@ onto a merged row's rate is refused ("skipped 1 on merged rows"): the cell stays
 any merged row.
 
 The other per-row inputs (#1781): a merged row has no BCS Cost box (its hover text "Merged with row N in the client's
-file. Make changes on row N."), no remark editor (its old note shows as plain text), no colour picker and no
-document-vs-formula chooser, while the Preamble and every item row keep a cost box. Row 7 takes a cost and a remark
-through the screen; pasting each onto row 8, and filling row 7's cost down onto row 8, writes nothing ("skipped 1 on
-merged rows"). The review list shows "Merged row" (with the hover text) in place of Looks OK on row 8's entry, and
-Looks OK on row 7's. The DB then holds no cost, colour, dismissal or choice on a merged row, and row 8's remark is
-still the seeded one.
+file. Make changes on row N."), no remark editor, no colour picker and no document-vs-formula chooser, while the
+Preamble and every item row keep a cost box. Row 7 takes a cost and a remark through the screen; pasting each onto
+row 8, and filling row 7's cost down onto row 8, writes nothing ("skipped 1 on merged rows").
+
+Dormant values (#1773 review): the seed stores a remark, a yellow Amount colour, a BCS cost and a category on merged
+row 8 as plain records. Row 8 shows none of them (blank remark, cost and category cells, no colour border), while
+row 7's yellow border shows; the review list has no entry for row 8 and Looks OK on row 7's. The DB still holds
+exactly the seeded records on merged rows (nothing deleted, nothing added). The downloads' result-note lines are not
+walked: a priced download fetches the client's workbook from S3, and an env's seeded BoQ has only the local fixture
+(see the feature file's Gotchas).
 
 Category column (#1780): "Edit BoQ" on "Merged rows category walk" -> "Tendering". Its merged rows 8 and 10 are a Line
 Item and a Preamble with no category; every other item row has one. No banner says rows still need a category; the
@@ -56,6 +60,9 @@ CATEGORY_MERGED_ITEMS = {8: "Line Item", 10: "Preamble"}
 # The paste / fill summary for one cell skipped on a merged row (#1781), and the seed's pre-#1781 note on row 8.
 MERGED_SKIP_MSG = "Wrote 0 cells; skipped 1 on merged rows."
 OLD_NOTE = "Old note from before the merge rule"
+# The pricing seed's other dormant records on merged row 8 (#1773 review), and the colour class it must not show.
+DORMANT_BCS, DORMANT_COLOR = [[8, 777.0]], [[8, "F", "yellow"]]
+YELLOW = "border-l-yellow-400"
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 
 ap = argparse.ArgumentParser()
@@ -340,9 +347,19 @@ with session(a.task, a.user, a.password) as (page, out):
         elif row_no == 5 or row_no in item_rows:
             check(cost_boxes == 1, f"bcs: row {row_no} (not merged) keeps its BCS Cost box")
             check(remark_buttons == 1, f"remark: row {row_no} (not merged) keeps its remark editor")
-    row8 = cells_of(8)
-    old_note = row8[remark_ix].inner_text().strip() if row8 else None
-    check(old_note == OLD_NOTE, f"remark: merged row 8 shows its old note as plain text (got {old_note!r})")
+    # Dormant values (#1773 review): row 8's seeded remark, cost, colour and category do not show.
+    row7, row8 = cells_of(7), cells_of(8)
+    cat_ix = grid.col("Category")
+    if row8:
+        check(row8[remark_ix].inner_text().strip() == "", "dormant: merged row 8 shows no remark")
+        check(row8[bcs_ix].inner_text().strip() == "", "dormant: merged row 8's BCS Cost cell is blank")
+        check(YELLOW not in (row8[amount_ix].get_attribute("class") or ""),
+              "dormant: merged row 8's Amount cell shows no colour")
+        check(row8[cat_ix].inner_text().strip() == "", "dormant: merged row 8 shows no category")
+    if row7:
+        check(YELLOW in (row7[amount_ix].get_attribute("class") or ""), "dormant: top row 7's yellow colour shows")
+        check(row7[cat_ix].inner_text().strip() != "", "dormant: top row 7 shows its category")
+    save(page, out, "12b-dormant-hidden")
     # The chooser's positive control: row 14 (Rate and Amount merged ACROSS, so not a merged row) has a document
     # figure that differs from the formula's, so its Amount cell carries the chooser.
     row14 = cells_of(14)
@@ -425,18 +442,12 @@ with session(a.task, a.user, a.password) as (page, out):
     check(gesture_said(MERGED_SKIP_MSG), f"remark: pasting row 7's remark onto row 8 says {MERGED_SKIP_MSG!r}")
     save(page, out, "17-remark-paste-refused")
 
-    # The review list: row 8's entry says "Merged row" in place of Looks OK; row 7's keeps Looks OK.
+    # The review list: no entry for merged row 8 (its remark is dormant, and it gets no flag); row 7's keeps Looks OK.
     page.get_by_role("button", name=re.compile(r"^Review \(\d+\)")).first.click()
     entry7 = page.get_by_role("listitem").filter(has_text="Row 7").filter(has_text=NOTE).first
-    entry8 = page.get_by_role("listitem").filter(has_text="Row 8").first
-    entry8.wait_for(timeout=10_000)
-    label = entry8.get_by_test_id("review-entry-merged")
-    check(label.count() == 1 and label.inner_text().strip() == "Merged row",
-          "review list: row 8's entry shows 'Merged row'")
-    check(label.count() == 1 and label.get_attribute("title") == input_lock_text(7),
-          f"review list: row 8's 'Merged row' hover text is {input_lock_text(7)!r}")
-    check(entry8.get_by_role("button", name=re.compile("Looks OK")).count() == 0,
-          "review list: row 8's entry has no Looks OK")
+    entry7.wait_for(timeout=10_000)
+    check(page.get_by_role("listitem").filter(has_text=re.compile(r"^Row 8\b")).count() == 0,
+          "review list: merged row 8 has no entry")
     check(entry7.get_by_role("button", name=re.compile("Looks OK")).count() == 1,
           "review list: row 7's entry keeps Looks OK")
     save(page, out, "18-review-list")
@@ -445,11 +456,12 @@ with session(a.task, a.user, a.password) as (page, out):
     (out / "db-pricing.txt").write_text(db)
     on_merged = {label: [r for r in json_line(db, label) if r[0] in MERGED]
                  for label in ("BCS", "COLORS", "DISMISSALS", "CHOICES")}
-    check(all(v == [] for v in on_merged.values()),
-          f"DB holds no BCS cost, colour, dismissal or choice on a merged row (got {on_merged})")
+    want = {"BCS": DORMANT_BCS, "COLORS": DORMANT_COLOR, "DISMISSALS": [], "CHOICES": []}
+    check(on_merged == want,
+          f"DB holds only the seeded dormant cost and colour on a merged row, kept (got {on_merged})")
     remarks = {r[0]: r[1] for r in json_line(db, "REMARKS")}
     check(remarks.get(8) == OLD_NOTE and not any(r in remarks for r in (10, 11, 16)),
-          f"DB: merged row 8 keeps only its seeded remark and no other merged row has one (got {remarks})")
+          f"DB: merged row 8 keeps its seeded remark (dormant, kept) and no other merged row has one (got {remarks})")
     check(remarks.get(7) == NOTE, f"DB: top row 7's remark is {NOTE!r} (got {remarks.get(7)!r})")
     bcs7 = [r[1] for r in json_line(db, "BCS") if r[0] == 7]
     check(bcs7 == [float(COST)], f"DB: top row 7's BCS cost is {COST} (got {bcs7})")
@@ -464,8 +476,9 @@ with session(a.task, a.user, a.password) as (page, out):
     save(page, out, "11-pricing-768")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(800)
-    page.get_by_test_id("review-entry-merged").first.scroll_into_view_if_needed()
+    page.get_by_role("img", name=re.compile("Merged with row 7")).first.scroll_into_view_if_needed()
     save(page, out, "12-pricing-390")
+
 
     # ── Category column (#1780) ──
     page.set_viewport_size({"width": 1920, "height": 1080})
