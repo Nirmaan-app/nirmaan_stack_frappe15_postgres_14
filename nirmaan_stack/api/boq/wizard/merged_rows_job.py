@@ -90,6 +90,7 @@ _REVIEW_FIELD = {
 # A per-area amount's key in the review row's nested `amount_by_area` entry (commit_pipeline._explode_area_children).
 _AREA_AMOUNT_KEY = {"supply_amount": "supply", "install_amount": "install", "total_amount": "total"}
 _FINISHED_PARENT = "merged_rows_job"  # never `__global` / `__default`, whose rows every boot loads
+NOT_QUEUED_TITLE = "Merged rows: the marking job was not queued"
 
 
 def queue() -> str | None:
@@ -106,9 +107,12 @@ def queue() -> str | None:
         print(f"Merged rows: not queued again: {exc}")
         return None
     except Exception as exc:  # noqa: BLE001 -- Redis down during migrate: say how to queue it, never fail migrate
-        print(f"Merged rows: the marking job was not queued ({exc}); queue it once Redis and the workers are up: "
-              f"bench --site <site> execute {__name__}.queue")
+        message = (f"Merged rows: the marking job was not queued ({exc}); queue it once Redis and the workers are "
+                   f"up: bench --site <site> execute {__name__}.queue")
+        print(message)
         frappe.logger("merged_rows_job", allow_site=True).warning(f"not queued: {exc}")
+        # A printed line scrolls away in a long migrate; the Error Log keeps it where an admin looks.
+        frappe.log_error(title=NOT_QUEUED_TITLE, message=message)
         return None
     print(f"Merged rows: the marking job is queued as background operation {op_id}")
     return op_id

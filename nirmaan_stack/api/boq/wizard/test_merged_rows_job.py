@@ -12,11 +12,10 @@ every layer a person writes, through that layer's own write. The job runs on thi
 """
 import contextlib
 import io
-from unittest.mock import MagicMock, patch
-
-import redis
+from unittest.mock import patch
 
 import frappe
+from frappe.utils.redis_wrapper import RedisWrapper
 
 from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, merged_rows_job, pricing
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
@@ -153,14 +152,21 @@ class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
         self.assertIn("already queued or running", out.getvalue())
 
     def test_migrate_does_not_fail_when_redis_is_down(self):
-        down = MagicMock()
-        down.set.side_effect = redis.exceptions.ConnectionError("Redis is down")
-        with patch.object(frappe, "cache", return_value=down), patch.object(frappe, "enqueue") as enqueue, \
+        # Frappe's own cache client on a port nothing listens on: Redis down, as during a migrate.
+        down = RedisWrapper.from_url("redis://127.0.0.1:1/0")
+        with patch.object(frappe, "cache", down), patch.object(frappe, "enqueue") as enqueue, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             the_patch.execute()
         enqueue.assert_not_called()
         self.assertIn("not queued", out.getvalue())
         self.assertIn(".queue", out.getvalue(), "it says how to queue it later")
+        # One printed line scrolls away in a long migrate: an Error Log entry keeps it (#1773 review).
+        logs = frappe.get_all("Error Log", filters={"method": merged_rows_job.NOT_QUEUED_TITLE},
+                              fields=["name", "error"], order_by="creation desc", limit=1)
+        self.assertTrue(logs, "no Error Log entry says the job was not queued")
+        self.addCleanup(lambda: (frappe.db.delete("Error Log", {"name": logs[0].name}), frappe.db.commit()))
+        self.assertIn(f"execute {merged_rows_job.__name__}.queue", logs[0].error)
+        self.assertIn("not queued (", logs[0].error, "it names why")
 
     def test_the_job_refuses_to_run_inside_migrate(self):
         # frappe.enqueue runs a job in place when Redis is down during migrate; the job must not.
