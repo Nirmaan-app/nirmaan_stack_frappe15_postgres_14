@@ -73,6 +73,7 @@ from openpyxl.utils import get_column_letter
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
     drop_merged_row_rates,
+    leave_out_merged,
 )
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _XLSX_CONTENT_TYPE,
@@ -693,8 +694,10 @@ def _generate_internal_workbook(
     colours, then the system teal LAST so it wins on a stamped rate cell, then the REMARK
     COLUMN, then the COST BLOCK. Every merge of the client's file stays (ADR-0052). A rate or a
     cost stored on a merged row is left out and counted (`merged_row_values_skipped`,
-    `merged_row_costs_skipped`), as is a rate aimed at a covered cell of a merge, so every
-    figure the block writes sits on a merged item's top row.
+    `merged_row_costs_skipped`), as is a rate aimed at a covered cell of a merge, so on a BoQ
+    whose merged rows are marked every figure the block writes sits on a merged item's top row.
+    On one not yet marked a cost stored on a merged row is written on that row, in a BCS
+    column no merge covers (`column_is_free`), so it never crashes.
 
     ⚠️ REMARKS BEFORE THE BLOCK -- REVERSED at the live check (owner ruling 2026-08-19; this
     read the other way round under planning Q9). `Nirmaan Remarks` keeps the position it holds
@@ -760,10 +763,10 @@ def _generate_internal_workbook(
 
         # Merged items exactly as the client download treats them (ADR-0052): every merge kept,
         # and a rate stored on a merged row or aimed at a covered cell left out and counted.
-        pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
-        skipped, written, covered = _stamp_rates(ws, pricing)
-        if merged_skipped + covered:
-            merged_rates_skipped[sn] = merged_skipped + covered
+        pricing, merged_skipped = leave_out_merged(ws, pricing, plan.name)
+        if merged_skipped:
+            merged_rates_skipped[sn] = merged_skipped
+        skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
 

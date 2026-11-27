@@ -20,8 +20,8 @@ We decided:
    are always free.
 3. **What cannot be written is left out and counted, never a crash.** A rate or BCS cost stored on a merged row is
    left out (`export_merges.drop_merged_row_rates`, reading the committed nodes' `merged_into_row`). A rate aimed at
-   a covered cell of a merge (any cell of it but its top-left) is never written either (`_stamp_rates`), which is
-   what keeps a BoQ whose merged rows are not marked yet from crashing on openpyxl's read-only `MergedCell`. Both
+   a covered cell of a merge (any cell of it but its top-left) is never written either; both go through
+   `export_merges.leave_out_merged`, which is what keeps a BoQ whose merged rows are not marked yet from crashing on openpyxl's read-only `MergedCell`. Both
    counts go into the response's `merged_row_values_skipped`; BCS costs into `merged_row_costs_skipped`.
 4. **The fidelity check expects the merge count unchanged**, as it did before ADR-0051. Any merge lost or added
    refuses the download.
@@ -37,5 +37,9 @@ We decided:
 
 - The client gets their merges back unchanged; a rate on a merged item shows in the merged cell as one figure.
 - A rate entered on a row that a merge covers never reaches the file; the download says how many were left out.
-- No value can ever be written inside a merge below its top cell. Every later writer goes through the
-  top cell, or through a column `column_is_free` passes.
+- No value is ever written inside a merge below its top cell. Every later writer goes through the top cell, or
+  through a column `column_is_free` passes. (A user colour stored on a covered cell is still applied: a fill
+  changes no value, and Excel draws the merge in its top cell's fill, so it does not show.)
+- On a BoQ whose merged rows are not marked yet, nothing tells a BCS cost stored on a merged row from any other,
+  so the internal download writes it on that row, in its own BCS column. It never crashes, because no merge
+  covers that column; marking the merged rows (#1778's patch) leaves it out as on every other BoQ.

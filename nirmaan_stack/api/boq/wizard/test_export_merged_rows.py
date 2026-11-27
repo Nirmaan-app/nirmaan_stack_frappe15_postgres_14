@@ -422,13 +422,15 @@ class TestBothDownloadsKeepEveryMerge(_CommittedFixtureWithCosts):
 
     def _unmark_merged_rows(self):
         """Clear the merged-row mark on the committed nodes, as on a BoQ committed before #1774,
-        and put it back after the test."""
+        and put it back after the test. set_value skips the BOQ Nodes hooks on purpose: none of
+        them derives anything from merged_into_row, and the test wants the bare stored state."""
         marks = {n.name: n.merged_into_row for n in frappe.get_all(
             "BOQ Nodes", filters={"boq": self.boq_name, "merged_into_row": [">", 0]},
             fields=["name", "merged_into_row"])}
         self.assertEqual(len(marks), len(fx.MERGED_ROWS), "the fixture's merged rows are marked")
 
         def restore():
+            frappe.db.rollback()  # CODING_STANDARDS § Writing tests: a failed statement aborts it
             for name, top in marks.items():
                 frappe.db.set_value("BOQ Nodes", name, "merged_into_row", top,
                                     update_modified=False)
@@ -441,10 +443,13 @@ class TestBothDownloadsKeepEveryMerge(_CommittedFixtureWithCosts):
 
     def test_a_boq_whose_merged_rows_are_not_marked_still_downloads(self):
         # E8 and E10 are covered cells of the merges E7:E8 and E9:E11: never written, counted.
+        # The BCS costs on rows 7 and 8 go in a BCS column no merge covers, so neither crashes.
         self._unmark_merged_rows()
         self._add_rate(7, 111.0)
         self._add_rate(8, 222.0)
         self._add_rate(10, 333.0)
+        self._add_cost(7, 90000.0)
+        self._add_cost(8, 1.0)
         for generate in (_generate_priced_workbook, _generate_internal_workbook):
             with self.subTest(download=generate.__name__):
                 res, ws = self._export(generate=generate)

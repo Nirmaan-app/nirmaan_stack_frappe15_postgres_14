@@ -532,7 +532,7 @@ def _build_data_sheet(wb: Workbook, boq_name: str, sheet_name: str, plan: Any) -
 
     # (c) rates overlay (BoQ Cell Pricing). Reuse _stamp_rates -> `written` drives the teal
     #     priced-cell highlight; no rate cell holds a formula so nothing is skipped.
-    _skipped, written, _covered = _stamp_rates(ws, pricing)
+    _skipped, written = _stamp_rates(ws, pricing)
 
     # (d) AMOUNT cells as live Excel formulas (translate each current BoQ Cell Amount Formula).
     #     Written ONLY on PRICED rows (a stamped rate exists for that row). This MIRRORS the

@@ -6,9 +6,9 @@
 A client sheet can merge a Unit, Qty, Rate or Amount cell down over several rows: one item whose
 description runs on. The rows below the merge's top are merged rows (#1774); their figures belong
 to the top row. A priced download keeps every merge of the client's file, and before rates are
-stamped it leaves out any rate still stored on a merged row (`drop_merged_row_rates`), and counts
-it. A rate aimed at a covered cell of a merge, which a BoQ whose merged rows are not yet marked
-can still hold, is skipped and counted by `export_writeback._stamp_rates` itself.
+stamped it leaves out, and counts, any rate still stored on a merged row and any rate aimed at a
+covered cell of a merge, which a BoQ whose merged rows are not yet marked can still hold
+(`leave_out_merged`).
 
 A merge it leaves past the mapped columns still takes its columns: every column the download adds
 (Nirmaan Remarks, and the internal download's cost block) goes in the first column that
@@ -21,6 +21,7 @@ They live here because export_writeback may never name BCS.
 from __future__ import annotations
 
 import frappe
+from openpyxl.cell.cell import MergedCell
 
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 
@@ -43,6 +44,17 @@ def drop_merged_row_rates(pricing_rows: list[dict], boq_sheet: str) -> tuple[lis
     merged = merged_excel_rows(boq_sheet)
     kept = [p for p in pricing_rows if int(p["excel_row"]) not in merged]
     return kept, len(pricing_rows) - len(kept)
+
+
+def leave_out_merged(ws, pricing_rows: list[dict], boq_sheet: str) -> tuple[list[dict], int]:
+    """The rates of `boq_sheet` both priced downloads may write on `ws` (ADR-0052), and the count
+    left out: those stored on a merged row (`drop_merged_row_rates`) and those aimed at a covered
+    cell of a merge, any cell of it but its top-left, which openpyxl refuses a value. The merge
+    stays whole; its top-left cell is where its figure goes."""
+    kept, _ = drop_merged_row_rates(pricing_rows, boq_sheet)
+    writable = [p for p in kept
+                if not isinstance(ws[f"{p['col_letter']}{int(p['excel_row'])}"], MergedCell)]
+    return writable, len(pricing_rows) - len(writable)
 
 
 def column_is_free(ws, col_idx: int, header_row: int) -> bool:
