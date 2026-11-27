@@ -42,4 +42,4 @@ We decided:
   changes no value, and Excel draws the merge in its top cell's fill, so it does not show.)
 - On a BoQ whose merged rows are not marked yet, nothing tells a BCS cost stored on a merged row from any other,
   so the internal download writes it on that row, in its own BCS column. It never crashes, because no merge
-  covers that column; marking the merged rows (#1778's patch) leaves it out as on every other BoQ.
+  covers that column; marking the merged rows (the queued merged-rows job, #1790) leaves it out as on every other BoQ.
