@@ -178,7 +178,7 @@ with session(a.task, a.user, a.password) as (page, out):
     def change_type_confirm(excel_row: int, shot: str | None = None) -> str | None:
         grid.row(excel_row, row_ix)[1][0].get_by_role("button", name="Show row detail").click()
         page.get_by_role("button", name="Change ▾").first.click()
-        page.get_by_role("menuitem").filter(has_not_text="Line Item").first.click()
+        page.get_by_role("menuitem", name="Note", exact=True).click()
         dialog = page.get_by_role("alertdialog")
         dialog.wait_for(timeout=10_000)
         line = dialog.get_by_test_id("merged-children-stay")

@@ -579,7 +579,7 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
 
   // The confirm names the merged rows that stay under the row (owner, 2026-11-27).
   const childlessMergedLine = childlessConfirm
-    ? mergedChildrenStayLine(rows, childlessConfirm.row.row_index)
+    ? mergedChildrenStayLine(rows, childlessConfirm.row)
     : null;
 
   // Childless light path: reclassify ONLY (empty child_moves), one atomic call. On

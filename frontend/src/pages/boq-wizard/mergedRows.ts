@@ -33,14 +33,15 @@ export function placeableChildren<R extends MaybeMerged & { effective_parent_ind
 }
 
 /**
- * The "Change row type" confirm's line naming the merged rows that stay under `parentIdx` when it
- * is reclassified (owner, 2026-11-27), or null when it has none.
+ * The reclassify confirm's line naming the rows merged into `top` that stay under it when it is
+ * reclassified (owner, 2026-11-27), or null when it has none. A merged row hung under `top` only
+ * because its own top row is a Spacer is merged into another row, so it is not named.
  */
 export function mergedChildrenStayLine<
   R extends MaybeMerged & { effective_parent_index?: number | null; source_row_number: number },
->(rows: R[], parentIdx: number): string | null {
+>(rows: R[], top: { row_index: number; source_row_number: number }): string | null {
   const nums = rows
-    .filter((r) => r.effective_parent_index === parentIdx && isMergedRow(r))
+    .filter((r) => r.effective_parent_index === top.row_index && r.merged_into_row === top.source_row_number)
     .map((r) => r.source_row_number);
   if (nums.length === 0) return null;
   if (nums.length === 1) return `Row ${nums[0]} is merged into this row and stays under it.`;

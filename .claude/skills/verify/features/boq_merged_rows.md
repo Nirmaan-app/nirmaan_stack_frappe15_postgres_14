@@ -8,7 +8,8 @@ own quantity, rate and amount.
 A merged row is a Note under its merge's top row (#1788), whatever its own cells hold. On the review screen it has
 no expand caret (the cell stays, empty), so its detail panel cannot be opened and its type and parent cannot be
 changed there; every other row keeps its caret. The `Change row type` confirm on a top row names the merged rows
-that stay under it (`Rows 10 and 11 are merged into this row and stay under it.`). The server's refusal of a type or
+that stay under it (`Rows 10 and 11 are merged into this row and stay under it.`); the restructure modal, for a top
+row that also has rows to place, shows the same line. The server's refusal of a type or
 parent change on a merged row is proven by `api/boq/wizard/test_merged_rows_note.py`, not by this walk.
 
 In the pricing editor (#1775) a merged row's rate is locked by every path, even under `Price any row`: the row shows a

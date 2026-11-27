@@ -138,20 +138,28 @@ describe("mergedChildrenStayLine (the Change row type confirm)", () => {
   ];
 
   it("names every merged row that stays under the reclassified row", () => {
-    expect(mergedChildrenStayLine(rows, 0)).toBe("Rows 10 and 11 are merged into this row and stay under it.");
+    expect(mergedChildrenStayLine(rows, rows[0])).toBe("Rows 10 and 11 are merged into this row and stay under it.");
   });
 
   it("names one merged row in the singular", () => {
-    expect(mergedChildrenStayLine(rows, 3)).toBe("Row 13 is merged into this row and stays under it.");
+    expect(mergedChildrenStayLine(rows, rows[3])).toBe("Row 13 is merged into this row and stays under it.");
   });
 
   it("lists three or more merged rows with commas", () => {
     const three = [...rows, { row_index: 5, source_row_number: 14, effective_parent_index: 0, merged_into_row: 9 }];
-    expect(mergedChildrenStayLine(three, 0)).toBe("Rows 10, 11 and 14 are merged into this row and stay under it.");
+    expect(mergedChildrenStayLine(three, three[0])).toBe("Rows 10, 11 and 14 are merged into this row and stay under it.");
+  });
+
+  it("leaves out a merged row that hangs under this row but is merged into another (its top row a Spacer)", () => {
+    const fallback = [
+      ...rows,
+      { row_index: 5, source_row_number: 21, effective_parent_index: 3, merged_into_row: 20 },
+    ];
+    expect(mergedChildrenStayLine(fallback, fallback[3])).toBe("Row 13 is merged into this row and stays under it.");
   });
 
   it("says nothing for a row with no merged children", () => {
-    expect(mergedChildrenStayLine(rows, 1)).toBeNull();
-    expect(mergedChildrenStayLine(rows, 4)).toBeNull();
+    expect(mergedChildrenStayLine(rows, rows[1])).toBeNull();
+    expect(mergedChildrenStayLine(rows, rows[4])).toBeNull();
   });
 });
