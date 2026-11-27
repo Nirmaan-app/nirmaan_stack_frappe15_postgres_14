@@ -1,4 +1,4 @@
-# BoQ merged rows: the review screen and the pricing editor
+# BoQ merged rows: the review screen, the pricing editor and the Category column
 
 When a client's BoQ merges a Unit, Qty, Rate or Amount cell down over several rows, each row below the merge's top
 is a merged row (#1774). The parse stores the top's Excel row on it (`merged_into_row`), and the review screen shows
@@ -10,6 +10,12 @@ lock in its Excel-row cell (hover text `Merged with row N in the client's file. 
 same `Merged into row N` pill, and blank Qty, Rate and Amount; it has no rate box and a paste onto it is skipped. The
 server also refuses a rate saved on it; that is proven by `api/boq/wizard/test_merged_rows_pricing.py`, not by this
 walk (the screen never lets a save reach it).
+
+A merged row takes no category (#1780): its merge's top row carries the item and its category. In the pricing editor
+its Category cell is never amber, and a click or Enter on it opens no category picker. It never counts as a row that
+needs a category, so the banner, Check Category, the category gate and the freeze summary leave it out. The server's
+refusal of a category saved on it, the classify run's `merged` skip reason and the freeze's stamps are proven by
+`api/boq/wizard/test_merged_rows_category.py`, not by this walk.
 
 ## Sub-features
 
@@ -25,6 +31,10 @@ walk (the screen never lets a save reach it).
   still has none.
 - `pricing-paste-refused` copying a top row's rate and pasting it onto a merged row's rate writes nothing: the screen
   says `Wrote 0 cells; skipped 1 …`, the cell stays blank, and the DB holds no BoQ Cell Pricing on a merged row.
+- `category-locked` on a sheet where every other item row has a category, no banner says rows still need one; a
+  merged Line Item's or Preamble's Category cell is not amber, shows no pointer and opens no picker on a click, while
+  a top row's opens it. The DB's category gate and freeze summary count 0 blank rows, and no merged row holds a
+  category.
 
 ## How to get to it (user POV)
 
@@ -33,16 +43,20 @@ the sheet's `Review` button (review screen), or the hub's `Tendering` button (pr
 
 ## Driving it with drive.py
 
-Seed once: `devenv.sh script <task> BIN/boq_merged_rows_seed.py` makes the parsed BoQ `Merged rows walk` and
+Seed once: `devenv.sh script <task> BIN/boq_merged_rows_seed.py` makes the parsed BoQ `Merged rows walk`,
 `devenv.sh script <task> BIN/boq_merged_rows_pricing_seed.py` the committed BoQ `Merged rows pricing walk` (with a
-formula and categories, so the top rows can be priced), both from the shared fixture workbook
+formula and categories, so the top rows can be priced), and `devenv.sh script <task>
+BIN/boq_merged_rows_category_seed.py` the committed BoQ `Merged rows category walk` (merged rows 8 and 10 retyped to a
+Line Item and a Preamble, every other item row categorised), all from the shared fixture workbook
 (`services/boq_parser/tests/fixtures/synthetic_merged_items.xlsx`). Each prints `BOQ` and `PROJECT`.
 Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> --boq <review BOQ> --pricing-boq
-<pricing BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a blank Total and Block A quantity
-on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the pricing editor it asserts the lock,
-hover text, tint, pill, blank figures and no rate box on those rows and no lock, tint or pill on every other row
-from 5 to 17 (each item row with a rate box), then `Price any row` and the refused paste of row 7's 100000. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`) and
-`BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`). It exits 1 on a miss.
+<pricing BOQ> --category-boq <category BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a
+blank Total and Block A quantity on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the
+pricing editor it asserts the lock, hover text, tint, pill, blank figures and no rate box on those rows and no lock,
+tint or pill on every other row from 5 to 17 (each item row with a rate box), then `Price any row` and the refused
+paste of row 7's 100000. On the category BoQ it asserts `category-locked` on rows 8 and 10 and a picker on row 7.
+DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`) and
+`BIN/boq_merged_rows_category_db.py` (`db-category.txt`). It exits 1 on a miss.
 
 ## Gotchas
 
@@ -51,6 +65,9 @@ from 5 to 17 (each item row with a rate box), then `Price any row` and the refus
 - At 390px the review screen's Description column is off-screen until the table is scrolled sideways, and the
   pricing grid is squeezed beside the Rate suggestions panel; the walk asserts at desktop width and saves 768px and
   390px screenshots.
-- A seed's formula save takes the single-editor lock as the script's user; the pricing seed frees it, or the sheet
-  opens read-only ("being priced by Administrator").
+- A seed's formula save takes the single-editor lock as the script's user; the pricing and category seeds free it, or
+  the sheet opens read-only ("being priced by Administrator").
 - The browser's own hover text does not show in a headless screenshot; the walk reads the `title` instead.
+- The parser types every merged row of the fixture as a note, which no category surface counts, so the category seed
+  retypes rows 8 and 10 on every run. The walk detects an open picker by Radix's popper wrapper
+  (`[data-radix-popper-content-wrapper]`), and its row 7 check proves that detection works.

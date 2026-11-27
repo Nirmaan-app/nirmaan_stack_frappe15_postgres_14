@@ -212,6 +212,21 @@ def _current_sheet_doc(boq, sheet_name, committed_version):
     )
 
 
+def _category_nodes(boq, sheet_doc, fields):
+    """The current committed nodes of one sheet that may hold a category: every node but a merged
+    row (spec #1773), whose merge's top row carries the item and its category. THE one node read
+    behind the blank count, the freeze stamp set and eligible_excel_rows, so the gate count, the
+    freeze summary and the surfaced blank count all leave merged rows out together. Callers still
+    filter by node_type."""
+    nodes = frappe.get_all(
+        _BOQ_NODES,
+        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
+        fields=["name", *fields],
+    )
+    merged = merged_into_row_by_node(n["name"] for n in nodes)
+    return [n for n in nodes if n["name"] not in merged]
+
+
 def blank_category_eligible_rows(boq, sheet_name, committed_version, population="eligible"):
     """Rows of the chosen POPULATION whose RESOLVED effective category is BLANK across EVERY
     discipline that classified the sheet -- using the SAME resolve_row_ladder that
@@ -249,11 +264,7 @@ def blank_category_eligible_rows(boq, sheet_name, committed_version, population=
 
     # `name` + `qty` are fetched for BOTH populations (a free column add -- no extra query); the
     # rate_editable branch is the only consumer of them (via the ONE batched child query below).
-    nodes = frappe.get_all(
-        _BOQ_NODES,
-        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-        fields=["name", "source_row_number", "node_type", "qty"],
-    )
+    nodes = _category_nodes(boq, sheet_doc, ["source_row_number", "node_type", "qty"])
     if population == "rate_editable":
         qty_bearing = _qty_bearing_node_names(nodes)   # ONE batched child query
         pop_rows = [
@@ -312,11 +323,7 @@ def resolved_category_stamp_targets(boq, sheet_name, committed_version):
     if not sheet_doc:
         return []
 
-    nodes = frappe.get_all(
-        _BOQ_NODES,
-        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-        fields=["source_row_number", "node_type"],
-    )
+    nodes = _category_nodes(boq, sheet_doc, ["source_row_number", "node_type"])
     eligible = [
         n["source_row_number"]
         for n in nodes
@@ -369,11 +376,7 @@ def eligible_excel_rows(boq, sheet_name, committed_version) -> set:
         return set()
     return {
         n["source_row_number"]
-        for n in frappe.get_all(
-            _BOQ_NODES,
-            filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-            fields=["source_row_number", "node_type"],
-        )
+        for n in _category_nodes(boq, sheet_doc, ["source_row_number", "node_type"])
         if (n.get("node_type") or "").strip() in _ELIGIBLE_NODE_TYPES
     }
 

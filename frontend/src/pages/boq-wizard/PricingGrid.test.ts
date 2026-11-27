@@ -24,6 +24,7 @@ import {
   classificationVisible,
   isMasterSetBlank,
   countMasterSetBlankRows,
+  isCategoryPickable,
   isCategoryGateOpen,
   toggleRowSelection,
   pruneSelectionToEligible,
@@ -1875,5 +1876,46 @@ describe("SLICE 2 / the pending mark", () => {
     expect(page).toContain("const label = cfg.pending_label;");
     expect(page).toContain("return m.size > 0 ? m : EMPTY_PENDING_LABEL_MAP;");
     expect(page).toContain("pendingLabelByCategory={pendingLabelByCategory}");
+  });
+});
+
+// ── Spec #1773 / #1780: a merged row takes no category ──
+describe("merged rows and the category blank rule", () => {
+  const catWithId = (effective_category_id: string): SheetCategoryRow => ({
+    excel_row: 0, rule_category_id: "", ai_category_id: "", final_category_id: "",
+    routing: "Auto-accepted", routing_reason: "", human_category_id: "",
+    effective_category_id,
+  });
+  type Row = Pick<PricedRow, "node_type" | "source_row_number" | "merged_into_row">;
+  const r = (source_row_number: number, node_type: PricedRow["node_type"], merged_into_row = 0): Row =>
+    ({ source_row_number, node_type, merged_into_row });
+
+  it("a blank merged row of an item type is not blank: its top row carries the category", () => {
+    expect(isMasterSetBlank(r(8, "Line Item", 7), undefined)).toBe(false);
+    expect(isMasterSetBlank(r(10, "Preamble", 9), catWithId(""))).toBe(false);
+  });
+
+  it("the live count leaves merged rows out, so it matches the server's gate count", () => {
+    // 7 categorised top | 8 merged into 7, blank | 9 blank top | 10 merged into 9, blank
+    const rows = [r(7, "Line Item"), r(8, "Line Item", 7), r(9, "Line Item"), r(10, "Preamble", 9)];
+    const cats = new Map([[7, catWithId("db_switchgear")]]);
+    expect(countMasterSetBlankRows(rows, cats)).toBe(1);
+  });
+
+  it("the gate opens once every non-merged row is categorised", () => {
+    const rows = [r(7, "Line Item"), r(8, "Line Item", 7)];
+    expect(countMasterSetBlankRows(rows, new Map([[7, catWithId("db_switchgear")]]))).toBe(0);
+  });
+
+  it("the category picker is locked on a merged row, even one holding a category", () => {
+    expect(isCategoryPickable(r(8, "Line Item", 7), undefined, true)).toBe(false);
+    expect(isCategoryPickable(r(8, "Line Item", 7), catWithId("db_switchgear"), true)).toBe(false);
+  });
+
+  it("the picker on other rows is unchanged: a classified row, or an eligible row once run", () => {
+    expect(isCategoryPickable(r(7, "Line Item"), catWithId("db_switchgear"), false)).toBe(true);
+    expect(isCategoryPickable(r(9, "Line Item"), undefined, true)).toBe(true);
+    expect(isCategoryPickable(r(9, "Line Item"), undefined, false)).toBe(false);
+    expect(isCategoryPickable(r(5, "Other"), undefined, true)).toBe(false);
   });
 });

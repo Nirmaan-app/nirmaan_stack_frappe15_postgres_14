@@ -578,10 +578,27 @@ export function isPriceableType(nodeType: string | null | undefined): boolean {
  * could not surface rows the widened gate now counts (Recon 6 Q8). Pure -- unit-tested.
  */
 export function isMasterSetBlank(
-  row: Pick<PricedRow, "node_type">,
+  row: Pick<PricedRow, "node_type" | "merged_into_row">,
   cat: SheetCategoryRow | undefined,
 ): boolean {
-  return isPriceableType(row.node_type) && deriveVerdictState(cat) === "unclassified";
+  // A merged row (spec #1773) takes no category, so it is never blank: the server's
+  // blank_category_eligible_rows leaves it out the same way.
+  return !isMergedRow(row) && isPriceableType(row.node_type) && deriveVerdictState(cat) === "unclassified";
+}
+
+/**
+ * May the reviewer open the category picker on this row? Never on a merged row (spec #1773, its
+ * merge's top row takes the category; the server's set_row_category refuses it). Otherwise: the
+ * row already shows a category, or it is an eligible row on a sheet classified at least once.
+ * The one rule behind the Category cell's click and its Enter key. Pure -- unit-tested.
+ */
+export function isCategoryPickable(
+  row: Pick<PricedRow, "node_type" | "merged_into_row">,
+  cat: SheetCategoryRow | undefined,
+  hasRun: boolean,
+): boolean {
+  if (isMergedRow(row)) return false;
+  return isRowEditable(cat) || (isPriceableType(row.node_type) && hasRun);
 }
 
 /**
@@ -593,7 +610,7 @@ export function isMasterSetBlank(
  * (four surfaces, ONE predicate). Pure -- unit-tested.
  */
 export function countMasterSetBlankRows(
-  rows: readonly Pick<PricedRow, "node_type" | "source_row_number">[],
+  rows: readonly Pick<PricedRow, "node_type" | "source_row_number" | "merged_into_row">[],
   categoriesByExcelRow: ReadonlyMap<number, SheetCategoryRow>,
 ): number {
   let n = 0;
@@ -3378,13 +3395,10 @@ const PricingGridRow = memo(function PricingGridRow({
         // distinctly from `isHuman` because emerald + a tick reads as "your pick", which on a
         // carried row attributes to this reviewer a decision made on another BoQ entirely.
         const isCarried = state === "carried";
-        // CL-6: eligibility (Preamble/Line Item) is the click + amber-fill axis. A non-eligible row
-        // (node_type "Other" -- notes/subtotals) is never clickable and never amber.
-        const eligible = isPriceableType(row.node_type);
-        // Clickable when the page wired the picker AND (the cell is already classified OR it is an
-        // eligible blank cell on a sheet that has been classified at least once). Nothing is
-        // clickable on a never-run sheet; a non-eligible row is never clickable.
-        const editable = !!onCategoryClick && (isRowEditable(cat) || (eligible && hasRun));
+        // Clickable when the page wired the picker AND isCategoryPickable: never on a merged row
+        // (spec #1773); else the cell is already classified OR it is an eligible (Preamble/Line
+        // Item) blank cell on a sheet classified at least once. A note/subtotal row never is.
+        const editable = !!onCategoryClick && isCategoryPickable(row, cat, hasRun);
         // Amber "needs a category" FILL (Slice G2e): IS the shared master-set-blank predicate -- an
         // ELIGIBLE row whose category cell is EMPTY (unclassified: with OR without a record, incl.
         // no-record rows). This is the SAME predicate the page's Check-Category filter uses
@@ -5520,7 +5534,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
       const r = rows[activeCell.rowIndex];
       const cat = r ? categoriesByExcelRow.get(r.source_row_number) : undefined;
       const el = cellRefs.current.get(navKey(activeCell.rowIndex, effectiveAnchorCount));
-      if (r && (isRowEditable(cat) || (isPriceableType(r.node_type) && hasRun)) && el) {
+      if (r && isCategoryPickable(r, cat, hasRun) && el) {
         e.preventDefault();
         onCategoryClick(r.source_row_number, el as HTMLElement);
         return;

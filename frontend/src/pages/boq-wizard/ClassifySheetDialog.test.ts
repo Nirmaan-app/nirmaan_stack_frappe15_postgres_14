@@ -87,6 +87,12 @@ describe("skipRollupText", () => {
       "3 note rows, 1 subtotal row skipped",
     );
   });
+
+  it("names merged rows (spec #1773) among the row kinds, before superseded and other rows", () => {
+    expect(skipRollupText({ other: 1, merged: 4, note: 2 })).toBe(
+      "2 note rows, 4 merged rows, 1 other row skipped",
+    );
+  });
 });
 
 describe("aiStatusNote", () => {
