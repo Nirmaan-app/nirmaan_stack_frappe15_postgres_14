@@ -3972,7 +3972,8 @@ class TestCopyForward(FrappeTestCase):
     def test_plan_counts(self):
         res = get_copy_forward_plan(boq_name=self.boq, sheet_name=self.sheet, from_version=1)
         self.assertEqual(res["counts"], {
-            "clean": 1, "conflict": 1, "non_match": 2, "no_rate_column": 1, "non_priceable": 1,
+            "clean": 1, "conflict": 1, "non_match": 2, "no_rate_column": 1, "merged_row": 0,
+            "non_priceable": 1,
         })
         self.assertEqual(res["current_version"], 2)
         self.assertTrue(res["current_formulas_complete"])
@@ -4229,7 +4230,8 @@ class TestCopyForwardN2Matching(FrappeTestCase):
     def test_counts_reflect_the_n2_rule(self):
         res = get_copy_forward_plan(boq_name=self.boq, sheet_name=self.SHEET, from_version=1)
         self.assertEqual(res["counts"], {
-            "clean": 3, "conflict": 0, "non_match": 2, "no_rate_column": 0, "non_priceable": 0,
+            "clean": 3, "conflict": 0, "non_match": 2, "no_rate_column": 0, "merged_row": 0,
+            "non_priceable": 0,
         })
 
     def test_the_written_description_is_the_destinations_not_the_sources(self):

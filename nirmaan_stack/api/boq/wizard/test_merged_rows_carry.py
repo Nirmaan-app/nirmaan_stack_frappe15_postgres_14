@@ -15,7 +15,11 @@ from unittest.mock import patch
 import frappe
 
 from nirmaan_stack.api.boq.wizard import commit_pipeline, committed_carry
-from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
+from nirmaan_stack.api.boq.wizard.cross_boq_carry import (
+    apply_sheet_carry,
+    get_cross_boq_carry_plan,
+)
+from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
 from nirmaan_stack.api.boq.wizard.pricing import (
     apply_copy_forward,
     get_copy_forward_plan,
@@ -23,6 +27,8 @@ from nirmaan_stack.api.boq.wizard.pricing import (
 )
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _CommittedFixture
 from nirmaan_stack.services.boq_category import persist
+from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
+from nirmaan_stack.services.boq_revision.carry import COPIED
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 _RATE_COL = "E"
@@ -157,3 +163,123 @@ class TestCopyForwardSkipsMergedRows(_CommittedFixture):
             with self.subTest(layer=key):
                 self.assertEqual(layers[key]["merged_row"], 2)
                 self.assertEqual(layers[key]["carried"], 1)
+
+
+class TestRevisionCarrySkipsMergedRows(_CommittedFixture):
+    """A revision of the fixture BoQ, parsed from the same workbook and committed.
+
+    The ORIGINAL's merged-row marks are cleared after its commit: the original stands for a BoQ
+    committed before the merged-row lock, which holds rates and layers on rows the revision's own
+    parse now finds merged. So every mark the revision has came from its own workbook."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()  # the original, committed at v1
+        original_nodes = frappe.get_all(
+            "BOQ Nodes", filters={"boq": cls.boq_name, "merged_into_row": [">", 0]}, pluck="name")
+        for name in original_nodes:
+            frappe.db.set_value("BOQ Nodes", name, "merged_into_row", 0, update_modified=False)
+        _seed_source(cls.boq_name, 1)
+        frappe.db.commit()
+
+        rev = frappe.new_doc("BOQs")
+        rev.project = cls.project
+        rev.boq_name = f"Merged Rows Revision {frappe.generate_hash(length=6)}"
+        rev.tax_treatment = "Pre-tax"
+        rev.origin = "revision"
+        rev.source_boq = cls.boq_name
+        rev.source_file_url = str(fx.FIXTURE_PATH)
+        rev.append("sheet_drafts", {
+            "sheet_name": fx.SHEET_NAME, "sheet_order": 1, "source_sheet_name": fx.SHEET_NAME,
+            "wizard_status": "Config Done", "sheet_config": json.dumps(fx.SHEET_CONFIG),
+        })
+        rev.insert(set_name=fixture_boq_name("MERGED_REV"), ignore_permissions=True)
+        cls.rev = rev.name
+        frappe.db.commit()
+        _run_parse_worker(cls.rev)
+        cls.review_rows = {
+            r.source_row_number: r for r in frappe.get_all(
+                "BoQ Review Row", filters={"boq": cls.rev, "sheet_name": fx.SHEET_NAME},
+                fields=["source_row_number", "merged_into_row", "revision_carry_status"])}
+        draft = frappe.get_all("BoQ Sheet Draft", filters={"parent": cls.rev}, pluck="name")[0]
+        frappe.db.set_value("BoQ Sheet Draft", draft, "wizard_status", "Finalized")
+        frappe.db.commit()
+        _commit(cls.rev)
+        _formula_complete(cls.rev, 1)
+        sheet = frappe.db.get_value("BoQ Sheet", {"boq": cls.rev, "is_current": 1}, "name")
+        frappe.db.set_value("BoQ Sheet", sheet, "bcs_enabled", 1)
+        frappe.db.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        frappe.db.delete("BoQ Review Row", {"boq": cls.rev})
+        purge_boq(cls.rev)
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def setUp(self):
+        for doctype in (_PRICING, _REMARK, _COLOR, _DISMISSAL, _BCS, _ROW_CATEGORY):
+            frappe.db.delete(doctype, {"boq": self.rev})
+        frappe.db.delete("BoQ Sheet Pricing Lock", {"boq": self.rev})
+        frappe.db.commit()
+
+    def _plan_sheet(self):
+        return get_cross_boq_carry_plan(dest_boq=self.rev)["sheets"][0]
+
+    def _apply(self, layers=None):
+        return apply_sheet_carry(
+            dest_boq=self.rev, sheet_name=fx.SHEET_NAME,
+            decisions=json.dumps([
+                {"dest_excel_row": row, "area": None, "rate_kind": "combined_rate"}
+                for row in _PRICED_ROWS]),
+            layers=json.dumps(layers) if layers else None,
+        )
+
+    def test_the_review_carry_leaves_the_revisions_own_merged_marks(self):
+        marks = {n: r.merged_into_row for n, r in self.review_rows.items() if r.merged_into_row}
+        self.assertEqual(marks, fx.MERGED_ROWS)
+        copied = {n for n, r in self.review_rows.items() if r.revision_carry_status == COPIED}
+        self.assertTrue(set(fx.MERGED_ROWS) <= copied,
+                        "the carry wrote on every merged row, so the kept mark proves something")
+
+    def test_the_committed_revision_marks_its_merged_rows(self):
+        nodes = frappe.get_all("BOQ Nodes", filters={"boq": self.rev, "merged_into_row": [">", 0]},
+                               fields=["source_row_number", "merged_into_row"])
+        self.assertEqual({n.source_row_number: n.merged_into_row for n in nodes}, fx.MERGED_ROWS)
+
+    def test_the_plan_reports_each_merged_row_as_a_merged_row_skip(self):
+        sheet = self._plan_sheet()
+        skips = {r["dest_excel_row"]: r["skip_reason"] for r in sheet["plan"] if r["outcome"] == 1}
+        self.assertEqual(skips, {row: "merged_row" for row in _MERGED})
+        self.assertEqual(sheet["counts"]["merged_row"], len(_MERGED))
+        for key in committed_carry.LAYER_KEYS:
+            with self.subTest(layer=key):
+                self.assertEqual(sheet["layers"][key]["merged_row"], 2)
+
+    def test_apply_writes_nothing_on_a_merged_row_and_counts_each_skip(self):
+        res = self._apply(_ALL_LAYERS)
+        self.assertEqual(res["skipped"]["merged_row"], len(_MERGED))
+        self.assertEqual(_dest_rows(_PRICING, self.rev, 1), [6] + _TOPS)
+        for key, doctype in (("categories", _ROW_CATEGORY), ("remarks", _REMARK),
+                             ("colors", _COLOR), ("remark_dismissals", _DISMISSAL),
+                             ("bcs_costs", _BCS)):
+            with self.subTest(layer=key):
+                self.assertEqual(res["layers"][key]["merged_row"], 2)
+                self.assertEqual(_dest_rows(doctype, self.rev, 1), [7])
+
+    def test_an_unmatched_merged_row_never_needs_a_new_value(self):
+        """Row 8 loses its twin (the original's text differs) and, as a merged row that kept its
+        own Sl No would, is a Line Item: priceable by type, yet its rate lives on row 7."""
+        original_8 = frappe.db.get_value(
+            "BOQ Nodes", {"boq": self.boq_name, "source_row_number": 8}, ["name", "description"])
+        revision_8 = frappe.db.get_value(
+            "BOQ Nodes", {"boq": self.rev, "source_row_number": 8}, ["name", "node_type"])
+        try:
+            frappe.db.set_value("BOQ Nodes", original_8[0], "description", "a different item")
+            frappe.db.set_value("BOQ Nodes", revision_8[0], "node_type", "Line Item")
+            self.assertEqual(self._plan_sheet()["needs_new_value_count"], 0)
+        finally:
+            frappe.db.set_value("BOQ Nodes", original_8[0], "description", original_8[1])
+            frappe.db.set_value("BOQ Nodes", revision_8[0], "node_type", revision_8[1])
+            frappe.db.commit()

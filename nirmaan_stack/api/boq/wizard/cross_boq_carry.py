@@ -89,6 +89,7 @@ from nirmaan_stack.api.boq.wizard.review_screen import (
     get_committed_rows,
     get_committed_rows_at_version,
 )
+from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 
 _BOQ_SHEET = "BoQ Sheet"
 _NODE = "BOQ Nodes"
@@ -99,8 +100,18 @@ _NODE = "BOQ Nodes"
 # "ambiguous" was RETIRED by Amendment B (the match no longer has an ambiguity class) and DROPPED
 # in W5 together with `boqTypes.ts` + the `CrossBoqCarryDialog` fixtures -- both sides at once,
 # because removing it backend-only would leave the frontend summing an `undefined`.
-_PLAN_SKIP_REASONS = ("removed", "no_rate_column", "non_priceable")
+_PLAN_SKIP_REASONS = ("removed", "no_rate_column", "merged_row", "non_priceable")
 _APPLY_SKIP_REASONS = _PLAN_SKIP_REASONS + ("invalid",)
+
+
+#: The revision's wording for each skip the shared rate resolver returns. A reason missing here
+#: raises KeyError rather than letting the row fall through to a write with no target column.
+_RESOLVER_SKIP_TEXT = {
+    "no_rate_column": "This rate column does not exist in the revision -- not carried.",
+    "merged_row": ("This row is merged with the row above it in the revision, which carries its "
+                   "rate -- not carried."),
+    "non_priceable": "This row is not priceable in the revision -- not carried.",
+}
 
 
 def _zero_apply_skips() -> dict:
@@ -196,7 +207,7 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
       {source_excel_row, dest_excel_row, description, dest_description, source_rate, area,
        rate_kind, source_boq, source_version,
        outcome: 1|2|3,          # 1 HARD SKIP / 2 clean copy / 3 conflict
-       skip_reason,             # outcome 1 only: removed|no_rate_column|non_priceable
+       skip_reason,             # outcome 1 only: removed|no_rate_column|merged_row|non_priceable
        match_pass,              # AMENDMENT G: 'position' | 'serial' | None when unmatched
        target_col_letter,       # the RE-RESOLVED dest rate column (null on a skip)
        current_rate, reason}
@@ -311,14 +322,9 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
             rate_index, dest_filled, ctx.dest_boq, ctx.dest_sheet_name, dest_excel_row,
             ctx.dest_version, area, rate_kind,
         )
-        if skip_reason == "no_rate_column":
-            row["skip_reason"] = "no_rate_column"
-            row["reason"] = "This rate column does not exist in the revision -- not carried."
-            plan.append(row)
-            continue
-        if skip_reason == "non_priceable":
-            row["skip_reason"] = "non_priceable"
-            row["reason"] = "This row is not priceable in the revision -- not carried."
+        if skip_reason:
+            row["skip_reason"] = skip_reason
+            row["reason"] = _RESOLVER_SKIP_TEXT[skip_reason]  # KeyError on a reason with no text
             plan.append(row)
             continue
         row["target_col_letter"] = target_col
@@ -332,7 +338,7 @@ def _classify_carry(ctx: _SheetCarry, match) -> list:
 
 
 def _plan_counts(plan) -> dict:
-    """Roll a plan up into the count summary the dialog reads (clean + conflict + the 4 plan skips;
+    """Roll a plan up into the count summary the dialog reads (clean + conflict + each plan skip;
     `invalid` is apply-time only, so it is absent here)."""
     counts = {"clean": 0, "conflict": 0, **{reason: 0 for reason in _PLAN_SKIP_REASONS}}
     for r in plan:
@@ -386,6 +392,8 @@ def _count_new_priceable_rows(ctx: _SheetCarry, match) -> int:
     Amendment B: "unmatched" replaces the old D6 `NEW` outcome. It is a strictly wider set (a dest
     row that moved or was reworded is now unmatched rather than paired), which is correct for this
     figure -- such a row genuinely has no carried rate and does need a value typed.
+
+    A merged row (spec #1773) is never counted: its rate lives on its top row, so it needs none.
     """
     new_rows = list(match.unmatched_revised())
     if not new_rows:
@@ -395,10 +403,10 @@ def _count_new_priceable_rows(ctx: _SheetCarry, match) -> int:
         filters={"boq": ctx.dest_boq, "sheet": ctx.dest_sheet_docname, "is_current": 1},
         fields=["source_row_number", "node_type", "qty", "name"],
     )
+    merged = merged_into_row_by_node(n.name for n in nodes)
     priceable_by_row = {
-        n.source_row_number: pricing._node_priceable_without_override(
-            n.node_type, n.name, n.qty
-        )
+        n.source_row_number: n.name not in merged
+        and pricing._node_priceable_without_override(n.node_type, n.name, n.qty)
         for n in nodes
     }
     return sum(1 for r in new_rows if priceable_by_row.get(r))

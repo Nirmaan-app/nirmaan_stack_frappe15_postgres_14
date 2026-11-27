@@ -2870,6 +2870,16 @@ _SCALAR_FIELD_TO_RATEKIND = {v: k for k, v in _SCALAR_RATEKIND_TO_FIELD.items()}
 # reason); 2 = clean copy (dest empty); 3 = conflict (dest already filled -> user picks per row).
 _CF_SKIP, _CF_CLEAN, _CF_CONFLICT = 1, 2, 3
 
+#: Copy-forward's wording for each skip `_resolve_rate_carry_target` returns (the revision carry
+#: keeps its own, `cross_boq_carry._RESOLVER_SKIP_TEXT`). A reason missing here raises KeyError
+#: rather than letting the row fall through to a write with no target column.
+_CF_RESOLVER_SKIP_TEXT = {
+    "no_rate_column": "This rate column no longer exists in the current version -- not copied.",
+    "merged_row": ("This row is merged with the row above it in the current version, which "
+                   "carries its rate -- not copied."),
+    "non_priceable": "This row is no longer priceable in the current version -- not copied.",
+}
+
 
 def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_row,
                                committed_version, area, rate_kind):
@@ -3207,18 +3217,9 @@ def _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version
         target_col, skip_reason, dest = _resolve_rate_carry_target(
             rate_index, cur_filled, boq_name, sheet_name, excel_row, current_version, area, rate_kind
         )
-        if skip_reason == "no_rate_column":
-            row["skip_reason"] = "no_rate_column"
-            row["reason"] = "This rate column no longer exists in the current version -- not copied."
-            plan.append(row); continue
-        if skip_reason == "merged_row":
-            row["skip_reason"] = "merged_row"
-            row["reason"] = ("This row is merged with the row above it in the current version, "
-                             "which carries its rate -- not copied.")
-            plan.append(row); continue
-        if skip_reason == "non_priceable":
-            row["skip_reason"] = "non_priceable"
-            row["reason"] = "This row is no longer priceable in the current version -- not copied."
+        if skip_reason:
+            row["skip_reason"] = skip_reason
+            row["reason"] = _CF_RESOLVER_SKIP_TEXT[skip_reason]  # KeyError on a reason with no text
             plan.append(row); continue
         row["target_col_letter"] = target_col
         if dest is not None:
