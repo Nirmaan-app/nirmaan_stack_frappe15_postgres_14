@@ -11,6 +11,8 @@
 Review screen: sidebar "Projects" -> search the project -> its BoQ tab -> "Edit BoQ" on "Merged rows walk" -> Review.
 Each merged row of the fixture (8 -> 7, 10 -> 9, 11 -> 9, 16 -> 15) must show "Merged into row N" and a blank
 quantity, and its top row its real quantity. The env DB's BoQ Review Rows must hold the same merged_into_row.
+Each merged row is a Note under its top row with no expand caret, every other row keeps its caret (#1788), and the
+Change row type confirm on rows 9 and 7 names their merged rows (none on row 6); each confirm is cancelled.
 
 Pricing editor: the same project's BoQ tab -> "Edit BoQ" on "Merged rows pricing walk" -> "Tendering". Each merged
 row must show the lock (with the hover text "Merged with row N in the client's file. Price it on row N."), the grey
@@ -170,6 +172,32 @@ with session(a.task, a.user, a.password) as (page, out):
     page.get_by_role("button", name="Hide row detail").first.wait_for(timeout=10_000)
     save(page, out, "04b-review-top-row-detail")
     page.get_by_role("button", name="Hide row detail").first.click()
+
+    # #1788 (owner, 2026-11-27): the "Change row type" confirm on a top row names the merged rows
+    # that stay under it; a row with no merged children shows no such line. Cancel writes nothing.
+    def change_type_confirm(excel_row: int, shot: str | None = None) -> str | None:
+        grid.row(excel_row, row_ix)[1][0].get_by_role("button", name="Show row detail").click()
+        page.get_by_role("button", name="Change ▾").first.click()
+        page.get_by_role("menuitem").filter(has_not_text="Line Item").first.click()
+        dialog = page.get_by_role("alertdialog")
+        dialog.wait_for(timeout=10_000)
+        line = dialog.get_by_test_id("merged-children-stay")
+        text = line.inner_text().strip() if line.count() else None
+        if shot:
+            save(page, out, f"{shot}-desktop")
+            page.set_viewport_size({"width": 390, "height": 844})
+            save(page, out, f"{shot}-390")
+            page.set_viewport_size({"width": 1920, "height": 1080})
+        dialog.get_by_role("button", name="Cancel").click()
+        dialog.wait_for(state="hidden", timeout=10_000)
+        page.get_by_role("button", name="Hide row detail").first.click()
+        return text
+
+    want = {9: "Rows 10 and 11 are merged into this row and stay under it.",
+            7: "Row 8 is merged into this row and stays under it.", 6: None}
+    for row_no, line in want.items():
+        got = change_type_confirm(row_no, "04c-change-type-row-9" if row_no == 9 else None)
+        check(got == line, f"review: row {row_no}'s Change row type confirm line is {line!r} (got {got!r})")
 
     page.get_by_text("Merged into row 9").first.hover()
     save(page, out, "05-review-hover")

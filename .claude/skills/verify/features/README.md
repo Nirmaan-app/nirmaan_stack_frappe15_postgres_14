@@ -159,4 +159,6 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber
   and opens no picker, so it never needs a category (#1780); and no BCS cost, remark, colour, Looks OK or
-  document-vs-formula input on one, by any path (#1781). Walked by `BIN/walk_boq_merged_rows.py`.
+  document-vs-formula input on one, by any path (#1781); on the review screen it is a Note under its top row
+  with no expand caret, and the top row's `Change row type` confirm names the merged rows that stay (#1788).
+  Walked by `BIN/walk_boq_merged_rows.py`.
