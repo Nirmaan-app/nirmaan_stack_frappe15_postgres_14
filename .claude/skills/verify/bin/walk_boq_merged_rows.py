@@ -41,6 +41,9 @@ from drive import save, session, sidebar
 MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
 TOP_QTY = {7: "1", 9: "3", 15: "6"}
 PRICING_BOQ_TITLE = "Merged rows pricing walk"
+# The paste / fill summary for one cell skipped on a merged row (#1781), and the seed's pre-#1781 note on row 8.
+MERGED_SKIP_MSG = "Wrote 0 cells; skipped 1 on merged rows."
+OLD_NOTE = "Old note from before the merge rule"
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 
 ap = argparse.ArgumentParser()
@@ -222,8 +225,8 @@ with session(a.task, a.user, a.password) as (page, out):
         page.keyboard.press("Control+v")
         page.wait_for_timeout(2500)
         save(page, out, "10-paste-refused")
-        check(page.get_by_text("Wrote 0 cells; skipped 1 on merged rows.").count() > 0,
-              "pricing: the paste onto row 8 says 'Wrote 0 cells; skipped 1 on merged rows.'")
+        check(page.get_by_text(MERGED_SKIP_MSG).count() > 0,
+              f"pricing: the paste onto row 8 says {MERGED_SKIP_MSG!r}")
         target = rate_cell(8)
         got = target.inner_text().strip() if target else None
         check(got == "", f"pricing: after the paste, row 8's rate is still blank (got {got!r})")
@@ -239,8 +242,20 @@ with session(a.task, a.user, a.password) as (page, out):
     def cells_of(row_no: int):
         return grid.row(row_no, p_row_ix)[1]
 
-    def clipboard_msg(text: str) -> bool:
-        return page.get_by_text(text).count() > 0
+    def gesture_said(text: str) -> bool:
+        """Did the gesture just made put `text` in the clipboard message? Call clear_msg() before the gesture."""
+        try:
+            page.get_by_text(text).first.wait_for(timeout=5_000)
+            return True
+        except Exception:
+            return False
+
+    def clear_msg() -> None:
+        """Close the clipboard message, so the next check reads only the next gesture's message."""
+        bar = page.get_by_text(re.compile(r"^(Wrote|Cut) \d+ cell"))
+        if bar.count():
+            bar.first.locator("xpath=..").get_by_role("button").first.click()
+            bar.first.wait_for(state="hidden", timeout=5_000)
 
     for row_no in range(5, 18):
         cells = cells_of(row_no)
@@ -259,9 +274,14 @@ with session(a.task, a.user, a.password) as (page, out):
         elif row_no == 5 or row_no in item_rows:
             check(cost_boxes == 1, f"bcs: row {row_no} (not merged) keeps its BCS Cost box")
             check(remark_buttons == 1, f"remark: row {row_no} (not merged) keeps its remark editor")
-    old_note = cells_of(8)[remark_ix].inner_text().strip() if cells_of(8) else None
-    check(old_note == "Old note from before the merge rule",
-          f"remark: merged row 8 shows its old note as plain text (got {old_note!r})")
+    row8 = cells_of(8)
+    old_note = row8[remark_ix].inner_text().strip() if row8 else None
+    check(old_note == OLD_NOTE, f"remark: merged row 8 shows its old note as plain text (got {old_note!r})")
+    # The chooser's positive control: row 14 (Rate and Amount merged ACROSS, so not a merged row) has a document
+    # figure that differs from the formula's, so its Amount cell carries the chooser.
+    row14 = cells_of(14)
+    check(bool(row14) and row14[amount_ix].get_by_role("button").count() >= 1,
+          "document-vs-formula: row 14 (not merged) shows the chooser in its Amount cell")
 
     # Colour: hovering a top row's Amount cell shows the picker; a merged row's never does.
     for row_no, want in ((7, 1), (8, 0), (10, 0)):
@@ -286,26 +306,49 @@ with session(a.task, a.user, a.password) as (page, out):
     save(page, out, "14-top-row-cost-and-remark")
 
     # Paste row 7's cost onto row 8's cost cell: refused.
+    clear_msg()
     cells_of(7)[bcs_ix].get_by_role("textbox").click()
     page.keyboard.press("Control+c")
     cells_of(8)[bcs_ix].click()
     page.keyboard.press("Control+v")
     page.wait_for_timeout(2000)
-    check(clipboard_msg("Wrote 0 cells; skipped 1 on merged rows."),
-          "bcs: pasting row 7's cost onto row 8 says 'Wrote 0 cells; skipped 1 on merged rows.'")
+    check(gesture_said(MERGED_SKIP_MSG), f"bcs: pasting row 7's cost onto row 8 says {MERGED_SKIP_MSG!r}")
     save(page, out, "15-cost-paste-refused")
 
+    # Cut on row 8's cost cell: the menu offers no Cut there (it does on row 7), and Ctrl+X clears nothing.
+    clear_msg()
+    menu_cut = page.get_by_role("menuitem", name=re.compile(r"^Cut"))
+    for row_no, enabled in ((7, True), (8, False)):
+        cells_of(row_no)[bcs_ix].click(button="right", position={"x": 3, "y": 3})
+        menu_cut.wait_for(timeout=5_000)
+        got = menu_cut.get_attribute("aria-disabled") != "true"
+        check(got == enabled, f"bcs: the menu's Cut is {'enabled' if enabled else 'disabled'} on row {row_no}'s cost cell")
+        if row_no == 8:
+            save(page, out, "15b-menu-on-merged-cost")
+        page.keyboard.press("Escape")
+        menu_cut.wait_for(state="hidden", timeout=5_000)
+    cells_of(8)[bcs_ix].click(position={"x": 3, "y": 3})
+    page.keyboard.press("Control+x")
+    check(gesture_said("Cut 0 cells; skipped 1 (not writable)."),
+          "bcs: Ctrl+X on row 8's cost cell says 'Cut 0 cells; skipped 1 (not writable).'")
+
     # Fill row 7's cost down over rows 7-8 (row 7's box, Escape, Shift+ArrowDown, Ctrl+D): row 8 is skipped.
+    clear_msg()
     cells_of(7)[bcs_ix].get_by_role("textbox").click()
     page.keyboard.press("Escape")
     page.keyboard.press("Shift+ArrowDown")
     page.keyboard.press("Control+d")
     page.wait_for_timeout(2000)
-    check(clipboard_msg("Wrote 0 cells; skipped 1 on merged rows."),
-          "bcs: filling row 7's cost down onto row 8 says 'Wrote 0 cells; skipped 1 on merged rows.'")
+    check(gesture_said(MERGED_SKIP_MSG), f"bcs: filling row 7's cost down onto row 8 says {MERGED_SKIP_MSG!r}")
     save(page, out, "16-cost-fill-refused")
 
-    # Paste row 7's remark onto row 8's remark cell: refused.
+    # Paste row 7's remark onto row 8's remark cell: refused. The menu offers no Cut on row 8's remark either.
+    clear_msg()
+    cells_of(8)[remark_ix].click(button="right", position={"x": 3, "y": 3})
+    menu_cut.wait_for(timeout=5_000)
+    check(menu_cut.get_attribute("aria-disabled") == "true", "remark: the menu's Cut is disabled on row 8's remark")
+    page.keyboard.press("Escape")
+    menu_cut.wait_for(state="hidden", timeout=5_000)
     cells_of(7)[remark_ix].click(position={"x": 3, "y": 3})
     page.keyboard.press("Escape")
     page.keyboard.press("Control+c")
@@ -313,8 +356,7 @@ with session(a.task, a.user, a.password) as (page, out):
     page.keyboard.press("Escape")
     page.keyboard.press("Control+v")
     page.wait_for_timeout(2000)
-    check(clipboard_msg("Wrote 0 cells; skipped 1 on merged rows."),
-          "remark: pasting row 7's remark onto row 8 says 'Wrote 0 cells; skipped 1 on merged rows.'")
+    check(gesture_said(MERGED_SKIP_MSG), f"remark: pasting row 7's remark onto row 8 says {MERGED_SKIP_MSG!r}")
     save(page, out, "17-remark-paste-refused")
 
     # The review list: row 8's entry says "Merged row" in place of Looks OK; row 7's keeps Looks OK.
@@ -327,8 +369,8 @@ with session(a.task, a.user, a.password) as (page, out):
           "review list: row 8's entry shows 'Merged row'")
     check(label.count() == 1 and label.get_attribute("title") == input_lock_text(7),
           f"review list: row 8's 'Merged row' hover text is {input_lock_text(7)!r}")
-    check(entry8.get_by_role("button", name=re.compile("Looks OK|Restore")).count() == 0,
-          "review list: row 8's entry has no Looks OK or Restore")
+    check(entry8.get_by_role("button", name=re.compile("Looks OK")).count() == 0,
+          "review list: row 8's entry has no Looks OK")
     check(entry7.get_by_role("button", name=re.compile("Looks OK")).count() == 1,
           "review list: row 7's entry keeps Looks OK")
     save(page, out, "18-review-list")
@@ -340,7 +382,7 @@ with session(a.task, a.user, a.password) as (page, out):
     check(all(v == [] for v in on_merged.values()),
           f"DB holds no BCS cost, colour, dismissal or choice on a merged row (got {on_merged})")
     remarks = {r[0]: r[1] for r in json_line(db, "REMARKS")}
-    check(remarks.get(8) == "Old note from before the merge rule" and not any(r in remarks for r in (10, 11, 16)),
+    check(remarks.get(8) == OLD_NOTE and not any(r in remarks for r in (10, 11, 16)),
           f"DB: merged row 8 keeps only its seeded remark and no other merged row has one (got {remarks})")
     check(remarks.get(7) == NOTE, f"DB: top row 7's remark is {NOTE!r} (got {remarks.get(7)!r})")
     bcs7 = [r[1] for r in json_line(db, "BCS") if r[0] == 7]

@@ -35,13 +35,18 @@ row (`TestMergedRowInputsRefused` in the same test module).
   merged row.
 - `inputs-bcs` a merged row has no BCS Cost box and its hover text names the top row; the Preamble and every item row
   keep theirs. Row 7 takes a cost; pasting it onto row 8, or filling it down over rows 7-8, writes nothing
-  (`Wrote 0 cells; skipped 1 on merged rows.`), and the DB holds no BoQ Row BCS Rate on a merged row.
+  (`Wrote 0 cells; skipped 1 on merged rows.`). The right-click menu's Cut is disabled on row 8's cost cell (enabled
+  on row 7's), and Ctrl+X there says `Cut 0 cells; skipped 1 (not writable).`. The DB holds no BoQ Row BCS Rate on a
+  merged row.
 - `inputs-remark` a merged row has no remark editor; row 8's old note shows as plain text. Row 7 takes a remark through
-  its editor; pasting it onto row 8 writes nothing, and row 8's stored remark is unchanged.
-- `inputs-colour` hovering a top row's Amount cell shows the colour picker; a merged row's never does.
-- `inputs-choice` a merged row's Amount cell has no document-vs-formula chooser.
-- `inputs-review-list` row 8's review entry shows `Merged row` with the hover text and no Looks OK or Restore; row 7's
-  keeps Looks OK. The DB holds no colour, dismissal or choice on a merged row.
+  its editor; pasting it onto row 8 writes nothing, the menu's Cut is disabled on row 8's remark, and row 8's stored
+  remark is unchanged.
+- `inputs-colour` hovering a top row's Amount cell shows the colour picker; a merged row's never does. The whole-row
+  apply lives inside that picker, so it is gone with it.
+- `inputs-choice` row 14 (Rate and Amount merged across one row, so not a merged row) shows the document-vs-formula
+  chooser in its Amount cell; a merged row's Amount cell has none.
+- `inputs-review-list` row 8's review entry shows `Merged row` with the hover text and no Looks OK; row 7's keeps
+  Looks OK. The DB holds no colour, dismissal or choice on a merged row.
 
 ## How to get to it (user POV)
 
@@ -75,8 +80,14 @@ which also lists the current BCS, remark, colour, dismissal and choice records).
 - A seed's formula save takes the single-editor lock as the script's user; the pricing seed frees it, or the sheet
   opens read-only ("being priced by Administrator").
 - The browser's own hover text does not show in a headless screenshot; the walk reads the `title` instead.
-- Undo/redo onto a merged row cannot be driven from the screen: no write ever lands on one, so no history entry
-  points at one. The replay gate (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest, not this walk.
+- Not walked, with the reason:
+  - Undo/redo onto a merged row: no write ever lands on one, so no history entry points at one. The replay gate
+    (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest.
+  - Restore on a merged row's review entry: Restore shows only on a dismissed entry, and a merged row can no longer
+    be dismissed. The same branch that withholds Looks OK withholds it.
+  - The server refusals: the screen never lets a save reach them; `TestMergedRowInputsRefused` proves them.
+- The clipboard message clears itself after 4 s, and the paste and fill checks expect the same text: the walk closes
+  the message before each gesture so a check can never read the previous one.
 - The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
   disabled, so a fixed text would stall a rerun.
 - Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged

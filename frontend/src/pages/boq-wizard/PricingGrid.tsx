@@ -5519,9 +5519,10 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     // but only when editable (onSaveRemark present). A read-only remarks cell has nothing
     // to open, so Enter falls through to the generic Enter->down below (matching every other
     // read-only cell). preventDefault stops the cell's native button/Enter side effects.
+    const activeRow = rows[activeCell.rowIndex];
     if (
       activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark &&
-      rows[activeCell.rowIndex] && !isMergedRow(rows[activeCell.rowIndex])
+      activeRow && !isMergedRow(activeRow)
     ) {
       e.preventDefault();
       // V2: open by the row's DURABLE excel row (the active cell is a mounted array index -> resolve).
