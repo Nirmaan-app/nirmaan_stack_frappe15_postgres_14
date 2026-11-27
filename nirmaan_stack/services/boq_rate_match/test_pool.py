@@ -135,10 +135,10 @@ class TestPoolRules(FrappeTestCase):
 
     # ---- rate-editable only ----
     def test_rate_editable_and_priced(self):
-        self.assertTrue(P.rate_editable("Line Item", "N1", set()))
-        self.assertTrue(P.rate_editable(" Preamble ", "N2", {"N2"}))
-        self.assertFalse(P.rate_editable("Preamble", "N3", {"N2"}))
-        self.assertFalse(P.rate_editable("Heading", "N4", {"N4"}))
+        self.assertTrue(P.rate_editable("Line Item", "N1", set(), {}))
+        self.assertTrue(P.rate_editable(" Preamble ", "N2", {"N2"}, {}))
+        self.assertFalse(P.rate_editable("Preamble", "N3", {"N2"}, {}))
+        self.assertFalse(P.rate_editable("Heading", "N4", {"N4"}, {}))
         self.assertTrue(P.is_priced({"supply_rate": 10}))
         self.assertFalse(P.is_priced({"supply_rate": 0, "install_rate": None}))
 

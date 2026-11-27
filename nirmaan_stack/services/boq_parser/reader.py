@@ -98,23 +98,29 @@ def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
     return row
 
 
-def is_merged_row_cell(col_letter: str, row: int, top_row: int, merge_role_columns, first_data_row: int) -> bool:
+def is_merged_row_cell(col_letter: str, row: int, top_row: int, merge_role_columns, data_start: int) -> bool:
     """THE merged-row test (spec #1773): a cell of `row` covered by a merge whose top-left is on `top_row` makes
     `row` a merged row of `top_row` when its column is one of the unit / qty / rate / amount columns and the
     merge runs down from the data (its top at or below the first data row, the cell below its top)."""
-    return col_letter in merge_role_columns and first_data_row <= top_row < row
+    return col_letter in merge_role_columns and data_start <= top_row < row
 
 
-def merged_row_cells(merged_ranges, merge_role_columns, first_data_row: int) -> dict[int, dict[str, int]]:
+def merged_row_top(tops) -> int | None:
+    """A merged row's top row, from the tops of the merges over its cells: the uppermost (smallest row number)
+    wins. None when there are none."""
+    return min(tops, default=None)
+
+
+def merged_row_cells(merged_ranges, merge_role_columns, data_start: int) -> dict[int, dict[str, int]]:
     """{merged row: {column letter: its merge's top row}} for each cell of the sheet's merged ranges that makes a
-    merged row (`is_merged_row_cell`), read off the ranges alone, no cell values. A row's top row is the lowest
-    of its columns' tops, as `iter_rows` reports it."""
+    merged row (`is_merged_row_cell`), read off the ranges alone, no cell values. A row's top row is
+    `merged_row_top` of its columns' tops, as `iter_rows` reports it."""
     cells: dict[int, dict[str, int]] = {}
     for rng in merged_ranges:
         for c in range(rng.min_col, rng.max_col + 1):
             col = get_column_letter(c)
             for r in range(rng.min_row + 1, rng.max_row + 1):
-                if is_merged_row_cell(col, r, rng.min_row, merge_role_columns, first_data_row):
+                if is_merged_row_cell(col, r, rng.min_row, merge_role_columns, data_start):
                     cells.setdefault(r, {})[col] = rng.min_row
     return cells
 
@@ -269,7 +275,7 @@ class BoqReader:
         end_row: int | None = None,
         text_role_columns: set[str] | None = None,
         merge_role_columns: set[str] | None = None,
-        first_data_row: int = 1,
+        data_start: int = 1,
     ) -> Iterator[RawRow]:
         """
         Yield one RawRow per row, lazy.
@@ -289,8 +295,8 @@ class BoqReader:
 
         merge_role_columns: optional set of the unit / qty / rate / amount column letters. A
         covered cell in one of them that sits below the top of a vertical merged range whose top
-        is at or below first_data_row is blanked, and its row's merged_into_row becomes the
-        range's top row (see MERGED_ROW_BLANK_ENABLED). Pass None (default) for unchanged behavior.
+        is at or below data_start (the first data row) is blanked, and its row's merged_into_row
+        becomes `merged_row_top` of those ranges' tops (see MERGED_ROW_BLANK_ENABLED). Pass None (default) for unchanged behavior.
         """
         ws_val = self._wb_values[sheet_name]
         ws_fml = self._wb_formulas[sheet_name]
@@ -397,13 +403,12 @@ class BoqReader:
                     MERGED_ROW_BLANK_ENABLED
                     and merge_role_columns is not None
                     and covered is not None
-                    and is_merged_row_cell(col_letter, row_num, origin_row, merge_role_columns, first_data_row)
+                    and is_merged_row_cell(col_letter, row_num, origin_row, merge_role_columns, data_start)
                 ):
                     computed_value = None
                     formula_text = None
                     is_formula = False
-                    if merged_into_row is None or origin_row < merged_into_row:
-                        merged_into_row = origin_row
+                    merged_into_row = merged_row_top(t for t in (merged_into_row, origin_row) if t is not None)
 
                 # Formatting — always the covered cell's own, never inherited from origin.
                 font_bold = bool(cell_val.font and cell_val.font.bold)

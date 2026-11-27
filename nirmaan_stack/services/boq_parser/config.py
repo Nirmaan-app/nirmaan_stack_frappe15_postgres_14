@@ -20,6 +20,17 @@ _AREA_COMPATIBLE_ROLES = {
     "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
 }
 
+# Column roles a vertical merge over which makes a merged row (spec #1773): unit, qty (single or
+# per area), rate (combined, supply, install or per area) and amount (total, supply, install or
+# per area). Every other role -- sl_no, description and the notes family -- is not one.
+MERGE_ROLE_ROLES: frozenset[str] = frozenset({
+    "unit", "qty", "qty_total",
+    "rate_supply", "rate_install", "rate_combined",
+    "amount_supply", "amount_install", "amount_total",
+    "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
+    "amount_supply_by_area", "amount_install_by_area", "amount_total_by_area",
+})
+
 # Roles that may appear on at most one column per sheet. "description" is
 # deliberately NOT a singleton (MC-1): a sheet may map the description role on
 # multiple columns, which the classifier joins in Excel column order with the

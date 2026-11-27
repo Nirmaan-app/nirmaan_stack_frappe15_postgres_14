@@ -41,6 +41,7 @@ import json
 
 import frappe
 
+from nirmaan_stack.api.boq.wizard import row_renumber
 from nirmaan_stack.api.boq.wizard.review_screen import resolve_effective
 
 
@@ -385,11 +386,13 @@ def set_as_master_template(seed_boq=None, template_name=None):
         # A merged row whose top row the seed excluded has no top row in the template, so it
         # becomes an ordinary row (spec #1773; owner 2026-11-27: a removed top row clears its
         # merged rows' marks). Kept, the mark would name whatever row later takes that Excel row.
-        kept_excel_rows = {rr.get("source_row_number") for rr in review_rows}
+        cleared = row_renumber.remap_merge_marks(
+            [(rr.name, rr.source_row_number, rr.merged_into_row) for rr in review_rows],
+            {rr.name: rr.source_row_number for rr in review_rows},
+        )
         for rr in review_rows:
             row = _build_template_row(rr, sheet_name)
-            if row["merged_into_row"] not in kept_excel_rows:
-                row["merged_into_row"] = 0
+            row["merged_into_row"] = cleared.get(rr.name, row["merged_into_row"])
             all_rows.append(row)
 
     # --- Write the master IN PLACE (reuse the existing docname) or create it fresh. ---

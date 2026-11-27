@@ -32,23 +32,13 @@ from nirmaan_stack.services.boq_parser.hierarchy import (
     resolve_hierarchy,
 )
 from nirmaan_stack.services.boq_parser.multi_area_detection import MultiAreaPattern, detect_multi_area_pattern
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
 from nirmaan_stack.services.boq_parser.reader import BoqReader, first_data_row
 
 # Column roles whose values are text visible to the user — numeric cell values
 # in these columns should be formatted as the author saw them on screen (Bug 17).
 TEXT_ROLE_ROLES: frozenset[str] = frozenset({
     "sl_no", "description", "unit", "make_model", "append_to_notes"
-})
-
-# Column roles a vertical merge over which makes a merged row (spec #1773): unit, qty (single or
-# per area), rate (combined, supply, install or per area) and amount (total, supply, install or
-# per area). Every other role -- sl_no, description and the notes family -- is not one.
-MERGE_ROLE_ROLES: frozenset[str] = frozenset({
-    "unit", "qty", "qty_total",
-    "rate_supply", "rate_install", "rate_combined",
-    "amount_supply", "amount_install", "amount_total",
-    "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
-    "amount_supply_by_area", "amount_install_by_area", "amount_total_by_area",
 })
 
 
@@ -269,7 +259,7 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
                 sheet_name,
                 text_role_columns=text_role_columns,
                 merge_role_columns=merge_role_columns,
-                first_data_row=data_start,
+                data_start=data_start,
             )
             if rr.row_number not in skip_rows
             and (header_row is None or rr.row_number >= header_row)

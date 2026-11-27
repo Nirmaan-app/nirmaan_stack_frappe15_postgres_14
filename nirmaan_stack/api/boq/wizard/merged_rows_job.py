@@ -70,8 +70,8 @@ from nirmaan_stack.api.boq.wizard.revision_carry import _committed_data_sheet
 from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_parser.merged_row_copies import NODE_FIGURES, copy_candidates, split_copies
-from nirmaan_stack.services.boq_parser.orchestrator import MERGE_ROLE_ROLES
-from nirmaan_stack.services.boq_parser.reader import first_data_row, merged_row_cells
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
+from nirmaan_stack.services.boq_parser.reader import first_data_row, merged_row_cells, merged_row_top
 
 KIND = "mark_merged_rows"
 _BUSY = "The job that marks the merged rows of old committed BoQs is already queued or running."
@@ -331,7 +331,7 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
     cells = merged_row_cells(ws.merged_cells.ranges, merge_columns, start)
     if not cells:
         return 0
-    tops = {min(cols.values()) for cols in cells.values()}
+    tops = {merged_row_top(cols.values()) for cols in cells.values()}
     nodes = {
         n.source_row_number: n for n in frappe.get_all(
             _NODE, filters={"sheet": sheet.name, "is_current": 1,
@@ -351,7 +351,7 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
     marked = 0
     for excel_row in sorted(cells):
         covered = cells[excel_row]
-        top_row = min(covered.values())
+        top_row = merged_row_top(covered.values())
         candidates = copy_candidates(
             role_map, set(covered), _own_columns(ws, excel_row, role_map, covered, in_merges.get(excel_row, set())))
         _mark_review_row(review_rows.get(excel_row), review_rows.get(top_row), top_row, candidates)

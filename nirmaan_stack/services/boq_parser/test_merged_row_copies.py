@@ -5,7 +5,7 @@ import unittest
 import openpyxl
 
 from nirmaan_stack.services.boq_parser import merged_row_copies as copies
-from nirmaan_stack.services.boq_parser.orchestrator import MERGE_ROLE_ROLES
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
 from nirmaan_stack.services.boq_parser.reader import first_data_row, merged_row_cells
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
