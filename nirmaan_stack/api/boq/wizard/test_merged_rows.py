@@ -5,6 +5,7 @@ services/boq_parser/tests/fixtures/merged_items.py) through the parse worker, an
 tests commit it. Expected values are read off the workbook's layout, never from a run of the code.
 """
 import json
+import unittest
 from unittest.mock import patch
 
 import frappe
@@ -37,6 +38,10 @@ class _ParsedFixture(FrappeTestCase):
         proj.project_scopes = {"scopes": []}
         proj.insert(ignore_permissions=True)
         cls.project = proj.name
+        cls.boq_name = None
+        # Registered right after the first insert: tearDownClass does not run when setUpClass fails, class
+        # cleanups do (after tearDownClass when it does run).
+        cls.addClassCleanup(cls._purge)
         boq = frappe.new_doc("BOQs")
         boq.project = cls.project
         boq.boq_name = f"Merged Rows {frappe.generate_hash(length=6)}"
@@ -52,14 +57,14 @@ class _ParsedFixture(FrappeTestCase):
         _run_parse_worker(cls.boq_name)
 
     @classmethod
-    def tearDownClass(cls):
-        # CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed,
-        # with any failure reported rather than swallowed.
+    def _purge(cls):
+        """The one purge of every merged-rows fixture. CODING_STANDARDS § Writing tests: roll back first,
+        then each scope on its own, committed, with any failure reported rather than swallowed."""
         frappe.db.rollback()
         failures = []
         scopes = (
-            ("review rows", lambda: frappe.db.delete("BoQ Review Row", {"boq": cls.boq_name})),
-            ("boq", lambda: purge_boq(cls.boq_name)),
+            ("review rows", lambda: cls.boq_name and frappe.db.delete("BoQ Review Row", {"boq": cls.boq_name})),
+            ("boq", lambda: cls.boq_name and purge_boq(cls.boq_name)),
             ("project", lambda: frappe.delete_doc("Projects", cls.project, force=True,
                                                   ignore_permissions=True)),
         )
@@ -70,7 +75,6 @@ class _ParsedFixture(FrappeTestCase):
             except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
                 frappe.db.rollback()
                 failures.append(f"{label}: {exc!r}")
-        super().tearDownClass()
         if failures:
             raise AssertionError(f"clean-up of {cls.boq_name} left records: {failures}")
 
@@ -167,6 +171,15 @@ class _CommittedFixture(_ParsedFixture):
         with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
                           side_effect=_fetch_boq_file_to_tempfile):
             cls.commit_result = commit_pipeline.commit_boq(cls.boq_name, [fx.SHEET_NAME])
+        if cls.commit_result["failed"]:
+            raise AssertionError(f"the fixture did not commit: {cls.commit_result['failed']}")
+        cls.cv = frappe.db.get_value(
+            "BoQ Sheet", {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1}, "commit_version")
+        cls.node_by_row = {
+            n.source_row_number: n.name
+            for n in frappe.get_all("BOQ Nodes", filters={"boq": cls.boq_name, "is_current": 1},
+                                    fields=["name", "source_row_number"])
+        }
 
 
 class TestMergedRowsAtCommit(_CommittedFixture):
@@ -191,3 +204,27 @@ class TestMergedRowsAtCommit(_CommittedFixture):
             merged_into_row_by_node(list(expected)),
             {name: top for name, top in expected.items() if top},
         )
+
+
+class TestTheFixtureLeavesNothingWhenItsSetUpFails(FrappeTestCase):
+    """tearDownClass does not run when setUpClass fails, so the fixture's records must still go (#1773 review)."""
+
+    def test_a_subclass_whose_set_up_fails_after_the_parse_leaves_no_records(self):
+        class _Broken(_CommittedFixture):
+            @classmethod
+            def setUpClass(cls):
+                super().setUpClass()
+                type(self).made = (cls.project, cls.boq_name)
+                raise RuntimeError("a later step of the fixture failed")
+
+            def test_nothing(self):
+                pass
+
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(_Broken).run(result)
+        self.assertEqual(len(result.errors), 1, "the failed setUpClass is reported")
+        project, boq = self.made
+        self.assertFalse(frappe.db.exists("Projects", project))
+        self.assertFalse(frappe.db.exists("BOQs", boq))
+        self.assertFalse(frappe.db.exists("BoQ Review Row", {"boq": boq}))
+        self.assertFalse(frappe.db.exists("BOQ Nodes", {"boq": boq}))

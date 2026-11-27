@@ -36,11 +36,11 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
 
     @classmethod
     def setUpClass(cls):
+        cls.created = cls.template = None  # read by _purge, which runs even when setUpClass fails
         super().setUpClass()
         frappe.db.set_value("BOQs", cls.boq_name, "is_template_source", 1)
         frappe.db.commit()
         cls.seed_commit = _commit(cls.boq_name)
-        cls.template = None
         cls.template = cls._materialize()["template"]
 
         shell = frappe.new_doc("BOQs")
@@ -58,15 +58,16 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
         cls.created_commit = _commit(cls.created)
 
     @classmethod
-    def tearDownClass(cls):
+    def _purge(cls):
         frappe.db.rollback()
         failures = []
         scopes = (
-            ("created boq", lambda: purge_boq(cls.created)),
-            ("template rows", lambda: frappe.db.delete("BoQ Template Row", {"template": cls.template})),
-            ("template sheets", lambda: frappe.db.delete(
+            ("created boq", lambda: cls.created and purge_boq(cls.created)),
+            ("template rows", lambda: cls.template and frappe.db.delete(
+                "BoQ Template Row", {"template": cls.template})),
+            ("template sheets", lambda: cls.template and frappe.db.delete(
                 "BoQ Template Sheet", {"parent": cls.template, "parenttype": "BoQ Template"})),
-            ("template", lambda: frappe.db.delete("BoQ Template", {"name": cls.template})),
+            ("template", lambda: cls.template and frappe.db.delete("BoQ Template", {"name": cls.template})),
         )
         for label, purge in scopes:
             try:
@@ -75,7 +76,7 @@ class TestMergedRowsThroughATemplate(_ParsedFixture):
             except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
                 frappe.db.rollback()
                 failures.append(f"{label}: {exc!r}")
-        super().tearDownClass()
+        super()._purge()
         if failures:
             raise AssertionError(f"clean-up of the template test left records: {failures}")
 

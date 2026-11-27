@@ -61,11 +61,11 @@ class _CommittedTheOldWay(_ParsedFixture):
         frappe.db.commit()
 
     @classmethod
-    def tearDownClass(cls):
+    def _purge(cls):
         frappe.db.rollback()
         merged_rows_job.forget_finished(cls.boq_name)
         frappe.db.commit()
-        super().tearDownClass()
+        super()._purge()
 
     @classmethod
     def _node_name(cls, excel_row):
