@@ -175,11 +175,12 @@ export function layerCountsText(outcome: CarryLayerOutcome | null | undefined): 
 }
 
 /**
- * The per-layer "and these can't come" note, for the two structural drop reasons the walk reports.
- * Both are worth saying out loud BEFORE the apply, because neither is recoverable by re-running:
- *   colours    -- the physical column letter did not survive into the revision
- *   categories -- the destination row is not Line Item / Preamble, so it cannot hold one
- * Every other layer reports 0 for both by construction, hence the key-specific reads.
+ * The per-layer "and these can't come" note, for the structural drop reasons the walk reports.
+ * Each is worth saying out loud BEFORE the apply, because none is recoverable by re-running:
+ *   every layer -- the destination row is a merged row (spec #1773), whose item is on its top row
+ *   colours     -- the physical column letter did not survive into the revision
+ *   categories  -- the destination row is not Line Item / Preamble, so it cannot hold one
+ * Every other layer reports 0 for the last two by construction, hence the key-specific reads.
  */
 export function layerSkipNote(
   key: CarryLayerKey,
@@ -187,13 +188,17 @@ export function layerSkipNote(
   destination: string = CARRY_DESTINATION_CROSS_BOQ,
 ): string {
   if (!outcome) return "";
+  const notes: string[] = [];
+  if (outcome.merged_row > 0) {
+    notes.push(`${outcome.merged_row} skipped — merged rows take nothing; their item is on the row above`);
+  }
   if (key === "colors" && outcome.dropped > 0) {
-    return `${outcome.dropped} skipped — that column is not in ${destination}`;
+    notes.push(`${outcome.dropped} skipped — that column is not in ${destination}`);
   }
   if (key === "categories" && outcome.ineligible > 0) {
-    return `${outcome.ineligible} skipped — those rows cannot hold a category`;
+    notes.push(`${outcome.ineligible} skipped — those rows cannot hold a category`);
   }
-  return "";
+  return notes.join(" · ");
 }
 
 /** Total destination records an ARMED layer would REPLACE -- the destructive footer's layer half.

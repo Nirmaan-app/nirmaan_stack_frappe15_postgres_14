@@ -11,6 +11,7 @@ import {
   applyBulkOverwrite,
   buildDecisionsBySheet,
   planTotals,
+  SKIP_REASON_LABEL,
   sheetCountsDisplay,
   sheetWritableKeys,
   carryButtonState,
@@ -51,7 +52,7 @@ import type {
 
 /** A planned layer outcome. Every field defaults to 0 so a test names only what it is about. */
 function outcome(over: Partial<CarryLayerOutcome> = {}): CarryLayerOutcome {
-  return { carried: 0, replaced: 0, kept: 0, unmatched: 0, ineligible: 0, dropped: 0, ...over };
+  return { carried: 0, replaced: 0, kept: 0, unmatched: 0, merged_row: 0, ineligible: 0, dropped: 0, ...over };
 }
 
 function row(over: Partial<CrossBoqCarryPlanRow> = {}): CrossBoqCarryPlanRow {
@@ -81,7 +82,7 @@ function sheet(over: Partial<CrossBoqCarrySheet> = {}): CrossBoqCarrySheet {
     source_version: 1,
     dest_version: 1,
     plan: [],
-    counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, non_priceable: 0 },
+    counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 },
     formulas_complete: true,
     needs_new_value_count: 0,
     ...over,
@@ -94,7 +95,7 @@ function sheet(over: Partial<CrossBoqCarrySheet> = {}): CrossBoqCarrySheet {
 const ELECTRICAL = sheet({
   sheet_name: "Electrical",
   needs_new_value_count: 5,
-  counts: { clean: 3, conflict: 1, removed: 1, no_rate_column: 1, non_priceable: 0 },
+  counts: { clean: 3, conflict: 1, removed: 1, no_rate_column: 1, merged_row: 0, non_priceable: 0 },
   plan: [
     row({ source_excel_row: 5, dest_excel_row: 10, outcome: 2 }), // clean
     row({ source_excel_row: 6, dest_excel_row: 11, outcome: 3, current_rate: 999 }), // conflict
@@ -108,7 +109,7 @@ const PLUMBING = sheet({
   sheet_name: "Plumbing",
   formulas_complete: false,
   needs_new_value_count: 0,
-  counts: { clean: 1, conflict: 1, removed: 0, no_rate_column: 0, non_priceable: 0 },
+  counts: { clean: 1, conflict: 1, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 },
   plan: [
     row({ source_excel_row: 20, dest_excel_row: 120, outcome: 2 }),
     row({ source_excel_row: 21, dest_excel_row: 121, outcome: 3, current_rate: 500 }),
@@ -268,7 +269,7 @@ describe("carryButtonState (the pricing-screen button)", () => {
     loading: false,
     locked: false,
     formulasComplete: true,
-    sheet: sheet({ counts: { clean: 2, conflict: 1, removed: 0, no_rate_column: 0, non_priceable: 0 } }),
+    sheet: sheet({ counts: { clean: 2, conflict: 1, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 } }),
   };
 
   it("is HIDDEN off a revision -- the action does not exist, so a disabled button would lie", () => {
@@ -306,7 +307,7 @@ describe("carryButtonState (the pricing-screen button)", () => {
   it("counts a CONFLICT as work -- overwriting an existing rate is a real action", () => {
     const s = carryButtonState({
       ...base,
-      sheet: sheet({ counts: { clean: 0, conflict: 5, removed: 0, no_rate_column: 0, non_priceable: 0 } }),
+      sheet: sheet({ counts: { clean: 0, conflict: 5, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 } }),
     });
     expect(s).toEqual({ kind: "ready", rateCells: 5 });
   });
@@ -315,7 +316,7 @@ describe("carryButtonState (the pricing-screen button)", () => {
     const s = carryButtonState({
       ...base,
       sheet: sheet({
-        counts: { clean: 0, conflict: 0, removed: 4, no_rate_column: 2, non_priceable: 1 },
+        counts: { clean: 0, conflict: 0, removed: 4, no_rate_column: 2, merged_row: 0, non_priceable: 1 },
       }),
     });
     expect(s).toEqual({ kind: "disabled", reason: CARRY_DISABLED_REASON.nothing });
@@ -327,7 +328,7 @@ describe("carryButtonState (the pricing-screen button)", () => {
     const s = carryButtonState({
       ...base,
       sheet: sheet({
-        counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, non_priceable: 0 },
+        counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 },
       }),
     });
     expect(s).toEqual({ kind: "disabled", reason: CARRY_DISABLED_REASON.nothing });
@@ -1062,5 +1063,36 @@ describe("rateWriteCount (what the apply will actually write)", () => {
       CARRY_LAYER_KEYS.map((key) => [key, { carry: false, overwrite: false }]),
     ) as LayerChoices;
     expect(carrySelectionSummary(rateWriteCount(carried, sel, {}), carried, none)).toBe("");
+  });
+});
+
+describe("merged rows (spec #1773, ticket #1783)", () => {
+  const MERGED = sheet({
+    sheet_name: "Merged",
+    counts: { clean: 2, conflict: 0, removed: 1, no_rate_column: 0, merged_row: 3, non_priceable: 0 },
+  });
+
+  it("counts a merged-row skip with the other skips", () => {
+    expect(sheetCountsDisplay(MERGED)).toEqual({ copy: 2, conflicts: 0, skipped: 4 });
+    expect(planTotals([MERGED]).skipCells).toBe(4);
+  });
+
+  it("labels a merged-row skip on the skip list", () => {
+    expect(SKIP_REASON_LABEL.merged_row).toBe("Merged into the row above in the revision");
+  });
+
+  it("notes the merged-row skips on every layer", () => {
+    for (const key of CARRY_LAYER_KEYS) {
+      expect(layerSkipNote(key, outcome({ carried: 1, merged_row: 2 }))).toBe(
+        "2 skipped — merged rows take nothing; their item is on the row above",
+      );
+    }
+  });
+
+  it("keeps a layer's own drop note beside the merged-row note", () => {
+    expect(layerSkipNote("categories", outcome({ merged_row: 2, ineligible: 5 }))).toBe(
+      "2 skipped — merged rows take nothing; their item is on the row above · " +
+        "5 skipped — those rows cannot hold a category",
+    );
   });
 });

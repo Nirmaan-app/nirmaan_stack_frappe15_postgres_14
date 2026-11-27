@@ -188,7 +188,11 @@ export function summarizeCopyForward(
   const kept = summary?.conflicts_kept ?? 0;
   const s = summary?.skipped;
   const skipped =
-    (s?.non_match ?? 0) + (s?.no_rate_column ?? 0) + (s?.non_priceable ?? 0) + (s?.invalid ?? 0);
+    (s?.non_match ?? 0) +
+    (s?.no_rate_column ?? 0) +
+    (s?.merged_row ?? 0) +
+    (s?.non_priceable ?? 0) +
+    (s?.invalid ?? 0);
 
   const landed: string[] = [];
   if (rates > 0) landed.push(countPhrase(rates, "rate", "rates"));

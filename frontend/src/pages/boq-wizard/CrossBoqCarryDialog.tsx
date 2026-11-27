@@ -192,7 +192,7 @@ export function planTotals(sheets: CrossBoqCarrySheet[]): PlanTotals {
     t.cleanCells += c.clean;
     t.conflictCells += c.conflict;
     t.writableCells += c.clean + c.conflict;
-    t.skipCells += c.removed + c.no_rate_column + c.non_priceable;
+    t.skipCells += c.removed + c.no_rate_column + c.merged_row + c.non_priceable;
     t.needsNewValues += sheet.needs_new_value_count;
     if (!sheet.formulas_complete) t.blockedSheets.push(sheet.sheet_name);
   }
@@ -211,7 +211,7 @@ export function sheetCountsDisplay(sheet: CrossBoqCarrySheet): SheetCountsDispla
   return {
     copy: c.clean,
     conflicts: c.conflict,
-    skipped: c.removed + c.no_rate_column + c.non_priceable,
+    skipped: c.removed + c.no_rate_column + c.merged_row + c.non_priceable,
   };
 }
 
@@ -322,10 +322,11 @@ export function summarizeSheetCarry(
   return parts.join(" ");
 }
 
-/** Human labels for the three PLAN skip reasons (shown on the muted per-sheet skip list). */
+/** Human labels for each PLAN skip reason (shown on the muted per-sheet skip list). */
 export const SKIP_REASON_LABEL: Record<NonNullable<CrossBoqCarryPlanRow["skip_reason"]>, string> = {
   removed: "Removed in the revision",
   no_rate_column: "Rate column not in the revision",
+  merged_row: "Merged into the row above in the revision",
   non_priceable: "Not priceable in the revision",
 };
 
