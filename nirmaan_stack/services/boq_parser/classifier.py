@@ -1151,9 +1151,10 @@ def classify_row(
     # Merged rows (spec #1773, #1788)                                    #
     # ---------------------------------------------------------------- #
     # A row below the top of a merge over its Unit / Qty / Rate / Amount belongs to that top row:
-    # it is a Note under it, whatever its own cells hold (even its own Sl No). The emptiness guard
-    # below still turns a merged row with no content into a Spacer.
-    if raw_row.merged_into_row:
+    # it is a Note under it, whatever its own cells hold (even its own Sl No). A merged row with no
+    # content stays a Spacer: the unit invariant above (junk Sl No, Description and Unit) and the
+    # emptiness guard below decide that exactly as for any other row.
+    if raw_row.merged_into_row and classification != RowClassification.SPACER:
         classification = RowClassification.NOTE
         warnings = []
 

@@ -30,7 +30,7 @@ import frappe
 from nirmaan_stack.services.boq_revision.carry import COPIED, decide_review_carry
 from nirmaan_stack.services.boq_revision.diagnose import diagnose_sheet
 from nirmaan_stack.services.boq_revision.normalize import normalize_n2
-from nirmaan_stack.services.boq_revision.reasons import NEEDS_REVIEW
+from nirmaan_stack.services.boq_revision.reasons import NEEDS_REVIEW, PARENT_NOT_CARRIED
 from nirmaan_stack.services.boq_revision.row_match import MatchRow, match_rows
 
 # A removed row's description rides the persisted sheet summary purely to be shown in a warning
@@ -205,6 +205,13 @@ def merge_revision_review_carry(boq_name: str, sheet_name: str, source_boq: str)
         {n.name: n for n in loaded.nodes},
         loaded.match,
     )
+    # Merged rows (spec #1773, #1788) are Notes under their merge's top row in this revision, so a
+    # row whose original parent is now a merged row cannot keep that parent: the parse's answer
+    # stands and the row needs review, as when its parent did not carry at all.
+    merged = {r.row_index for r in loaded.review_rows if r.merged_into_row}
+    for row_index in [i for i, w in carries.items() if i not in merged and w.parent_index in merged]:
+        del carries[row_index]
+        non_carry_reasons[row_index] = PARENT_NOT_CARRIED
     diagnosis = diagnose_sheet(
         loaded.original_rows,
         loaded.revised_rows,
@@ -215,7 +222,6 @@ def merge_revision_review_carry(boq_name: str, sheet_name: str, source_boq: str)
     )
 
     name_by_row_index = {r.row_index: r.name for r in loaded.review_rows}
-    merged = {r.row_index for r in loaded.review_rows if r.merged_into_row}
     for row_index, write in carries.items():
         # Both payload fields are always present (both-or-neither) -- there is no partial write.
         payload = {

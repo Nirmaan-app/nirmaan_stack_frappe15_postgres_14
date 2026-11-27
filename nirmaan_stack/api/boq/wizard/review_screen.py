@@ -839,12 +839,13 @@ def _guard_row_at_parser_baseline(boq_name: str, sheet_name: str, row_index: int
         frappe.throw(_BLOCK_THEN_REVERT_MESSAGE, title="Revert to parser first")
 
 
-def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes) -> None:
+def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes: list[int]) -> None:
     """Refuse a change to the type or parent of a merged row (spec #1773, #1788), naming its top row.
 
     A merged row is a Note under its merge's top row, decided by the parse from the client's
     workbook (`merged_into_row`), so no review edit, restructure or AI accept may change either.
-    Called before anything is written; sheet_name VERBATIM (#152)."""
+    Called before any row is written (a draft lock taken earlier in the request rolls back with
+    the throw); sheet_name VERBATIM (#152)."""
     merged = frappe.get_all(
         "BoQ Review Row",
         filters={"boq": boq_name, "sheet_name": sheet_name,

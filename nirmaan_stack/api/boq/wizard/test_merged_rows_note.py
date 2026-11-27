@@ -25,7 +25,7 @@ def _review_rows(boq_name):
         r.source_row_number: r for r in frappe.get_all(
             _REVIEW_ROW, filters={"boq": boq_name, "sheet_name": fx.SHEET_NAME},
             fields=["name", "row_index", "source_row_number", "merged_into_row",
-                    "revision_carry_status", *_STRUCTURE],
+                    "revision_carry_status", "revision_review_reason", *_STRUCTURE],
         )
     }
 
@@ -106,28 +106,31 @@ class TestReviewEditsRefuseMergedRows(_ParsedFixture):
                 self.assertEqual(rows[excel_row].classification, "note")
                 self.assertEqual(_parent_excel_row(rows, rows[excel_row]), 9)
         finally:
-            # The endpoint committed: put row 9 back for the other tests (a fixture write on a
-            # review row, which carries no doc_events).
-            frappe.db.set_value(_REVIEW_ROW, self.rows[9].name, {
-                "human_classification": self.rows[9].human_classification,
-                "edit_log": None, "edited_by": None, "edited_at": None,
-            }, update_modified=False)
+            # The endpoint committed an edit and its Version row (review rows track changes). Remove
+            # the Version, then parse again so every row is back to the parse's answer.
+            frappe.db.rollback()
+            frappe.db.delete("Version", {"ref_doctype": _REVIEW_ROW, "docname": self.rows[9].name})
             frappe.db.commit()
+            _run_parse_worker(self.boq_name)
 
 
 class _RetypedBeforeTheRule(_CommittedTheOldWay):
-    """The fixture committed before #1788, where a reviewer had made merged rows 8 and 16 Line Items
-    under the section (row 5), as the review screen allowed then."""
+    """The fixture committed before #1788, where a reviewer had made merged row 8 a Preamble with item 9
+    under it, and merged row 16 a Line Item, both under the section (row 5), as the screen allowed then."""
+
+    #: Excel row -> (row_class, node_type, the parent's Excel row) the reviewer gave it.
+    RETYPED = {8: ("preamble", "Preamble", 5), 9: ("line_item", "Line Item", 8),
+               16: ("line_item", "Line Item", 5)}
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        section = cls._node_name(5)
-        for excel_row in (8, 16):
-            # A fixture write of a reviewer's old answer; no BOQ Nodes hook derives anything from
-            # row_class, node_type or parent_node (CODING_STANDARDS § Writing raw SQL, rule 1).
+        for excel_row, (row_class, node_type, parent) in cls.RETYPED.items():
+            # A fixture write of a reviewer's old answer (CODING_STANDARDS § Writing raw SQL, rule 1):
+            # the BOQ Nodes hooks would also recompute `path` and audit the change, but the code under
+            # test reads neither (the carry reads row_class and parent_node; the patch reads no type).
             frappe.db.set_value("BOQ Nodes", cls._node_name(excel_row), {
-                "row_class": "line_item", "node_type": "Line Item", "parent_node": section,
+                "row_class": row_class, "node_type": node_type, "parent_node": cls._node_name(parent),
             }, update_modified=False)
         frappe.db.commit()
 
@@ -181,9 +184,9 @@ class TestRevisionCarryKeepsMergedNotes(_RetypedBeforeTheRule):
         return next((n for n, node in self.original.items() if node.name == parent), None)
 
     def test_the_original_placed_its_merged_rows_otherwise(self):
-        for excel_row in (8, 16):
+        for excel_row, (row_class, _, parent) in self.RETYPED.items():
             self.assertEqual((self.original[excel_row].row_class, self._original_parent_row(excel_row)),
-                             ("line_item", 5))
+                             (row_class, parent))
 
     def test_the_carry_leaves_each_merged_rows_note_and_top_row_parent(self):
         rows = _review_rows(self.rev)
@@ -196,6 +199,15 @@ class TestRevisionCarryKeepsMergedNotes(_RetypedBeforeTheRule):
         rows = _review_rows(self.rev)
         self.assertEqual(rows[6].revision_carry_status, "Copied")
         self.assertEqual(rows[6].classification, self.original[6].row_class)
+
+    def test_a_row_whose_original_parent_is_now_merged_is_not_hung_under_it(self):
+        # Row 9 sat under row 8 in the original; row 8 is a merged Note in the revision, so row 9's
+        # place is no longer the original's: the parse's answer stands and the row needs review.
+        rows = _review_rows(self.rev)
+        self.assertEqual(_parent_excel_row(rows, rows[9]), 5)
+        self.assertEqual(rows[9].classification, "line_item")
+        self.assertEqual((rows[9].revision_carry_status, rows[9].revision_review_reason),
+                         ("Needs Review", "parent_not_carried"))
 
 
 class TestOldCommittedBoqsKeepTheirTypes(_RetypedBeforeTheRule):
@@ -210,6 +222,6 @@ class TestOldCommittedBoqsKeepTheirTypes(_RetypedBeforeTheRule):
 
     def test_the_merged_row_patch_changes_no_row_type_or_parent(self):
         before = self._types()
-        self.assertEqual(before[8][:2], ("line_item", "Line Item"))
+        self.assertEqual(before[8][:2], ("preamble", "Preamble"))
         self._run()
         self.assertEqual(self._types(), before)

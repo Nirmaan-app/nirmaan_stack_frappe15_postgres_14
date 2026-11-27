@@ -56,6 +56,11 @@ class TestMergedRowsParseAsNotes(unittest.TestCase):
         parsed = _parse({"B8": None})
         self.assertEqual(parsed[8][0], SPACER)
 
+    def test_a_merged_row_holding_only_junk_stays_a_spacer(self):
+        # A lone dash is no content: the unit invariant makes such a row a Spacer, merged or not.
+        parsed = _parse({"A8": "-", "B8": None})
+        self.assertEqual(parsed[8][0], SPACER)
+
     def test_a_merged_row_is_a_note_under_its_top_row_when_the_top_row_is_a_note(self):
         # Row 15 loses its Sl No, unit and figures: it parses as a Note itself, and row 16 below it
         # would otherwise hang under the nearest item above (row 14).
