@@ -50,6 +50,7 @@ function row(over: Partial<CopyForwardPlanRow> = {}): CopyForwardPlanRow {
     skip_reason: null,
     target_col_letter: "D",
     current_rate: null,
+    merged_into_row: null,
     reason: null,
     ...over,
   };
@@ -66,7 +67,7 @@ const PLAN: CopyForwardPlanRow[] = [
 
 /** A planned layer outcome. Every field defaults to 0 so a test names only what it is about. */
 function outcome(over: Partial<CarryLayerOutcome> = {}): CarryLayerOutcome {
-  return { carried: 0, replaced: 0, kept: 0, unmatched: 0, ineligible: 0, dropped: 0, ...over };
+  return { carried: 0, replaced: 0, kept: 0, unmatched: 0, merged_row: 0, ineligible: 0, dropped: 0, ...over };
 }
 
 /** A `get_copy_forward_plan` response as the dialog reads it. `layers` absent by default -- that is
@@ -83,7 +84,7 @@ function planMessage(
     from_version: 1,
     current_version: 2,
     current_formulas_complete: true,
-    counts: { clean: 3, conflict: 1, non_match: 1, no_rate_column: 0, non_priceable: 0 },
+    counts: { clean: 3, conflict: 1, non_match: 1, no_rate_column: 0, merged_row: 0, non_priceable: 0 },
     ...over,
   };
 }
@@ -96,7 +97,7 @@ function crossBoqSheet(over: Partial<CrossBoqCarrySheet> = {}): CrossBoqCarryShe
     source_version: 1,
     dest_version: 1,
     plan: [],
-    counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, non_priceable: 0 },
+    counts: { clean: 0, conflict: 0, removed: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0 },
     formulas_complete: true,
     needs_new_value_count: 0,
     ...over,
@@ -462,7 +463,7 @@ describe("summarizeCopyForward (the post-apply line)", () => {
     copied: 0,
     conflicts_overwritten: 0,
     conflicts_kept: 0,
-    skipped: { non_match: 0, no_rate_column: 0, non_priceable: 0, invalid: 0 },
+    skipped: { non_match: 0, no_rate_column: 0, merged_row: 0, non_priceable: 0, invalid: 0 },
     ...over,
   });
 
@@ -508,10 +509,10 @@ describe("summarizeCopyForward (the post-apply line)", () => {
     );
   });
 
-  it("rolls the four skip reasons into one figure", () => {
+  it("rolls every skip reason into one figure", () => {
     expect(
       summarizeCopyForward(
-        res({ copied: 1, skipped: { non_match: 2, no_rate_column: 1, non_priceable: 0, invalid: 1 } }),
+        res({ copied: 1, skipped: { non_match: 2, no_rate_column: 1, merged_row: 0, non_priceable: 0, invalid: 1 } }),
       ),
     ).toBe("Copied 1 rate into the current version. 4 rows skipped.");
   });
@@ -519,5 +520,19 @@ describe("summarizeCopyForward (the post-apply line)", () => {
   it("survives a missing payload", () => {
     expect(summarizeCopyForward(undefined)).toBe("Nothing was copied into the current version.");
     expect(summarizeCopyForward(null)).toBe("Nothing was copied into the current version.");
+  });
+});
+
+describe("summarizeCopyForward counts merged-row skips (#1783)", () => {
+  it("reports a merged-row skip with the other skipped rows", () => {
+    expect(
+      summarizeCopyForward({
+        ok: true,
+        copied: 4,
+        conflicts_overwritten: 0,
+        conflicts_kept: 0,
+        skipped: { non_match: 1, no_rate_column: 0, merged_row: 4, non_priceable: 0, invalid: 0 },
+      }),
+    ).toBe("Copied 4 rates into the current version. 5 rows skipped.");
   });
 });

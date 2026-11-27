@@ -27,6 +27,7 @@ Public API:
 from __future__ import annotations
 
 import json
+from typing import NamedTuple
 
 import frappe
 from frappe.utils import now_datetime
@@ -2882,9 +2883,28 @@ _SCALAR_FIELD_TO_RATEKIND = {v: k for k, v in _SCALAR_RATEKIND_TO_FIELD.items()}
 # reason); 2 = clean copy (dest empty); 3 = conflict (dest already filled -> user picks per row).
 _CF_SKIP, _CF_CLEAN, _CF_CONFLICT = 1, 2, 3
 
+#: Copy-forward's wording for each skip `_resolve_rate_carry_target` returns (the revision carry
+#: keeps its own, `cross_boq_carry._RESOLVER_SKIP_TEXT`). A reason missing here raises KeyError
+#: rather than letting the row fall through to a write with no target column. `{top}` is the merged
+#: row's top row, named like the "Merged into row N" pill.
+_CF_RESOLVER_SKIP_TEXT = {
+    "no_rate_column": "This rate column no longer exists in the current version -- not copied.",
+    "merged_row": "Merged into row {top} in the current version -- not copied.",
+    "non_priceable": "This row is no longer priceable in the current version -- not copied.",
+}
+
+
+class _CarryTarget(NamedTuple):
+    """Where one source rate lands on the target version (see `_resolve_rate_carry_target`)."""
+
+    col: str | None            # the re-resolved target rate column; None on a skip
+    skip_reason: str | None    # None = clean or conflict
+    dest_cell: dict | None     # the already-filled record there (a CONFLICT), else None
+    merged_into_row: int | None = None  # the top row, on a "merged_row" skip only
+
 
 def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_row,
-                               committed_version, area, rate_kind):
+                               committed_version, area, rate_kind) -> _CarryTarget:
     """SHARED rate-carry cell resolver -- the single home for "given a source (area, rate_kind),
     where does it land on the TARGET version and is it clean?". Called by BOTH the same-BOQ
     copy-forward (_build_copy_forward_plan) and the cross-BOQ rate carry
@@ -2892,23 +2912,30 @@ def _resolve_rate_carry_target(rate_index, filled, boq_name, sheet_name, excel_r
     CF3 rate-column re-resolution, the priceability re-gate, and clean-vs-conflict detection
     (ADR-0014 D9 / the plan's "plan and apply must not drift"). PURE READ.
 
-    Returns (target_col, skip_reason, dest_cell):
-      * skip_reason == "no_rate_column" -> (None, ..., None): (area, rate_kind) is unresolvable on
-        the target version's columns.
-      * skip_reason == "non_priceable"  -> (None, ..., None): the target node fails the priceability
-        re-gate WITHOUT the override (`allow_non_priceable` is deliberately not honoured on a carry).
-      * skip_reason is None -> (target_col, None, dest_cell): dest_cell is the already-filled pricing
-        record at (excel_row, target_col) for a CONFLICT, else None for a CLEAN copy.
+    Returns a `_CarryTarget`:
+      * skip_reason == "no_rate_column": (area, rate_kind) is unresolvable on the target version's
+        columns.
+      * skip_reason == "merged_row": the target node is a merged row (spec #1773), and
+        `merged_into_row` is its top row. Its rate belongs to its top row, so no carry writes one
+        there. Tested BEFORE priceability, so a merged row is reported as one whatever its type.
+      * skip_reason == "non_priceable": the target node fails the priceability re-gate WITHOUT the
+        override (`allow_non_priceable` is deliberately not honoured on a carry).
+      * skip_reason is None: `col` is the target column and `dest_cell` the already-filled pricing
+        record at (excel_row, col) for a CONFLICT, else None for a CLEAN copy.
+      Every skip has `col` and `dest_cell` None.
 
     The (area, rate_kind) inverse is re-resolved against the TARGET version's columns (rate_index) --
     the SOURCE cell's bare col_letter is NEVER a write target (the CF3 safety rule)."""
     target_col = rate_index.get((area, rate_kind))
     if not target_col:
-        return None, "no_rate_column", None
+        return _CarryTarget(None, "no_rate_column", None)
     node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    top = node_merged_into_row(node["name"])
+    if top:
+        return _CarryTarget(None, "merged_row", None, top)
     if not _node_priceable_without_override(node.get("node_type"), node["name"], node.get("qty")):
-        return None, "non_priceable", None
-    return target_col, None, filled.get((excel_row, target_col))
+        return _CarryTarget(None, "non_priceable", None)
+    return _CarryTarget(target_col, None, filled.get((excel_row, target_col)))
 
 
 def _assert_carry_versions_distinct(source_boq, source_version, dest_boq, dest_version) -> None:
@@ -2960,7 +2987,9 @@ def get_copy_forward_plan(boq_name=None, sheet_name=None, from_version=None) -> 
     committed version of (boq, sheet_name VERBATIM #152). Per cell -> a plan row:
       {excel_row, description, source_rate, area, rate_kind,
        outcome: 1|2|3,            # 1 HARD SKIP / 2 clean copy / 3 conflict
-       skip_reason,               # outcome 1 only: non_match | no_rate_column | non_priceable
+       skip_reason,               # outcome 1 only: non_match | no_rate_column | merged_row |
+                                  #                 non_priceable
+       merged_into_row,           # the top row on a merged_row skip; else null
        target_col_letter,         # the RE-RESOLVED current column (null on a skip)
        current_rate,              # the existing current rate (outcome 3 only; else null)
        reason}                    # human string (outcome 1 only)
@@ -2994,7 +3023,8 @@ def get_copy_forward_plan(boq_name=None, sheet_name=None, from_version=None) -> 
     _assert_carry_versions_distinct(boq_name, from_version, boq_name, current_version)
 
     plan = _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version)
-    counts = {"clean": 0, "conflict": 0, "non_match": 0, "no_rate_column": 0, "non_priceable": 0}
+    counts = {"clean": 0, "conflict": 0, "non_match": 0, "no_rate_column": 0, "merged_row": 0,
+              "non_priceable": 0}
     for r in plan:
         if r["outcome"] == _CF_CLEAN:
             counts["clean"] += 1
@@ -3196,6 +3226,7 @@ def _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version
             "target_col_letter": None,
             "current_rate": None,
             "reason": None,
+            "merged_into_row": None,  # the top row, on a merged_row skip only
         }
         # (1a) TWIN -- the SHARED N2 row match (R5), in place of the old raw byte-equality on
         # description. Same Excel position + same N2 description, each position unique per side; a
@@ -3209,16 +3240,13 @@ def _build_copy_forward_plan(boq_name, sheet_name, from_version, current_version
         # (1b/1c/2/3) SHARED resolver: re-resolve the rate column by (area, rate_kind) -- NEVER the
         # bare col_letter -- + priceability re-gate + clean-vs-conflict. (Same-BOQ: the dest excel_row
         # equals the source excel_row.) The reason STRINGS stay local (context-specific phrasing).
-        target_col, skip_reason, dest = _resolve_rate_carry_target(
+        target_col, skip_reason, dest, top = _resolve_rate_carry_target(
             rate_index, cur_filled, boq_name, sheet_name, excel_row, current_version, area, rate_kind
         )
-        if skip_reason == "no_rate_column":
-            row["skip_reason"] = "no_rate_column"
-            row["reason"] = "This rate column no longer exists in the current version -- not copied."
-            plan.append(row); continue
-        if skip_reason == "non_priceable":
-            row["skip_reason"] = "non_priceable"
-            row["reason"] = "This row is no longer priceable in the current version -- not copied."
+        if skip_reason:
+            row["skip_reason"] = skip_reason
+            row["merged_into_row"] = top
+            row["reason"] = _CF_RESOLVER_SKIP_TEXT[skip_reason].format(top=top)  # KeyError: no text
             plan.append(row); continue
         row["target_col_letter"] = target_col
         if dest is not None:
@@ -3281,7 +3309,7 @@ def apply_copy_forward(boq_name=None, sheet_name=None, from_version=None, decisi
     `remark`, the one kind that carries) and reconciliation choices, which never carry.
 
     Returns {ok, copied, conflicts_overwritten, conflicts_kept,
-             skipped: {non_match, no_rate_column, non_priceable, invalid}, layers}.
+             skipped: {non_match, no_rate_column, merged_row, non_priceable, invalid}, layers}.
     URL: /api/method/nirmaan_stack.api.boq.wizard.pricing.apply_copy_forward"""
     if not boq_name:
         frappe.throw("boq_name is required.", title="Missing field: boq_name")
@@ -3322,7 +3350,8 @@ def apply_copy_forward(boq_name=None, sheet_name=None, from_version=None, decisi
         "copied": 0,
         "conflicts_overwritten": 0,
         "conflicts_kept": 0,
-        "skipped": {"non_match": 0, "no_rate_column": 0, "non_priceable": 0, "invalid": 0},
+        "skipped": {"non_match": 0, "no_rate_column": 0, "merged_row": 0, "non_priceable": 0,
+                    "invalid": 0},
         "layers": {},
     }
 
