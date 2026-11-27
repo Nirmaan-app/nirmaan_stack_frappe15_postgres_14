@@ -145,6 +145,7 @@ import {
 } from "./reconcile";
 import {
   classifyPasteTarget,
+  canCopyFrom,
   foldBcsWrites,
   rectDims,
   rowSelectionRange,
@@ -4769,10 +4770,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     );
   };
   // Read one cell's copyable value (the optimistic draft when present, else the saved value). Returns
-  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range).
+  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range, any cell of a
+  // merged row).
   const readCellForCopy = (rArr: number, c: number): ClipCell => {
     const row = rows[rArr];
-    if (!row) return null;
+    if (!row || !canCopyFrom(row)) return null;
     if (c === remarksColIndex) return { kind: "remark", value: row.remark ?? "" };
     const b = bcsAt(c);
     if (b) {
