@@ -71,3 +71,18 @@ DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_d
 - The parser types every merged row of the fixture as a note, which no category surface counts, so the category seed
   retypes rows 8 and 10 on every run. The walk detects an open picker by Radix's popper wrapper
   (`[data-radix-popper-content-wrapper]`), and its row 7 check proves that detection works.
+
+## The carries (#1783)
+
+Copy-forward and the revision carry land nothing on a merged row of the version they write to: no rate, BCS cost,
+category, remark, colour or dismissal. Each such skip is reported under the merged-row reason.
+
+- `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the merged-row reason, and a layer
+  that had a record on a merged row notes its merged-row skips.
+- `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
+  list labels each one `Merged into the row above in the revision`, and the layers note their merged-row skips.
+
+Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
+Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens
+each dialog through `Tendering` (copy-forward: the Version picker, then Version 1, then `Copy rates forward`; revision:
+`Carry rates from original`) and applies nothing. The writes are proven by `api/boq/wizard/test_merged_rows_carry.py`.
