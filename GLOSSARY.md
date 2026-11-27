@@ -73,7 +73,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row: rate suggestions and historical matching read, offer and target the top row only, and a suggestion run that names a merged row is refused. *Avoid*: merged group, merged block.
 
-- **Copied cells** — the Qty, Rate and Amount a BoQ committed before merged rows were recognised carried on each merged row: values the parser copied down from the top row, which the client never wrote on that row. The upgrade that recognised merged rows marked those rows on every committed BoQ with a stored workbook and blanked their copied cells, once; nothing a person entered was cleared. *Avoid*: duplicate values, inherited values.
+- **Copied cells** — a merged row's Qty, Rate or Amount that holds its top row's value only because the parser copied it down from under the merge; the client never wrote it on that row. A committed BoQ never keeps copied cells: they are blank on a merged row. A value the client wrote in an unmerged cell of the row, or one a person typed, is not a copied cell. *Avoid*: duplicate values, inherited values.
 
 - **Dormant value** — a value a person stored on a row (a rate, a BCS cost, a category, a remark, a colour) before that row was known to be a **merged row**. It is kept as it was, never deleted, but it no longer counts: the pricing editor hides it, counts and totals skip it, and no download writes it. *Avoid*: orphan value, stale value, cleared value (nothing was cleared).
 

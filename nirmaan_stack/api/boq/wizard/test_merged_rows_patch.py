@@ -12,11 +12,12 @@ import io
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, pricing
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
-from nirmaan_stack.patches.v3_0.mark_merged_rows_on_committed_sheets import mark_merged_rows
+from nirmaan_stack.patches.v3_0.mark_merged_rows_on_committed_sheets import copies_to_blank, mark_merged_rows
 from nirmaan_stack.services.boq_category import persist
 from nirmaan_stack.services.boq_parser import reader
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
@@ -76,29 +77,32 @@ class _CommittedTheOldWay(_ParsedFixture):
         pricing.save_cell_reconciliation_choice(boq_name=b, sheet_name=s, excel_row=8, col_letter="F",
                                                 committed_version=cv, choice="keep_document")
 
-    def _nodes(self):
+    @classmethod
+    def _nodes(cls):
         return {
             n.source_row_number: n for n in frappe.get_all(
-                "BOQ Nodes", filters={"boq": self.boq_name, "is_current": 1},
+                "BOQ Nodes", filters={"boq": cls.boq_name, "is_current": 1},
                 fields=["name", "source_row_number", "merged_into_row", "qty", "combined_rate",
                         "total_amount", "modified"],
             )
         }
 
-    def _person_records(self):
+    @classmethod
+    def _person_records(cls):
         return {
             doctype: sorted(
                 (r.name, r.is_current, str(r.modified))
-                for r in frappe.get_all(doctype, filters={"boq": self.boq_name},
+                for r in frappe.get_all(doctype, filters={"boq": cls.boq_name},
                                         fields=["name", "is_current", "modified"])
             )
             for doctype in _PERSON_LAYERS
         }
 
-    def _run(self):
+    @classmethod
+    def _run(cls):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            summary = mark_merged_rows(boqs=[self.boq_name])
+            summary = mark_merged_rows(boqs=[cls.boq_name])
         frappe.db.commit()
         return summary, out.getvalue()
 
@@ -109,8 +113,11 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        cls.person_before = cls._person_records(cls)
-        cls.summary, cls.printed = cls._run(cls)
+        # A reviewer typed a qty of 5 over row 10's copied 3 before #1774: a person's value, not a copy.
+        frappe.db.set_value("BOQ Nodes", cls._node_name(10), "qty", 5)
+        frappe.db.commit()
+        cls.person_before = cls._person_records()
+        cls.summary, cls.printed = cls._run()
 
     def test_it_marks_exactly_the_merged_rows_with_their_top_row(self):
         nodes = self._nodes()
@@ -121,7 +128,8 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
         for excel_row in _MERGED:
             with self.subTest(row=excel_row):
                 n = nodes[excel_row]
-                self.assertEqual((n.qty, n.combined_rate, n.total_amount), (0, 0, 0))
+                expected_qty = 5 if excel_row == 10 else 0  # row 10's qty was typed (setUpClass)
+                self.assertEqual((n.qty, n.combined_rate, n.total_amount), (expected_qty, 0, 0))
         area_qty = frappe.get_all("BOQ Node Qty By Area", filters={"parent": nodes[16].name}, pluck="qty")
         self.assertFalse(any(area_qty), "row 16's per-area qty copied from row 15")
         # The tops keep the figures the workbook gives them (merged_items.py).
@@ -141,6 +149,42 @@ class TestThePatchMarksOldCommittedSheets(_CommittedTheOldWay):
     def test_it_reports_what_it_marked(self):
         self.assertEqual(self.summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
         self.assertIn(self.boq_name, self.printed)
+
+    def test_a_value_typed_over_a_copy_is_kept_and_logged(self):
+        self.assertEqual(self._nodes()[10].qty, 5)
+        self.assertEqual([(b, s, r) for b, s, r, _ in self.summary["kept"]], [(self.boq_name, _SHEET, 10)])
+        self.assertIn("kept qty", self.printed)
+
+
+class TestTheCopyRule(FrappeTestCase):
+    """copies_to_blank: which fields of a merged row are the parser's copies."""
+
+    FIELDS = ("qty", "combined_rate", "total_amount")
+
+    def test_a_field_the_fresh_parse_leaves_empty_and_equal_to_the_top_is_a_copy(self):
+        self.assertEqual(
+            copies_to_blank({"qty": 3, "combined_rate": 25000, "total_amount": 75000},
+                            {"qty": 3, "combined_rate": 25000, "total_amount": 75000}, {}, self.FIELDS),
+            (["qty", "combined_rate", "total_amount"], []),
+        )
+
+    def test_the_clients_own_value_in_an_unmerged_cell_stays(self):
+        # Only Unit was merged: the fresh parse still reads the row's own qty, rate and amount.
+        row = {"qty": 4, "combined_rate": 1200, "total_amount": 4800}
+        self.assertEqual(
+            copies_to_blank(row, {"qty": 10, "combined_rate": 1500, "total_amount": 15000}, row, self.FIELDS),
+            ([], []),
+        )
+
+    def test_a_value_that_differs_from_the_top_was_typed_and_stays(self):
+        self.assertEqual(
+            copies_to_blank({"qty": 5, "combined_rate": 25000}, {"qty": 3, "combined_rate": 25000}, {},
+                            self.FIELDS),
+            (["combined_rate"], ["qty"]),
+        )
+
+    def test_an_empty_field_is_neither(self):
+        self.assertEqual(copies_to_blank({"qty": 0}, {"qty": 3}, {}, ("qty",)), ([], []))
 
 
 class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
@@ -169,6 +213,22 @@ class TestThePatchSkipsWhatItCannotRead(_CommittedTheOldWay):
         self.assertIn(self.boq_name, printed)
         self.assertIn(_SHEET, printed)
         self._assert_unmarked()
+
+    def test_a_sheet_already_marked_by_its_parse_is_left_alone(self):
+        # A commit since #1774 marks its merged rows itself; the patch must not read the sheet at all.
+        node = self._node_name(8)
+        frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 7, update_modified=False)
+        frappe.db.commit()
+        self.addCleanup(self._unmark, node)
+        summary, _ = self._run()
+        self.assertEqual((summary["marked"], summary["skipped"]), ([], []))
+        nodes = self._nodes()
+        self.assertEqual((nodes[10].merged_into_row, nodes[10].combined_rate), (0, 25000))
+
+    def _unmark(self, node):
+        frappe.db.rollback()
+        frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 0, update_modified=False)
+        frappe.db.commit()
 
     def test_a_template_origin_boq_is_skipped_and_logged(self):
         self._with_boq_fields({"origin": "template"})
