@@ -23,7 +23,9 @@ WHAT IS WRITTEN, ON EACH MERGED ROW'S NODE OF THE CURRENT COMMITTED VERSION
     `services/boq_parser/merged_row_copies` calls a copy is set to 0 -- how Frappe stores an empty Float or
     Currency; the columns are NOT NULL: a covered cell fed it, no cell of the row's own did, and it still equals
     its top row's. A client's own value in an unmerged cell stays, and so does one a person typed over the copy
-    (it differs from the top's): that one is kept and logged. Row types are not touched. Every record a person
+    (it differs from the top's): that one is kept and logged. The sheet's review row of the same Excel row gets
+    the same mark and its copies zeroed by the same rules (per-area figures in its JSON columns), because a
+    re-commit and "Set as master template" read the review rows, not the nodes. Row types are not touched. Every record a person
     entered -- BoQ Cell Pricing, BoQ Row BCS Rate, BoQ Row Category, BoQ Cell Remark, BoQ Cell Color, BoQ Cell
     Dismissal, BoQ Cell Reconciliation Choice -- is not read or written: a value already on a merged row goes
     dormant, because the editor hides it, the counts skip it and the downloads never write it (#1775, #1776).
@@ -54,6 +56,7 @@ RAW `set_value`, NOT `doc.save` -- AND WHY SKIPPING THE LIFECYCLE IS CORRECT HER
 from __future__ import annotations
 
 import gc
+import json
 import os
 import uuid
 
@@ -77,6 +80,15 @@ JOB_TIMEOUT_SECONDS = 4 * 60 * 60
 
 _NODE = "BOQ Nodes"
 _NODE_AREA = "BOQ Node Qty By Area"
+_REVIEW_ROW = "BoQ Review Row"
+# A node figure's column on the review row the commit builds it from (commit_pipeline._build_node_pass1).
+_REVIEW_FIELD = {
+    "qty": "qty_total", "supply_rate": "rate_supply", "install_rate": "rate_install",
+    "combined_rate": "rate_combined", "supply_amount": "amount_supply", "install_amount": "amount_install",
+    "total_amount": "amount_total",
+}
+# A per-area amount's key in the review row's nested `amount_by_area` entry (commit_pipeline._explode_area_children).
+_AREA_AMOUNT_KEY = {"supply_amount": "supply", "install_amount": "install", "total_amount": "total"}
 _FINISHED_PARENT = "merged_rows_job"  # never `__global` / `__default`, whose rows every boot loads
 
 
@@ -228,6 +240,54 @@ def _areas(node_name) -> dict:
         fields=["name", "area_name", *NODE_FIGURES])}
 
 
+def _area_json(rr, field) -> dict:
+    value = rr.get(field)
+    value = json.loads(value) if isinstance(value, str) and value else value
+    return value if isinstance(value, dict) else {}
+
+
+def _area_field(figure: str) -> str:
+    """The review row's per-area JSON column that holds a per-area figure."""
+    return "qty_by_area" if figure == "qty" else "rate_by_area" if figure.endswith("_rate") else "amount_by_area"
+
+
+def _review_figures(rr) -> dict:
+    """{(area, field): stored value} of a review row, keyed as `_figures` keys a node's: the per-area JSON is read
+    the way the commit explodes it into the node's children (a flat rate is a combined rate, a flat amount a
+    total)."""
+    out = {(None, f): rr.get(col) for f, col in _REVIEW_FIELD.items()}
+    for area, qty in _area_json(rr, "qty_by_area").items():
+        out[(area, "qty")] = qty
+    for area, rate in _area_json(rr, "rate_by_area").items():
+        if isinstance(rate, dict):
+            out.update({(area, f): v for f, v in rate.items() if f in NODE_FIGURES})
+        else:
+            out[(area, "combined_rate")] = rate
+    for area, amount in _area_json(rr, "amount_by_area").items():
+        if isinstance(amount, dict):
+            out.update({(area, f): amount[k] for f, k in _AREA_AMOUNT_KEY.items() if k in amount})
+        else:
+            out[(area, "total_amount")] = amount
+    return out
+
+
+def _zeroed_review_copies(rr, copies) -> dict:
+    """The review row's columns with each figure of `copies` set to 0, as `frappe.db.set_value` takes them."""
+    updates = {_REVIEW_FIELD[f]: 0 for area, f in copies if area is None}
+    per_area = {area_field: _area_json(rr, area_field)
+                for area_field in {_area_field(f) for area, f in copies if area is not None}}
+    for area, f in copies:
+        if area is None:
+            continue
+        entries = per_area[_area_field(f)]
+        if isinstance(entries.get(area), dict):
+            entries[area][f if f.endswith("_rate") else _AREA_AMOUNT_KEY[f]] = 0
+        else:
+            entries[area] = 0
+    updates.update({area_field: json.dumps(entries) for area_field, entries in per_area.items()})
+    return updates
+
+
 def _own_columns(ws, row, role_map, covered, merged_cells_of_row) -> set[str]:
     """The figure columns of `row` that hold a value of its own: a non-empty cell, or one a merge that makes no
     merged row covers (the reader gives it its merge's top-left value, from the same row)."""
@@ -275,17 +335,26 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
             fields=["name", "source_row_number", *NODE_FIGURES],
         )
     }
+    review_rows = {
+        r.source_row_number: r for r in frappe.get_all(
+            _REVIEW_ROW, filters={"boq": boq, "sheet_name": sheet.sheet_name,
+                                  "source_row_number": ["in", list(set(cells) | tops)]},
+            fields=["name", "source_row_number", *_REVIEW_FIELD.values(),
+                    "qty_by_area", "rate_by_area", "amount_by_area"],
+        )
+    }
     in_merges = _other_merged_cells(ws, set(cells))
     marked = 0
     for excel_row in sorted(cells):
         covered = cells[excel_row]
         top_row = min(covered.values())
+        candidates = copy_candidates(
+            role_map, set(covered), _own_columns(ws, excel_row, role_map, covered, in_merges.get(excel_row, set())))
+        _mark_review_row(review_rows.get(excel_row), review_rows.get(top_row), top_row, candidates)
         node, top = nodes.get(excel_row), nodes.get(top_row)
         if node is None:
             continue  # the row was excluded at commit: no node to mark
         node_areas = _areas(node.name)
-        candidates = copy_candidates(
-            role_map, set(covered), _own_columns(ws, excel_row, role_map, covered, in_merges.get(excel_row, set())))
         ordered = [k for k in _figures(node, node_areas) if k in candidates]
         top_figures = _figures(top, _areas(top.name)) if top else {}
         copies, kept = split_copies(_figures(node, node_areas), top_figures, ordered)
@@ -302,3 +371,16 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
                                    f"kept {what}: it differs from its top row's, so a person typed it"))
         marked += 1
     return marked
+
+
+def _mark_review_row(rr, top, top_row, candidates) -> None:
+    """Mark a merged row's review row and zero its copies, under the node's rules: a re-commit and "Set as master
+    template" read the mark and the figures from the review row, not the node. Raw write: a BoQ Review Row has no
+    doc_events, and a typed value it keeps is logged once, by the node."""
+    if rr is None:
+        return
+    figures = _review_figures(rr)
+    copies, _kept = split_copies(figures, _review_figures(top) if top else {},
+                                 [k for k in figures if k in candidates])
+    frappe.db.set_value(_REVIEW_ROW, rr.name, {"merged_into_row": top_row, **_zeroed_review_copies(rr, copies)},
+                        update_modified=False)

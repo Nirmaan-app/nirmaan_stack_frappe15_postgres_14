@@ -311,3 +311,61 @@ class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
         self.assertEqual([(b, s) for b, s, _ in summary["skipped"]], [(self.boq_name, _SHEET)])
         self.assertIn("template", printed)
         self._assert_unmarked()
+
+
+class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
+    """A re-commit and "Set as master template" read the review rows, not the nodes (#1773 review, finding 1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.template = None
+        cls._run()
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        if cls.template:
+            frappe.db.delete("BoQ Template Row", {"template": cls.template})
+            frappe.db.delete("BoQ Template Sheet", {"parent": cls.template, "parenttype": "BoQ Template"})
+            frappe.db.delete("BoQ Template", {"name": cls.template})
+            frappe.db.commit()
+        super().tearDownClass()
+
+    def test_the_review_rows_name_each_merged_rows_top_and_carry_no_copies(self):
+        rows = {r.source_row_number: r for r in frappe.get_all(
+            "BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET}, fields=["*"])}
+        self.assertEqual({n: r.merged_into_row for n, r in rows.items() if r.merged_into_row}, _MERGED)
+        for excel_row in _MERGED:
+            r = rows[excel_row]
+            with self.subTest(row=excel_row):
+                self.assertFalse(r.qty_total)
+                self.assertFalse(r.rate_combined)
+                self.assertFalse(r.amount_total)
+                self.assertFalse(any((frappe.parse_json(r.qty_by_area or "{}") or {}).values()))
+        self.assertEqual((rows[7].qty_total, rows[7].rate_combined, rows[7].amount_total), (1, 100000, 100000))
+
+    def test_a_recommit_keeps_the_marks_and_the_blanked_copies(self):
+        with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
+                          side_effect=_fetch_boq_file_to_tempfile):
+            result = commit_pipeline.commit_boq(self.boq_name, [_SHEET], confirm_orphan=1)
+        self.assertEqual(result["failed"], [])
+        nodes = self._nodes()
+        self.assertEqual({r: n.merged_into_row for r, n in nodes.items() if n.merged_into_row}, _MERGED)
+        for excel_row in _MERGED:
+            n = nodes[excel_row]
+            with self.subTest(row=excel_row):
+                self.assertEqual((n.qty, n.combined_rate, n.total_amount), (0, 0, 0))
+        area_qty = frappe.get_all("BOQ Node Qty By Area", filters={"parent": nodes[16].name}, pluck="qty")
+        self.assertFalse(any(area_qty), "row 16's per-area qty copied from row 15")
+
+    def test_a_template_made_from_the_job_marked_boq_keeps_the_marks(self):
+        from nirmaan_stack.api.boq.wizard import template_materialize
+
+        frappe.db.set_value("BOQs", self.boq_name, "is_template_source", 1)
+        frappe.db.commit()
+        with patch.object(template_materialize, "_existing_master", return_value=None):
+            type(self).template = template_materialize.set_as_master_template(seed_boq=self.boq_name)["template"]
+        rows = frappe.get_all("BoQ Template Row", filters={"template": self.template, "sheet_name": _SHEET},
+                              fields=["source_row_number", "merged_into_row"])
+        self.assertEqual({r.source_row_number: r.merged_into_row for r in rows if r.merged_into_row}, _MERGED)
