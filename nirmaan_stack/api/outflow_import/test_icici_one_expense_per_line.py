@@ -5,17 +5,17 @@
 
     DEVENV test --module nirmaan_stack.api.outflow_import.test_icici_one_expense_per_line
 
-An ICICI statement can print one Tran. Id on two different lines (two insurance renewals paid in one transfer
-batch: same id, amount, date and direction, different remarks). The upload keeps both
-(`duplicates.WIDE_IDENTITY_SOURCES`), and a person Creates an Expense from each. One line still never takes two:
-a hand Create does not lock its line, so the one-Expense index is what refuses the second of two Creates that
-started together. Every other source keeps one created Expense per Txn Id.
+An ICICI statement can print one Tran. Id on two different lines: same id, amount, date and direction, different
+remarks. The upload keeps both (`duplicates.WIDE_IDENTITY_SOURCES`), and a person Creates an Expense from each.
+One line still never takes two: a hand Create does not lock its line, so the one-Expense index is what refuses
+the second of two Creates that started together. Every other source keeps one created Expense per Txn Id.
 
 HOW THE RACE IS FORCED, as `test_cashbook_one_expense_race` does: the late connection makes one read (its
 snapshot), waits while the early Create commits, then runs the same Create.
 
 ⚠️ RUNS AGAINST THE ENV'S DATABASE AND COMMITS. Every line is staged directly, and each batch is purged with the
-expenses created from it (`RecordedMoneyFixture`).
+expenses created from it (`RecordedMoneyFixture`). The index and patch cases write raw match rows inside their
+own transaction and roll it back.
 """
 
 import threading
@@ -24,6 +24,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.outflow_import.expenses import create_expense
+from nirmaan_stack.api.outflow_import.test_cashbook_one_expense_per_txn import _index_exists
 from nirmaan_stack.api.outflow_import.test_cashbook_one_expense_race import _on_own_connection
 from nirmaan_stack.api.outflow_import.test_recorded_money_guard import (
     BATCH_DOCTYPE,
@@ -32,11 +33,17 @@ from nirmaan_stack.api.outflow_import.test_recorded_money_guard import (
     ROW_DOCTYPE,
     RecordedMoneyFixture,
 )
+from nirmaan_stack.patches.v3_0 import outflow_match_one_expense_per_passbook_line as patch_module
 from nirmaan_stack.services.outflow_import.duplicates import WIDE_IDENTITY_SOURCES
-from nirmaan_stack.services.outflow_import.import_created_expense import is_import_created_expense_refusal
+from nirmaan_stack.services.outflow_import.import_created_expense import (
+    IMPORT_CREATED_EXPENSE_INDEX,
+    IMPORT_CREATED_EXPENSE_PREDICATE,
+    is_import_created_expense_refusal,
+)
 from nirmaan_stack.services.outflow_import.parser import SUPPORTED_SOURCES
 from nirmaan_stack.services.outflow_import.settle import NON_PROJECT_EXPENSE
 from nirmaan_stack.services.outflow_import.settlement_reference import resolve_settlement_reference
+from nirmaan_stack.services.outflow_import.sources import CASHFREE_SOURCE
 from nirmaan_stack.services.outflow_import.sources import ICICI_STATEMENT_SOURCE as ICICI
 from nirmaan_stack.services.outflow_import.status import ROW_MISMATCHED, ROW_SETTLED
 
@@ -117,7 +124,7 @@ class TwoLinesOneTxnIdCase(RecordedMoneyFixture):
             release.set()
             late.join(300)
             frappe.db.commit()  # a fresh snapshot for this connection, after the late one ended
-            return out.get("error", "").splitlines()[0] if out.get("error") else ""
+            return out.get("error", "").split("\n", 1)[0]
 
         if not snapshot_taken.wait(60):
             self.fail(finish() or "the late connection never took its snapshot")
@@ -179,8 +186,9 @@ class TestOneLineNeverGetsTwoExpenses(TwoLinesOneTxnIdCase):
         self.assertEqual(self._expenses_of(self.second), [second_expense])
 
 
-class TestTheIndexKeyOfEachSource(FrappeTestCase):
-    """The index itself, on raw created-Expense match rows inside this test's transaction (rolled back)."""
+class RawMatchRowsCase(FrappeTestCase):
+    """Raw created-Expense match rows inside this test's transaction: the rollback removes them, and puts back
+    an index the test dropped."""
 
     def setUp(self):
         super().setUp()
@@ -188,26 +196,37 @@ class TestTheIndexKeyOfEachSource(FrappeTestCase):
 
     def tearDown(self):
         frappe.db.rollback()
+        self.assertTrue(_index_exists(), "the index did not come back after the test's rollback")
         super().tearDown()
 
+    def _line(self, line: str) -> str:
+        return f"TESTLINE-{self.token}-{line}"
+
+    def _txn_id(self, txn_id: str) -> str:
+        return f"TESTTXN-{self.token}-{txn_id}"
+
+    def _insert(self, source, line: str, txn_id: str) -> None:
+        """One Settled match row that created an Expense of its own, from `line` of `source`."""
+        frappe.db.sql(
+            """INSERT INTO "tabOutflow Row Match"
+               (name, import_row, transfer_id, target_doctype, target_name, match_kind, created_by_import,
+                source, creation, modified)
+               VALUES (%s, %s, %s, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
+            (
+                frappe.generate_hash(length=12),
+                self._line(line),
+                self._txn_id(txn_id),
+                f"TESTNPE-{frappe.generate_hash(length=10)}",
+                source,
+            ),
+        )
+
     def _is_refused(self, source, line: str, txn_id: str) -> bool:
-        """Insert one Settled, import-created Expense match row; True when the one-Expense index refused it."""
+        """`_insert`, and whether the one-Expense index refused it."""
         savepoint = f"ofm_key_{frappe.generate_hash(length=10)}"
         frappe.db.savepoint(savepoint)
         try:
-            frappe.db.sql(
-                """INSERT INTO "tabOutflow Row Match"
-                   (name, import_row, transfer_id, target_doctype, target_name, match_kind, created_by_import,
-                    source, creation, modified)
-                   VALUES (%s, %s, %s, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
-                (
-                    frappe.generate_hash(length=12),
-                    f"TESTLINE-{self.token}-{line}",
-                    f"TESTTXN-{self.token}-{txn_id}",
-                    f"TESTNPE-{frappe.generate_hash(length=10)}",
-                    source,
-                ),
-            )
+            self._insert(source, line, txn_id)
         except Exception as exc:
             frappe.db.rollback(save_point=savepoint)
             if not is_import_created_expense_refusal(exc):
@@ -215,17 +234,22 @@ class TestTheIndexKeyOfEachSource(FrappeTestCase):
             return True
         return False
 
+    def _assert_keyed_on_the_line(self, source) -> None:
+        self.assertFalse(self._is_refused(source, f"{source}-A", source))
+        self.assertFalse(
+            self._is_refused(source, f"{source}-B", source),
+            f"a second line of one Txn Id was refused its own Expense. If {source!r} is new in "
+            "WIDE_IDENTITY_SOURCES, add a patch that rebuilds the index.",
+        )
+        self.assertTrue(self._is_refused(source, f"{source}-A", source))
+
+
+class TestTheIndexKeyOfEachSource(RawMatchRowsCase):
     def test_a_source_that_repeats_a_txn_id_across_lines_holds_one_expense_per_line(self):
         self.assertIn(ICICI, WIDE_IDENTITY_SOURCES)
         for source in sorted(WIDE_IDENTITY_SOURCES):
             with self.subTest(source):
-                self.assertFalse(self._is_refused(source, "A", source))
-                self.assertFalse(
-                    self._is_refused(source, "B", source),
-                    f"a second line of one Txn Id was refused its own Expense. If {source!r} is new in "
-                    "WIDE_IDENTITY_SOURCES, add a patch that rebuilds the index.",
-                )
-                self.assertTrue(self._is_refused(source, "A", source))
+                self._assert_keyed_on_the_line(source)
 
     def test_every_other_source_holds_one_expense_per_txn_id(self):
         others = [source for source in SUPPORTED_SOURCES if source not in WIDE_IDENTITY_SOURCES]
@@ -234,3 +258,57 @@ class TestTheIndexKeyOfEachSource(FrappeTestCase):
             with self.subTest(source):
                 self.assertFalse(self._is_refused(source, f"{source}-A", str(source)))
                 self.assertTrue(self._is_refused(source, f"{source}-B", str(source)))
+
+
+class TestThePatch(RawMatchRowsCase):
+    """The patch, inside this test's transaction."""
+
+    def _drop_the_index(self):
+        frappe.db.sql(f'DROP INDEX "{IMPORT_CREATED_EXPENSE_INDEX}"')
+
+    def test_it_replaces_an_index_keyed_on_the_txn_id(self):
+        self._drop_the_index()
+        frappe.db.sql(
+            f"""CREATE UNIQUE INDEX {IMPORT_CREATED_EXPENSE_INDEX}
+               ON "tabOutflow Row Match" (transfer_id) WHERE {IMPORT_CREATED_EXPENSE_PREDICATE}"""
+        )
+        self.assertFalse(self._is_refused(ICICI, "OLD-A", "OLD"))
+        self.assertTrue(self._is_refused(ICICI, "OLD-B", "OLD"))
+
+        patch_module.execute()
+
+        self._assert_keyed_on_the_line(ICICI)
+
+    def test_two_lines_of_one_txn_id_that_each_created_an_expense_do_not_block_it(self):
+        self._drop_the_index()
+        self._insert(ICICI, "A", "SHARED")
+        self._insert(ICICI, "B", "SHARED")
+
+        patch_module.execute()
+
+        self.assertTrue(_index_exists())
+
+    def test_it_refuses_a_line_already_settled_to_two_created_expenses_and_names_it(self):
+        self._drop_the_index()
+        self._insert(ICICI, "TWICE", "SHARED")
+        self._insert(ICICI, "TWICE", "SHARED")
+        self._insert(ICICI, "ONCE", "SHARED")
+
+        with self.assertRaises(frappe.ValidationError) as caught:
+            patch_module.execute()
+
+        self.assertIn(self._line("TWICE"), str(caught.exception))
+        self.assertNotIn(self._line("ONCE"), str(caught.exception))
+        self.assertNotIn(self._txn_id("SHARED"), str(caught.exception))
+        self.assertFalse(_index_exists())
+
+    def test_it_refuses_a_txn_id_of_another_source_settled_to_two_created_expenses_and_names_it(self):
+        self._drop_the_index()
+        self._insert(CASHFREE_SOURCE, "A", "GATEWAY")
+        self._insert(CASHFREE_SOURCE, "B", "GATEWAY")
+
+        with self.assertRaises(frappe.ValidationError) as caught:
+            patch_module.execute()
+
+        self.assertIn(self._txn_id("GATEWAY"), str(caught.exception))
+        self.assertFalse(_index_exists())
