@@ -32,7 +32,7 @@ from nirmaan_stack.services.boq_parser.hierarchy import (
     resolve_hierarchy,
 )
 from nirmaan_stack.services.boq_parser.multi_area_detection import MultiAreaPattern, detect_multi_area_pattern
-from nirmaan_stack.services.boq_parser.reader import BoqReader
+from nirmaan_stack.services.boq_parser.reader import BoqReader, first_data_row
 
 # Column roles whose values are text visible to the user — numeric cell values
 # in these columns should be formatted as the author saw them on screen (Bug 17).
@@ -262,18 +262,14 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             col for col, cr in sheet_config.column_role_map.items()
             if cr.role in MERGE_ROLE_ROLES
         }
-        # First data row (GLOSSARY): header_row + 1, advanced past the excluded rows that
-        # immediately follow the header. An excluded row further down the sheet does not count.
-        first_data_row = (header_row or 0) + 1
-        while first_data_row in skip_rows:
-            first_data_row += 1
+        data_start = first_data_row(header_row, sheet_config.skip_top_rows_after_header)
 
         raw_rows = [
             rr for rr in reader.iter_rows(
                 sheet_name,
                 text_role_columns=text_role_columns,
                 merge_role_columns=merge_role_columns,
-                first_data_row=first_data_row,
+                first_data_row=data_start,
             )
             if rr.row_number not in skip_rows
             and (header_row is None or rr.row_number >= header_row)
