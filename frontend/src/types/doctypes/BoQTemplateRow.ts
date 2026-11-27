@@ -42,4 +42,6 @@ export interface BoQTemplateRowDocType {
 	row_notes?: string | null
 	/** Append Notes Raw : JSON */
 	append_notes_raw?: unknown | null
+	/** Merged Into Row : Int */
+	merged_into_row?: number
 }
