@@ -8,9 +8,9 @@ original .xlsx with the user's pricing + annotations stamped IN, and returns its
 for download. It NEVER touches the original on S3 (copy-on-write) and NEVER writes
 amounts, formulas, or structure -- the tendering document is client-owned (governing
 principle 0): we write RATES only (and the user's own color/remark annotations).
-THE ONE EXCEPTION (ADR-0051, #1776): on each ticked sheet it splits the data rows' vertical merges
-over a unit / qty / rate / amount column (export_merges.split_role_column_merges), keeping
-each split cell's look, so a merged item downloads; rates still land on top rows only.
+Every merge of the client's file stays (ADR-0052, #1789): a merged item's rate lands in its
+merge's top cell, a rate stored on a merged row is left out (export_merges.drop_merged_row_rates),
+and a rate aimed at a cell a merge covers is never written; both are counted.
 
 What it stamps, per ticked sheet, onto a fresh copy:
   - RATES (BoQ Cell Pricing, is_current + is_filled): the rate value INTO its
@@ -36,8 +36,8 @@ What it stamps, per ticked sheet, onto a fresh copy:
     write-back NEVER overwrites real data or writes into a merge, yet never dead-ends the export.
 
 After stamping + saving the copy, a POST-SAVE FIDELITY ASSERTION re-opens the saved file
-and verifies the amount-formula count, worksheet count and defined-name count are unchanged
-vs the pre-stamp copy, and the merged-range count fell by exactly the merges split -- a
+and verifies the amount-formula count, worksheet count, defined-name count
+and the merged-range count are unchanged vs the pre-stamp copy -- a
 mismatch FAILS the export (nothing is handed to a client and last_exported_at is not stamped).
 
 Grid-only general-specs sheets (treat_as == "master_preamble") carry no rates/nodes; they
@@ -60,6 +60,7 @@ from typing import Any
 
 import frappe
 import openpyxl
+from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
@@ -159,28 +160,36 @@ def _rightmost_mapped_col_index(column_role_map: dict) -> int:
     return max(idxs) if idxs else 0
 
 
-def _stamp_rates(ws, pricing_rows: list[dict]) -> tuple[list[dict], list[tuple]]:
+def _stamp_rates(ws, pricing_rows: list[dict]) -> tuple[list[dict], list[tuple], int]:
     """Stamp each filled rate into its (col_letter, excel_row) cell -- RATES ONLY.
     PER-CELL FORMULA SKIP: a cell whose data_type == 'f' is LEFT UNTOUCHED and recorded as
     skipped (decided against the REAL file, never inferred from the role name).
+    COVERED-CELL SKIP (#1789): a cell a merge covers (any cell of it but its top-left) cannot
+    hold a value, so a rate aimed at one is never written and is counted instead. The merge
+    stays whole; its top-left cell is where its rate goes.
 
-    Returns (skipped, written): the list of skipped {excel_row, col_letter} entries AND the
-    list of (col_letter, excel_row) addresses ACTUALLY written. The priced-cell highlight is
-    driven by `written` (the truly-stamped cells), NOT the input pricing list, so a skipped
-    formula cell is EXCLUDED from the highlight -- the teal mark is the live signal of the
-    rates-only + formula-skip safety rule."""
+    Returns (skipped, written, covered): the list of skipped {excel_row, col_letter} formula
+    entries, the list of (col_letter, excel_row) addresses ACTUALLY written, and the count of
+    rates aimed at a covered cell. The priced-cell highlight is driven by `written` (the
+    truly-stamped cells), NOT the input pricing list, so a skipped formula cell is EXCLUDED
+    from the highlight -- the teal mark is the live signal of the rates-only + formula-skip
+    safety rule."""
     skipped: list[dict] = []
     written: list[tuple] = []
+    covered = 0
     for p in pricing_rows:
         col = p["col_letter"]
         row = int(p["excel_row"])
         cell = ws[f"{col}{row}"]
+        if isinstance(cell, MergedCell):  # openpyxl refuses a value on a covered cell
+            covered += 1
+            continue
         if cell.data_type == "f":  # a formula -> never overwrite (e.g. combined =SUM(supply,install))
             skipped.append({"excel_row": row, "col_letter": col})
             continue
         cell.value = p["rate"]
         written.append((col, row))
-    return skipped, written
+    return skipped, written, covered
 
 
 def _apply_priced_highlight(ws, written_cells: list[tuple]) -> int:
@@ -377,9 +386,9 @@ def _generate_priced_workbook(
         )
 
         pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
-        if merged_skipped:
-            merged_skipped_by_sheet[sn] = merged_skipped
-        skipped, written = _stamp_rates(ws, pricing)
+        skipped, written, covered = _stamp_rates(ws, pricing)
+        if merged_skipped + covered:
+            merged_skipped_by_sheet[sn] = merged_skipped + covered
         _apply_colors(ws, colors)
         # System priced-cell highlight LAST so it WINS over any user color on a stamped rate
         # cell (RULE 2); driven by `written`, so skipped formula cells get NO teal (RULE 1).
@@ -445,8 +454,9 @@ def export_priced_workbook(boq_name: str = None, sheet_names: Any = None) -> dic
     forever-reference).
 
     Returns {filename, content_type, content_base64, exported_sheets,
-    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates stored on a
-    merged row, left out}), remark_columns, last_exported_at}. 5b decodes content_base64 ->
+    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates left out because
+    they are stored on a merged row or aimed at a covered cell of a merge}), remark_columns,
+    last_exported_at}. 5b decodes content_base64 ->
     Blob -> browser download and surfaces skipped_formula_columns.
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_writeback.export_priced_workbook
     """

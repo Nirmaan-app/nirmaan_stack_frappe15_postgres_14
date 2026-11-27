@@ -449,7 +449,7 @@ def _write_bcs_block(ws, plan, boq_name: str, sheet_name: str) -> dict:
     caller surfaces it, because a silently absent cost block on an internal cost file is worse
     than a visible refusal. `merged_skipped` counts the stored cost rows (one per row, whatever
     its supply, install and combined figures) left out because the row is a merged row
-    (ADR-0051: a merged item's figures sit on its top row only); it is set even when the block
+    (ADR-0052: a merged item's figures sit on its top row only); it is set even when the block
     is skipped after that point."""
     empty = {"cost_columns": {}, "total_column": None, "rows": 0, "formulas": 0,
              "merged_skipped": 0}
@@ -689,11 +689,12 @@ def _generate_internal_workbook(
     """Stamp the client-facing layers AND the cost block onto the workbook at src_path (a
     throwaway COPY), assert fidelity, and return the download payload.
 
-    ⚠️ THE PASS ORDER MIRRORS THE CLIENT EXPORT'S AND THEN ADDS ONE STEP. The merged-item
-    split (ADR-0051), rates, then user colours, then the system teal LAST so it wins on a
-    stamped rate cell, then the REMARK COLUMN, then the COST BLOCK. A rate or a cost stored on a
-    merged row is left out and counted (`merged_row_values_skipped`, `merged_row_costs_skipped`),
-    so every figure the block writes sits on a merged item's top row.
+    ⚠️ THE PASS ORDER MIRRORS THE CLIENT EXPORT'S AND THEN ADDS ONE STEP. Rates, then user
+    colours, then the system teal LAST so it wins on a stamped rate cell, then the REMARK
+    COLUMN, then the COST BLOCK. Every merge of the client's file stays (ADR-0052). A rate or a
+    cost stored on a merged row is left out and counted (`merged_row_values_skipped`,
+    `merged_row_costs_skipped`), as is a rate aimed at a covered cell of a merge, so every
+    figure the block writes sits on a merged item's top row.
 
     ⚠️ REMARKS BEFORE THE BLOCK -- REVERSED at the live check (owner ruling 2026-08-19; this
     read the other way round under planning Q9). `Nirmaan Remarks` keeps the position it holds
@@ -757,12 +758,12 @@ def _generate_internal_workbook(
             order_by="excel_row asc",
         )
 
-        # Merged items exactly as the client download treats them (ADR-0051): the same split,
-        # and a rate stored on a merged row left out and counted.
+        # Merged items exactly as the client download treats them (ADR-0052): every merge kept,
+        # and a rate stored on a merged row or aimed at a covered cell left out and counted.
         pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
-        if merged_skipped:
-            merged_rates_skipped[sn] = merged_skipped
-        skipped, written = _stamp_rates(ws, pricing)
+        skipped, written, covered = _stamp_rates(ws, pricing)
+        if merged_skipped + covered:
+            merged_rates_skipped[sn] = merged_skipped + covered
         _apply_colors(ws, colors)
         _apply_priced_highlight(ws, written)
 
@@ -803,13 +804,12 @@ def _generate_internal_workbook(
             skipped_by_sheet[sn] = sorted({s["col_letter"] for s in skipped})
         exported.append(sn)
 
-    # ⚠️ THE FIDELITY GUARD IS THE CLIENT EXPORT'S, WITH TWO TERMS ADJUSTED (planning Q10;
-    # ADR-0051). That guard asserts the saved copy carries the SAME number of formulas, merges,
+    # ⚠️ THE FIDELITY GUARD IS THE CLIENT EXPORT'S, WITH ONE TERM ADJUSTED (planning Q10). That
+    # guard asserts the saved copy carries the SAME number of formulas, merges,
     # worksheets and defined names as the workbook we loaded -- it exists to catch openpyxl
     # silently mangling the client's own formulas on a round trip. This export adds formulas ON
-    # PURPOSE, so the expectation is `before + exactly the number we wrote`; it splits merged
-    # items exactly as the client export does, so merges are `before - exactly the number
-    # split`. Worksheets and defined names stay untouched. Asserting nothing about formulas
+    # PURPOSE, so the expectation is `before + exactly the number we wrote`. Merges (ADR-0052),
+    # worksheets and defined names stay untouched. Asserting nothing about formulas
     # instead would have thrown away the guard's main job to make room for its one legitimate
     # exception.
     expected = {**before, "formulas": before["formulas"] + formulas_written}
@@ -863,7 +863,8 @@ def export_priced_workbook_with_bcs(boq_name: str = None, sheet_names: Any = Non
     on a missing `source_file_url`.
 
     Returns {filename, content_type, content_base64, exported_sheets, skipped_formula_columns,
-    merged_row_values_skipped ({sheet: count of rate cells stored on a merged row, left out}),
+    merged_row_values_skipped ({sheet: count of rate cells left out because they are stored on a
+    merged row or aimed at a covered cell of a merge}),
     merged_row_costs_skipped ({sheet: count of BCS cost rows stored on a merged row, left out}),
     remark_columns, cost_blocks, cost_skipped}. NOTHING is written to the database -- in
     particular `last_exported_at` is left alone (see `_generate_internal_workbook`).

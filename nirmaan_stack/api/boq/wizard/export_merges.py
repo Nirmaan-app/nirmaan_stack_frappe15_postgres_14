@@ -1,17 +1,14 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and contributors
 # For license information, please see license.txt
 
-"""Merged items in a priced workbook download (spec #1773, ticket #1776; ADR-0051).
+"""Merged items in a priced workbook download (spec #1773, tickets #1776 and #1789; ADR-0052).
 
 A client sheet can merge a Unit, Qty, Rate or Amount cell down over several rows: one item whose
 description runs on. The rows below the merge's top are merged rows (#1774); their figures belong
-to the top row. Before rates are stamped, a priced download:
-
-  - leaves out any rate still stored on a merged row (`drop_merged_row_rates`), and counts it;
-  - splits exactly the vertical merges over a unit / qty / rate / amount column below the header
-    row of each sheet it exports (`split_role_column_merges`), keeping each split cell's look,
-    and leaves every other merge. The fidelity check then expects exactly that many fewer merged
-    ranges.
+to the top row. A priced download keeps every merge of the client's file, and before rates are
+stamped it leaves out any rate still stored on a merged row (`drop_merged_row_rates`), and counts
+it. A rate aimed at a covered cell of a merge, which a BoQ whose merged rows are not yet marked
+can still hold, is skipped and counted by `export_writeback._stamp_rates` itself.
 
 A merge it leaves past the mapped columns still takes its columns: every column the download adds
 (Nirmaan Remarks, and the internal download's cost block) goes in the first column that
@@ -26,6 +23,7 @@ from __future__ import annotations
 import frappe
 
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
+
 
 def merged_excel_rows(boq_sheet: str) -> set[int]:
     """The Excel rows of a committed BoQ Sheet that are merged rows, read through the one batched

@@ -419,3 +419,67 @@ class TestBothDownloadsKeepEveryMerge(_CommittedFixtureWithCosts):
             with self.subTest(download=generate.__name__):
                 _, ws = self._export(generate=generate)
                 self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES)
+
+    def _unmark_merged_rows(self):
+        """Clear the merged-row mark on the committed nodes, as on a BoQ committed before #1774,
+        and put it back after the test."""
+        marks = {n.name: n.merged_into_row for n in frappe.get_all(
+            "BOQ Nodes", filters={"boq": self.boq_name, "merged_into_row": [">", 0]},
+            fields=["name", "merged_into_row"])}
+        self.assertEqual(len(marks), len(fx.MERGED_ROWS), "the fixture's merged rows are marked")
+
+        def restore():
+            for name, top in marks.items():
+                frappe.db.set_value("BOQ Nodes", name, "merged_into_row", top,
+                                    update_modified=False)
+            frappe.db.commit()
+
+        self.addCleanup(restore)
+        for name in marks:
+            frappe.db.set_value("BOQ Nodes", name, "merged_into_row", 0, update_modified=False)
+        frappe.db.commit()
+
+    def test_a_boq_whose_merged_rows_are_not_marked_still_downloads(self):
+        # E8 and E10 are covered cells of the merges E7:E8 and E9:E11: never written, counted.
+        self._unmark_merged_rows()
+        self._add_rate(7, 111.0)
+        self._add_rate(8, 222.0)
+        self._add_rate(10, 333.0)
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                res, ws = self._export(generate=generate)
+                self.assertEqual(ws["E7"].value, 111.0)
+                self.assertEqual([ws["E8"].value, ws["E10"].value], [None, None])
+                self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 2})
+                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _ALL_MERGES)
+
+    def test_a_value_aimed_at_a_covered_cell_of_an_across_merge_is_not_written(self):
+        # Row 14 is no merged row, but its E14:F14 merge covers F14: a rate stored there (as on a
+        # sheet whose supply and install rates sit side by side under one merge) is counted.
+        self._add_rate(14, 2000.0, col_letter="E")
+        self._add_rate(14, 50.0, col_letter="F")
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                res, ws = self._export(generate=generate)
+                self.assertEqual(ws["E14"].value, 2000.0, "the merge's top cell takes its rate")
+                self.assertIsNone(ws["F14"].value)
+                self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
+
+    def test_the_safety_check_refuses_a_merge_lost_or_added(self):
+        n = len(_ALL_MERGES)
+        cases = (("lost", lambda ws: ws.unmerge_cells("B12:B13"), n - 1),
+                 ("added", lambda ws: ws.merge_cells("B6:B7"), n + 1))
+        for module, generate in ((export_writeback, _generate_priced_workbook),
+                                 (export_bcs_writeback, _generate_internal_workbook)):
+            real = module._stamp_rates
+            for label, change, after in cases:
+                def stamp_and_change(ws, pricing, change=change):
+                    result = real(ws, pricing)
+                    change(ws)
+                    return result
+
+                with self.subTest(download=generate.__name__, merge=label):
+                    with patch.object(module, "_stamp_rates", side_effect=stamp_and_change):
+                        with self.assertRaises(frappe.ValidationError) as ctx:
+                            self._export(generate=generate)
+                    self.assertIn(f"merges: {n} -> {after}", str(ctx.exception))

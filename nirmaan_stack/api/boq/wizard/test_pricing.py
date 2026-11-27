@@ -3065,7 +3065,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
         ws["D36"] = 10
         ws["E36"] = None                  # a blank rate cell
         ws["F36"] = "=D36*E36"            # paired amount formula
-        skipped, written = _stamp_rates(ws, [{"excel_row": 36, "col_letter": "E", "rate": 123.45}])
+        skipped, written, _ = _stamp_rates(ws, [{"excel_row": 36, "col_letter": "E", "rate": 123.45}])
         self.assertEqual(ws["E36"].value, 123.45, "rate stamped into the blank cell")
         self.assertEqual(ws["F36"].value, "=D36*E36", "paired amount formula preserved")
         self.assertEqual(skipped, [], "a value cell is not skipped")
@@ -3074,7 +3074,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
     def test_stamp_rates_skips_formula_cell(self):
         wb, ws = _new_ws()
         ws["E10"] = "=SUM(H10:I10)"       # the VRF combined-rate case (a formula rate cell)
-        skipped, written = _stamp_rates(ws, [{"excel_row": 10, "col_letter": "E", "rate": 999.0}])
+        skipped, written, _ = _stamp_rates(ws, [{"excel_row": 10, "col_letter": "E", "rate": 999.0}])
         self.assertEqual(ws["E10"].value, "=SUM(H10:I10)", "formula rate cell NOT overwritten")
         self.assertEqual(skipped, [{"excel_row": 10, "col_letter": "E"}], "formula cell reported skipped")
         self.assertEqual(written, [], "a skipped formula cell is NOT reported written (-> no highlight)")
@@ -3084,7 +3084,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
         ws["E1"] = "=A1+B1"   # formula -> skip
         ws["E2"] = 500        # static value -> overwrite
         ws["E3"] = None       # blank -> overwrite
-        skipped, written = _stamp_rates(ws, [
+        skipped, written, _ = _stamp_rates(ws, [
             {"excel_row": 1, "col_letter": "E", "rate": 1.0},
             {"excel_row": 2, "col_letter": "E", "rate": 2.0},
             {"excel_row": 3, "col_letter": "E", "rate": 3.0},
@@ -3100,7 +3100,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
     def test_priced_highlight_on_stamped_cell(self):
         wb, ws = _new_ws()
         ws["E36"] = None
-        _, written = _stamp_rates(ws, [{"excel_row": 36, "col_letter": "E", "rate": 50.0}])
+        _, written, _ = _stamp_rates(ws, [{"excel_row": 36, "col_letter": "E", "rate": 50.0}])
         n = _apply_priced_highlight(ws, written)
         self.assertEqual(n, 1)
         self.assertEqual(ws["E36"].fill.fill_type, "solid")
@@ -3111,7 +3111,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
     def test_priced_highlight_excludes_skipped_formula_cell(self):
         wb, ws = _new_ws()
         ws["E10"] = "=SUM(H10:I10)"   # a formula rate cell -> skipped, never written
-        _, written = _stamp_rates(ws, [{"excel_row": 10, "col_letter": "E", "rate": 999.0}])
+        _, written, _ = _stamp_rates(ws, [{"excel_row": 10, "col_letter": "E", "rate": 999.0}])
         _apply_priced_highlight(ws, written)
         # RULE 1: a skipped formula cell gets NO teal (no fill applied).
         self.assertIsNone(ws["E10"].fill.fill_type, "skipped formula cell has NO highlight")
@@ -3126,7 +3126,7 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
         # Simulate the worker's pass order: stamp -> apply_colors -> apply_priced_highlight.
         wb, ws = _new_ws()
         ws["E5"] = None   # will be stamped
-        _, written = _stamp_rates(ws, [{"excel_row": 5, "col_letter": "E", "rate": 7.0}])
+        _, written, _ = _stamp_rates(ws, [{"excel_row": 5, "col_letter": "E", "rate": 7.0}])
         _apply_colors(ws, [
             {"excel_row": 5, "col_letter": "E", "color": "red"},   # collision: same as a stamped cell
             {"excel_row": 5, "col_letter": "B", "color": "blue"},  # non-stamped cell
