@@ -35,9 +35,10 @@ SKIPPED, AND LOGGED WITH ITS BOQ AND SHEET
 
 IDEMPOTENT AND RESUMABLE
     Each sheet commits on its own, and a BoQ is recorded as finished (`DefaultValue` under parent
-    `_FINISHED_PARENT`, one row per BoQ) in the commit of its last sheet; a run skips the finished BoQs, so after a
-    crash or a timeout a rerun (`queue()` again, or `bench execute` on `run`) goes on from the BoQ it stopped in.
-    A BoQ whose workbook could not be fetched or opened is not recorded, so a rerun tries it again. A sheet that
+    `_FINISHED_PARENT`, one row per BoQ, committed right after its sheets); a run skips the finished BoQs, so after
+    a crash or a timeout a rerun (`queue()` again, or `bench execute` on `run`) goes on from the BoQ it stopped in.
+    A BoQ whose workbook could not be fetched or opened, or one of whose sheets failed (a lock timeout, a lost
+    connection), is not recorded, so a rerun tries it again. A sheet that
     already has a marked row (by its parse since #1774, or by an earlier run) is left alone.
 
 RAW `set_value`, NOT `doc.save` -- AND WHY SKIPPING THE LIFECYCLE IS CORRECT HERE (CODING_STANDARDS rule 1)
@@ -56,9 +57,10 @@ import gc
 import os
 import uuid
 
-import frappe
 import openpyxl
 from openpyxl.utils import column_index_from_string, get_column_letter
+
+import frappe
 
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.revision_carry import _committed_data_sheet
@@ -82,13 +84,19 @@ def queue() -> str | None:
     """Start `run_queued` as a background operation on the long queue (services/background_ops): it is queued once
     the caller's transaction commits, and its status record (state, a BoQ count as progress, start and end times,
     the worker's peak memory) is kept for 24 h under the op id printed here. A second start while one is queued or
-    running is refused, and printed, never raised: it must not fail the migrate. Returns the op id, or None."""
+    running is refused, and so is a start with Redis down: each is printed, never raised, so it never fails
+    the migrate. Returns the op id, or None."""
     op_id = str(uuid.uuid4())
     try:
         background_ops.start(KIND, f"{__name__}.run_queued", op_id=op_id, timeout=JOB_TIMEOUT_SECONDS,
                              one_per_user=_BUSY)
     except frappe.ValidationError as exc:
         print(f"Merged rows: not queued again: {exc}")
+        return None
+    except Exception as exc:  # noqa: BLE001 -- Redis down during migrate: say how to queue it, never fail migrate
+        print(f"Merged rows: the marking job was not queued ({exc}); queue it once Redis and the workers are up: "
+              f"bench --site <site> execute {__name__}.queue")
+        frappe.logger("merged_rows_job", allow_site=True).warning(f"not queued: {exc}")
         return None
     print(f"Merged rows: the marking job is queued as background operation {op_id}")
     return op_id
@@ -169,9 +177,8 @@ def _mark_boq(boq, sheets, summary) -> bool:
     wb = None
     try:
         wb = openpyxl.load_workbook(path)  # not read_only: merged_cells needs the full load
-        for s in to_read:
-            _mark_one_sheet(boq, s, wb, summary)
-        return True
+        # Every sheet is tried, so a list and not a short-circuiting all().
+        return all([_mark_one_sheet(boq, s, wb, summary) for s in to_read])
     except Exception as exc:  # noqa: BLE001 -- a workbook openpyxl cannot open never stops the job
         frappe.db.rollback()
         for s in to_read:
@@ -185,19 +192,21 @@ def _mark_boq(boq, sheets, summary) -> bool:
         gc.collect()  # let this workbook go before the next one is loaded
 
 
-def _mark_one_sheet(boq, sheet, wb, summary) -> None:
+def _mark_one_sheet(boq, sheet, wb, summary) -> bool:
+    """Mark one sheet and commit it; False when an error stopped it (rolled back, logged), so a rerun tries it."""
     try:
         count = _mark_sheet(boq, sheet, wb, summary)
         frappe.db.commit()
     except Exception as exc:  # noqa: BLE001 -- one unreadable sheet never stops the job
         frappe.db.rollback()
-        _log(summary["skipped"], (boq, sheet.sheet_name, f"skipped: the sheet could not be read ({exc})"))
-        return
+        _log(summary["skipped"], (boq, sheet.sheet_name, f"skipped, tried again on the next run ({exc})"))
+        return False
     if count is None:
         _log(summary["skipped"], (boq, sheet.sheet_name, "skipped: the sheet has no stored column layout"))
     elif count:
         summary["marked"].append((boq, sheet.sheet_name, count))
         print(f"Merged rows: BoQ {boq}, sheet {sheet.sheet_name!r}: {count} row(s) marked")
+    return True
 
 
 def _already_marked(sheet_doc) -> bool:

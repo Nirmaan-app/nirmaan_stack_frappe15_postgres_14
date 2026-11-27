@@ -87,6 +87,7 @@ BUG_18_MERGE_PROPAGATION_BLANK_ENABLED: bool = True
 # Set False for regression isolation only.
 MERGED_ROW_BLANK_ENABLED: bool = True
 
+
 def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
     """The first data row (GLOSSARY): header_row + 1, advanced past the excluded rows that immediately follow the
     header. An excluded row further down the sheet does not count."""

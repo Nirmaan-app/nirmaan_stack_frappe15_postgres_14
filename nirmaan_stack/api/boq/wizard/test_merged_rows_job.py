@@ -12,7 +12,9 @@ every layer a person writes, through that layer's own write. The job runs on thi
 """
 import contextlib
 import io
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+
+import redis
 
 import frappe
 
@@ -150,6 +152,16 @@ class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
         enqueue.assert_called_once()
         self.assertIn("already queued or running", out.getvalue())
 
+    def test_migrate_does_not_fail_when_redis_is_down(self):
+        down = MagicMock()
+        down.set.side_effect = redis.exceptions.ConnectionError("Redis is down")
+        with patch.object(frappe, "cache", return_value=down), patch.object(frappe, "enqueue") as enqueue, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            the_patch.execute()
+        enqueue.assert_not_called()
+        self.assertIn("not queued", out.getvalue())
+        self.assertIn(".queue", out.getvalue(), "it says how to queue it later")
+
     def test_the_job_refuses_to_run_inside_migrate(self):
         # frappe.enqueue runs a job in place when Redis is down during migrate; the job must not.
         before = frappe.flags.in_migrate
@@ -231,6 +243,19 @@ class TestTheJobResumesAfterACrash(_CommittedTheOldWay):
         summary, _ = self._run()
         self.assertEqual(summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
         self.assertEqual({r: self._nodes()[r].merged_into_row for r in _MERGED}, _MERGED)
+
+
+class TestTheJobRetriesASheetAWriteFailedOn(_CommittedTheOldWay):
+    """A failure on one sheet (a lock timeout, a lost connection) must not record its BoQ as finished."""
+
+    def test_a_sheet_a_write_failed_on_is_skipped_logged_and_done_on_the_next_run(self):
+        with patch.object(frappe.db, "set_value", side_effect=frappe.QueryTimeoutError("lock timeout")):
+            summary, printed = self._run()
+        self.assertEqual([(b, s) for b, s, _ in summary["skipped"]], [(self.boq_name, _SHEET)])
+        self.assertIn("lock timeout", printed)
+        self._assert_unmarked()
+        summary, _ = self._run()
+        self.assertEqual(summary["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
 
 
 class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
