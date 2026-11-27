@@ -839,8 +839,10 @@ def _guard_row_at_parser_baseline(boq_name: str, sheet_name: str, row_index: int
         frappe.throw(_BLOCK_THEN_REVERT_MESSAGE, title="Revert to parser first")
 
 
-def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes: list[int]) -> None:
-    """Refuse a change to the type or parent of a merged row (spec #1773, #1788), naming its top row.
+def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes: list[int],
+                           refused: str = "Its type and parent cannot be changed.") -> None:
+    """Refuse a change to the type or parent of a merged row (spec #1773, #1788), naming its top row;
+    `refused` says what cannot be done (a review remark, too: owner, #1773).
 
     A merged row is a Note under its merge's top row, decided by the parse from the client's
     workbook (`merged_into_row`), so no review edit, restructure or AI accept may change either.
@@ -858,7 +860,7 @@ def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes: list[int
         row, top = merged[0].source_row_number, merged[0].merged_into_row
         frappe.throw(
             f"Row {row} is merged with row {top} in the client's file, so it stays a Note under "
-            f"row {top}. Its type and parent cannot be changed.",
+            f"row {top}. {refused}",
             title="Merged row",
         )
 
@@ -2987,6 +2989,10 @@ def save_review_remark(
         row_index = int(row_index)
     except (ValueError, TypeError):
         frappe.throw("row_index must be an integer.", title="Invalid row_index")
+
+    # A merged row takes no review remark (owner, spec #1773): it belongs on its top row.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index],
+                           refused="It takes no remark; put the remark on its top row.")
 
     # Normalize: blank/whitespace-only -> None (clears the remark).
     if isinstance(remark, str):

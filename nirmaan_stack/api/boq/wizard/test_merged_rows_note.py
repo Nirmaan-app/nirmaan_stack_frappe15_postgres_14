@@ -87,6 +87,13 @@ class TestReviewEditsRefuseMergedRows(_ParsedFixture):
             child_moves=json.dumps({self._idx(10): self._idx(6)})))
         self.assertIn("row 9", msg)
 
+    def test_save_review_remark_refuses_a_merged_row_naming_its_top_row(self):
+        # Owner (#1773): no review remark on a merged row; it belongs on the top row.
+        msg = self._refused(lambda: review_screen.save_review_remark(
+            self.boq_name, fx.SHEET_NAME, self._idx(11), "a remark"))
+        self.assertIn("row 9", msg)
+        self.assertFalse(frappe.db.get_value("BoQ Review Row", self.rows[11].name, "remarks"))
+
     def test_the_ai_accepts_refuse_a_merged_row(self):
         for accept in (ai_assist.accept_ai_suggestion, gemini_assist.accept_gemini_suggestion):
             with self.subTest(accept=accept.__name__):
