@@ -11,6 +11,13 @@ same `Merged into row N` pill, and blank Qty, Rate and Amount; it has no rate bo
 server also refuses a rate saved on it; that is proven by `api/boq/wizard/test_merged_rows_pricing.py`, not by this
 walk (the screen never lets a save reach it).
 
+Nothing else is entered on a merged row either (#1781): no BCS Cost box (hover text `Merged with row N in the client's
+file. Make changes on row N.`), no remark editor (a remark stored before #1781 shows as plain text), no colour picker
+(cell or whole row), no document-vs-formula chooser, and in the review list `Merged row` (same hover text) in place of
+Looks OK and Restore. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
+row, a qty-less Preamble included, is unchanged. The server refuses all five saves on a merged row, naming its top
+row (`TestMergedRowInputsRefused` in the same test module).
+
 ## Sub-features
 
 - `merged-pill` each merged row's Description cell starts with `Merged into row N`; its hover text says its figures
@@ -24,7 +31,17 @@ walk (the screen never lets a save reach it).
 - `pricing-price-any-row` with `Price any row` on, every other row (the Preamble too) has a rate box; a merged row
   still has none.
 - `pricing-paste-refused` copying a top row's rate and pasting it onto a merged row's rate writes nothing: the screen
-  says `Wrote 0 cells; skipped 1 …`, the cell stays blank, and the DB holds no BoQ Cell Pricing on a merged row.
+  says `Wrote 0 cells; skipped 1 on merged rows.`, the cell stays blank, and the DB holds no BoQ Cell Pricing on a
+  merged row.
+- `inputs-bcs` a merged row has no BCS Cost box and its hover text names the top row; the Preamble and every item row
+  keep theirs. Row 7 takes a cost; pasting it onto row 8, or filling it down over rows 7-8, writes nothing
+  (`Wrote 0 cells; skipped 1 on merged rows.`), and the DB holds no BoQ Row BCS Rate on a merged row.
+- `inputs-remark` a merged row has no remark editor; row 8's old note shows as plain text. Row 7 takes a remark through
+  its editor; pasting it onto row 8 writes nothing, and row 8's stored remark is unchanged.
+- `inputs-colour` hovering a top row's Amount cell shows the colour picker; a merged row's never does.
+- `inputs-choice` a merged row's Amount cell has no document-vs-formula chooser.
+- `inputs-review-list` row 8's review entry shows `Merged row` with the hover text and no Looks OK or Restore; row 7's
+  keeps Looks OK. The DB holds no colour, dismissal or choice on a merged row.
 
 ## How to get to it (user POV)
 
@@ -41,8 +58,12 @@ Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> -
 <pricing BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a blank Total and Block A quantity
 on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the pricing editor it asserts the lock,
 hover text, tint, pill, blank figures and no rate box on those rows and no lock, tint or pill on every other row
-from 5 to 17 (each item row with a rate box), then `Price any row` and the refused paste of row 7's 100000. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`) and
-`BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`). It exits 1 on a miss.
+from 5 to 17 (each item row with a rate box), then `Price any row` and the refused paste of row 7's 100000. Then the
+other inputs (#1781): the cost boxes, remark editors, colour pickers and choosers on every row, a cost of 500 and a
+remark typed on row 7, and the refused cost paste, cost fill-down and remark paste onto row 8, and the review list.
+The pricing seed turns BCS on and stores row 8's old note as a plain record (the screen can no longer save one
+there). DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`) and `BIN/boq_merged_rows_pricing_db.py` (`db-pricing.txt`,
+which also lists the current BCS, remark, colour, dismissal and choice records). It exits 1 on a miss.
 
 ## Gotchas
 
@@ -54,3 +75,9 @@ from 5 to 17 (each item row with a rate box), then `Price any row` and the refus
 - A seed's formula save takes the single-editor lock as the script's user; the pricing seed frees it, or the sheet
   opens read-only ("being priced by Administrator").
 - The browser's own hover text does not show in a headless screenshot; the walk reads the `title` instead.
+- Undo/redo onto a merged row cannot be driven from the screen: no write ever lands on one, so no history entry
+  points at one. The replay gate (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest, not this walk.
+- The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
+  disabled, so a fixed text would stall a rerun.
+- Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged
+  row's read-only cell does not extend the selection.
