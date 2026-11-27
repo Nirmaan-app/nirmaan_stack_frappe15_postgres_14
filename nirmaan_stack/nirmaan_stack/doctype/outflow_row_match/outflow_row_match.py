@@ -45,6 +45,7 @@ from frappe.model.document import Document
 # HERE, and patches are append-only, so it stays importable from this module.
 from nirmaan_stack.services.outflow_import.import_created_expense import (  # noqa: F401
     IMPORT_CREATED_EXPENSE_INDEX,
+    IMPORT_CREATED_EXPENSE_KEY,
     IMPORT_CREATED_EXPENSE_PREDICATE,
     transfers_with_two_import_created_expenses,
 )
@@ -153,7 +154,8 @@ def ensure_settled_target_unique():
 def ensure_one_import_created_expense_per_transfer():
     """ONE EXPENSE PER WALLET TXN ID, enforced by the database (spec #1585 C, #1588).
 
-    At most one Settled match row per `transfer_id` that CREATED an Expense. Every Cashbook create inserts
+    At most one Settled match row per key (the Txn Id, `transfer_id`; THE KEY below names the one exception)
+    that CREATED an Expense. Every Cashbook create inserts
     that row in the same transaction as the Expense -- the job (`cashbook._write_one`) and a hand Create
     (`expenses.create_expense` -> `row_settlement.record_settlement`) -- so a second create of the same Txn
     Id fails at the match insert and rolls back, Expense included, however it got there: two overlapping
@@ -168,14 +170,21 @@ def ensure_one_import_created_expense_per_transfer():
       the job's later create of the same Txn Id, or a Link of its twin line to another Expense, is refused.
     * SETTLED ONLY. Unreconcile stamps the row Reversed, which frees the key: a reopened line can be
       created, or Linked, again.
+    * THE KEY IS THE TXN ID, EXCEPT ON A BANK PASSBOOK, WHERE IT IS THE LINE (`import_row`). An ICICI statement
+      prints one Tran. Id on two different lines, and the upload keeps both
+      (`duplicates.WIDE_IDENTITY_SOURCES`), so each line takes its own created Expense. One line still takes
+      only one: a hand Create does not lock its line, so this index is what refuses the second of two Creates
+      that started together. The key's text is `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`.
 
-    ⚠️ `IF NOT EXISTS` MATCHES BY NAME, so on a database built before #1601 this is a no-op that leaves the
-    narrower index in place. `patches/v3_0/outflow_match_one_expense_per_cashbook_txn.py` drops and rebuilds it.
-    Called from `on_doctype_update` and from both patches, each of which first refuses a database that already
-    breaks the rule (`import_created_expense.transfers_with_two_import_created_expenses`).
+    ⚠️ `IF NOT EXISTS` MATCHES BY NAME, so on a database that has an earlier shape of the index this is a no-op
+    that leaves it in place. Each change of shape has a patch that drops and rebuilds it:
+    `patches/v3_0/outflow_match_one_expense_per_cashbook_txn.py` (#1601's wider rows) and
+    `patches/v3_0/outflow_match_one_expense_per_passbook_line.py` (the per-source key). Called from
+    `on_doctype_update` and from the three patches, each of which first refuses a database that already breaks
+    the rule (`import_created_expense.transfers_with_two_import_created_expenses`).
     """
     frappe.db.sql(
         f"""CREATE UNIQUE INDEX IF NOT EXISTS {IMPORT_CREATED_EXPENSE_INDEX}
-           ON "tabOutflow Row Match" (transfer_id)
+           ON "tabOutflow Row Match" ({IMPORT_CREATED_EXPENSE_KEY})
            WHERE {IMPORT_CREATED_EXPENSE_PREDICATE}"""
     )

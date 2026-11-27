@@ -107,6 +107,10 @@ DUPLICATE_WARN_RATIO = 0.90
 #: binding the name here would be a cycle. `test_duplicates.TestSourceVocabulary` pins every member
 #: against `parser.SUPPORTED_SOURCES` instead, so a rename that reaches only one file fails loudly
 #: rather than silently reverting a source to the triple.
+#:
+#: ⚠️ THE ONE-EXPENSE INDEX KEYS A MEMBER ON ITS LINE, NOT ITS TXN ID
+#: (`import_created_expense.IMPORT_CREATED_EXPENSE_KEY`), and the database keeps the index it was built with.
+#: A new member needs a patch that rebuilds it; `test_icici_one_expense_per_line` fails until one has run.
 WIDE_IDENTITY_SOURCES = frozenset({"ICICI Bank Statement"})
 
 #: `(transfer_id, amount, date)` for a payout export, plus `(direction, remarks)` for a bank
