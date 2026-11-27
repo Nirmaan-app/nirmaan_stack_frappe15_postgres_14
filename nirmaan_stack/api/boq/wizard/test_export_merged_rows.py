@@ -152,6 +152,16 @@ class _CommittedFixture(FrappeTestCase):
             os.unlink(out)
         return res, wb[fx.SHEET_NAME]
 
+    @staticmethod
+    def _edited_copy(edit):
+        """A temp copy of the fixture with `edit(ws)` applied to its sheet; the caller unlinks."""
+        wb = openpyxl.load_workbook(fx.FIXTURE_PATH)
+        edit(wb[fx.SHEET_NAME])
+        fd, path = tempfile.mkstemp(suffix=".xlsx")
+        os.close(fd)
+        wb.save(path)
+        return path
+
 
 class TestPricedWorkbookOnMergedItems(_CommittedFixture):
 
@@ -281,15 +291,6 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
             os.unlink(path)
         self.assertEqual({r.coord for r in ws.parent["Other"].merged_cells.ranges}, {"E7:E8"})
 
-    @staticmethod
-    def _edited_copy(edit):
-        """A temp copy of the fixture with `edit(ws)` applied to its sheet; the caller unlinks."""
-        wb = openpyxl.load_workbook(fx.FIXTURE_PATH)
-        edit(wb[fx.SHEET_NAME])
-        fd, path = tempfile.mkstemp(suffix=".xlsx")
-        os.close(fd)
-        wb.save(path)
-        return path
 
 
 class TestWhichMergesSplit(FrappeTestCase):
@@ -416,3 +417,116 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixture):
         self.assertEqual(ws["E7"].value, 111.0)
         self.assertIsNone(ws["E8"].value)
         self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 1})
+
+
+def _merge_past_the_mapped_edge(ws):
+    """H is the first column past the fixture's mapped A:G. An empty merge down H6:H7 covers
+    item 2's top row 7, which carries a rate and a BCS cost."""
+    ws.merge_cells("H6:H7")
+
+
+class TestAddedColumnsPastAMergeBeyondTheMappedColumns(_CommittedFixture):
+    """#1786: both priced downloads place each added column in the first column none of whose
+    cells, from the header row down, holds a value or is part of a merge."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        frappe.db.set_value("BoQ Sheet",
+                            {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
+                            "bcs_enabled", 1, update_modified=False)
+        frappe.db.commit()
+
+    def setUp(self):
+        super().setUp()
+        for doctype in ("BoQ Cell Remark", "BoQ Row BCS Rate"):
+            frappe.db.delete(doctype, {"boq": self.boq_name})
+        frappe.db.commit()
+
+    def _add_remark(self, excel_row, text):
+        doc = frappe.new_doc("BoQ Cell Remark")
+        doc.update({
+            "boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
+            "committed_version": self.cv, "remark": text, "remark_version": 1, "is_current": 1,
+            "remarked_at": frappe.utils.now(),
+        })
+        doc.insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    _add_cost = TestInternalWorkbookOnMergedItems._add_cost
+
+    def _export_edited(self, edit, generate=_generate_priced_workbook):
+        path = self._edited_copy(edit)
+        try:
+            return self._export(path, generate=generate)
+        finally:
+            os.unlink(path)
+
+    @staticmethod
+    def _headers_past_the_mapped_edge(ws):
+        """{column letter: header} for every header-row cell past G that carries a value."""
+        return {c.column_letter: c.value for c in ws[fx.HEADER_ROW][7:] if c.value is not None}
+
+    def test_the_client_download_puts_remarks_past_the_merge_and_succeeds(self):
+        self._add_rate(7, 111.0)
+        self._add_remark(7, "Confirm make with site")
+        res, ws = self._export_edited(_merge_past_the_mapped_edge)
+        self.assertEqual(res["remark_columns"], {fx.SHEET_NAME: "I"})
+        self.assertEqual(ws["I7"].value, "Confirm make with site")
+        self.assertEqual(self._headers_past_the_mapped_edge(ws), {"I": "Nirmaan Remarks"})
+
+    def test_the_internal_download_puts_remarks_then_bcs_columns_past_the_merge(self):
+        self._add_rate(7, 111.0)
+        self._add_remark(7, "Confirm make with site")
+        self._add_cost(7, 90000.0)
+        res, ws = self._export_edited(_merge_past_the_mapped_edge,
+                                      generate=_generate_internal_workbook)
+        self.assertEqual(self._headers_past_the_mapped_edge(ws), {
+            "I": "Nirmaan Remarks", "J": "BCS Cost", "K": "BCS Total Amount", "L": "% Margin",
+        })
+        self.assertEqual(ws["J7"].value, 90000.0)
+        self.assertEqual(res["remark_columns"], {fx.SHEET_NAME: "I"})
+
+    def test_the_internal_download_without_remarks_starts_its_bcs_columns_past_the_merge(self):
+        self._add_rate(7, 111.0)
+        self._add_cost(7, 90000.0)
+        res, ws = self._export_edited(_merge_past_the_mapped_edge,
+                                      generate=_generate_internal_workbook)
+        self.assertEqual(res["cost_blocks"][fx.SHEET_NAME]["cost_columns"], {"combined": "I"})
+        self.assertEqual(ws["I7"].value, 90000.0)
+
+    def test_a_merge_whose_top_left_cell_is_in_the_column_takes_it_too(self):
+        # An empty merge across H9:I9 on item 3's top row: H9 is writable, yet a remark there
+        # would sit inside the merge, so H and I are both taken.
+        self._add_remark(9, "Check valve make")
+        res, ws = self._export_edited(lambda ws: ws.merge_cells("H9:I9"))
+        self.assertEqual(res["remark_columns"], {fx.SHEET_NAME: "J"})
+        self.assertEqual(ws["J9"].value, "Check valve make")
+
+    def test_merges_past_the_mapped_columns_are_kept_by_both_downloads(self):
+        self._add_rate(7, 111.0)
+        self._add_remark(7, "Confirm make with site")
+        self._add_cost(7, 90000.0)
+        for generate in (_generate_priced_workbook, _generate_internal_workbook):
+            with self.subTest(download=generate.__name__):
+                # Each download runs its own safety check on the saved file and fails on a
+                # merge count other than the one it expects; reaching here means it passed.
+                _, ws = self._export_edited(_merge_past_the_mapped_edge, generate=generate)
+                self.assertEqual({r.coord for r in ws.merged_cells.ranges}, _KEPT | {"H6:H7"})
+
+    def test_a_title_merge_above_the_header_row_leaves_the_column_free(self):
+        # Title row 2 merged out to J: nothing is written above the header row, so the added
+        # columns land in H and onward exactly as on the plain fixture.
+        def widen_the_title(ws):
+            ws.unmerge_cells("A2:G2")
+            ws.merge_cells("A2:J2")
+
+        self._add_rate(7, 111.0)
+        self._add_remark(7, "Confirm make with site")
+        self._add_cost(7, 90000.0)
+        res, ws = self._export_edited(widen_the_title)
+        self.assertEqual(res["remark_columns"], {fx.SHEET_NAME: "H"})
+        _, ws = self._export_edited(widen_the_title, generate=_generate_internal_workbook)
+        self.assertEqual(self._headers_past_the_mapped_edge(ws), {
+            "H": "Nirmaan Remarks", "I": "BCS Cost", "J": "BCS Total Amount", "K": "% Margin",
+        })
