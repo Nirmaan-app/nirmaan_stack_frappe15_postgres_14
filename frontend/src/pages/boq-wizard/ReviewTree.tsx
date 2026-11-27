@@ -179,7 +179,7 @@ import {
   descriptionCellValue,
   sheetHasDescriptionParts,
 } from "./reviewRender";
-import { canOpenRowDetail, placeableChildren, shownCellValue } from "./mergedRows";
+import { canOpenRowDetail, mergedChildrenStayLine, placeableChildren, shownCellValue } from "./mergedRows";
 import { MergedRowPill } from "./MergedRowPill";
 // A2-D1 (decision D5): isolated per-row per-area qty cells with LOCAL draft state so the
 // multi-area "Total Quantity" cell live-sums as the user types, WITHOUT re-rendering the
@@ -576,6 +576,11 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
       setRestructureModal({ row, newClassification });
     }
   };
+
+  // The confirm names the merged rows that stay under the row (owner, 2026-11-27).
+  const childlessMergedLine = childlessConfirm
+    ? mergedChildrenStayLine(rows, childlessConfirm.row.row_index)
+    : null;
 
   // Childless light path: reclassify ONLY (empty child_moves), one atomic call. On
   // failure the dialog stays open with an inline error (no AlertDialogAction auto-close).
@@ -3341,6 +3346,11 @@ export function ReviewTree({ rows, columnDescriptors, flags, breaks = [], boqNam
                 ? `Reclassify row ${childlessConfirm.row.source_row_number} from ${CLS_LABELS[childlessConfirm.row.effective_classification ?? ""] ?? childlessConfirm.row.effective_classification ?? "—"} to ${CLS_LABELS[childlessConfirm.newClassification] ?? childlessConfirm.newClassification}. Its parent stays the same; no rows are reparented.`
                 : ""}
             </AlertDialogDescription>
+            {childlessMergedLine && (
+              <p className="text-sm text-muted-foreground" data-testid="merged-children-stay">
+                {childlessMergedLine}
+              </p>
+            )}
           </AlertDialogHeader>
           {/* 1b-beta2b: row-position choice. (1) Keep current position (DEFAULT) -- Confirm
               reclassifies only, byte-for-byte as before (child_moves:{}, no row_new_parent).

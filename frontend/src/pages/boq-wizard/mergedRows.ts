@@ -32,6 +32,22 @@ export function placeableChildren<R extends MaybeMerged & { effective_parent_ind
   return rows.filter((r) => r.effective_parent_index === parentIdx && !isMergedRow(r));
 }
 
+/**
+ * The "Change row type" confirm's line naming the merged rows that stay under `parentIdx` when it
+ * is reclassified (owner, 2026-11-27), or null when it has none.
+ */
+export function mergedChildrenStayLine<
+  R extends MaybeMerged & { effective_parent_index?: number | null; source_row_number: number },
+>(rows: R[], parentIdx: number): string | null {
+  const nums = rows
+    .filter((r) => r.effective_parent_index === parentIdx && isMergedRow(r))
+    .map((r) => r.source_row_number);
+  if (nums.length === 0) return null;
+  if (nums.length === 1) return `Row ${nums[0]} is merged into this row and stays under it.`;
+  const list = `${nums.slice(0, -1).join(", ")} and ${nums[nums.length - 1]}`;
+  return `Rows ${list} are merged into this row and stay under it.`;
+}
+
 /** What the review screen shows on a merged row: its label and the hover text. */
 export interface MergedRowBadge {
   label: string;
