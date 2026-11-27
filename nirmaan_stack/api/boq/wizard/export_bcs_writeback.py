@@ -73,7 +73,6 @@ from openpyxl.utils import get_column_letter
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
     drop_merged_row_rates,
-    split_role_column_merges,
 )
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _XLSX_CONTENT_TYPE,
@@ -726,7 +725,6 @@ def _generate_internal_workbook(
     merged_rates_skipped: dict = {}
     merged_costs_skipped: dict = {}
     formulas_written = 0
-    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -761,7 +759,6 @@ def _generate_internal_workbook(
 
         # Merged items exactly as the client download treats them (ADR-0051): the same split,
         # and a rate stored on a merged row left out and counted.
-        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
         pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
         if merged_skipped:
             merged_rates_skipped[sn] = merged_skipped
@@ -815,8 +812,7 @@ def _generate_internal_workbook(
     # split`. Worksheets and defined names stay untouched. Asserting nothing about formulas
     # instead would have thrown away the guard's main job to make room for its one legitimate
     # exception.
-    expected = {**before, "formulas": before["formulas"] + formulas_written,
-                "merges": before["merges"] - merges_split}
+    expected = {**before, "formulas": before["formulas"] + formulas_written}
 
     saved = src_path + ".bcs.xlsx"
     try:

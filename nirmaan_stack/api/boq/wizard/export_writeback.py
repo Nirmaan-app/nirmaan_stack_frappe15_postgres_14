@@ -66,7 +66,6 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 from nirmaan_stack.api.boq.wizard.export_merges import (
     column_is_free,
     drop_merged_row_rates,
-    split_role_column_merges,
 )
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
 
@@ -346,7 +345,6 @@ def _generate_priced_workbook(
     skipped_by_sheet: dict[str, list[str]] = {}
     remark_cols: dict[str, str] = {}
     merged_skipped_by_sheet: dict[str, int] = {}
-    merges_split = 0
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -378,7 +376,6 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
-        merges_split += split_role_column_merges(ws, plan.column_role_map, plan.header_row)
         pricing, merged_skipped = drop_merged_row_rates(pricing, plan.name)
         if merged_skipped:
             merged_skipped_by_sheet[sn] = merged_skipped
@@ -403,8 +400,7 @@ def _generate_priced_workbook(
         wb2 = openpyxl.load_workbook(saved, data_only=False)
         after = _fidelity_snapshot(wb2)
         wb2.close()
-        # The one structural change (ADR-0051): exactly the merges split above are gone.
-        _assert_fidelity({**before, "merges": before["merges"] - merges_split}, after)
+        _assert_fidelity(before, after)
         with open(saved, "rb") as f:
             data = f.read()
     finally:
