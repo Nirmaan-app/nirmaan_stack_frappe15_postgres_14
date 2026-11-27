@@ -288,7 +288,7 @@ with session(a.task, a.user, a.password) as (page, out):
 
     db = db_read("boq_merged_rows_category_db.py", a.category_boq)
     (out / "db-category.txt").write_text(db)
-    gate = int(next(ln for ln in db.splitlines() if ln.startswith("GATE "))[5:])
+    gate = json_line(db, "GATE")
     summary = json_line(db, "SUMMARY")
     check(gate == 0, f"category DB gate counts 0 blank rows (got {gate})")
     check(summary == {"uncategorised_preambles": 0, "uncategorised_line_items": 0},
@@ -301,7 +301,9 @@ with session(a.task, a.user, a.password) as (page, out):
 
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(800)
-    page.locator('td[data-colkey="category"]').nth(3).scroll_into_view_if_needed()
+    cell = category_cell(8)
+    if cell is not None:
+        cell.scroll_into_view_if_needed()
     save(page, out, "15-category-390")
 
     print(f"evidence: {out}")

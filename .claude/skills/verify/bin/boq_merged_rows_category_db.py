@@ -2,7 +2,8 @@
 
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_category_db.py <boq name>
 
-Prints `GATE <n>` (the category gate's blank rows, persist.blank_category_eligible_rows "rate_editable"),
+Prints `GATE <n>` (the category gate's blank rows: persist.blank_category_eligible_rows, its default "eligible"
+population, as _categories_gate_ok reads it),
 `SUMMARY <json>` (get_freeze_summary's two blank counts) and `MERGED [[excel_row, merged_into_row, node_type,
 final_category_id], ...]` for every current merged row of the fixture's one sheet (its stored category, or "").
 """
@@ -33,7 +34,7 @@ stored = {
         fields=["excel_row", "final_category_id"],
     )
 }
-print("GATE " + str(len(persist.blank_category_eligible_rows(boq, fx.SHEET_NAME, cv, population="rate_editable"))))
+print("GATE " + json.dumps(len(persist.blank_category_eligible_rows(boq, fx.SHEET_NAME, cv))))
 print("SUMMARY " + json.dumps({k: summary[k] for k in ("uncategorised_preambles", "uncategorised_line_items")}))
 print("MERGED " + json.dumps(
     [[n.source_row_number, n.merged_into_row, n.node_type, stored.get(n.source_row_number, "")] for n in merged]
