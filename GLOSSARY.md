@@ -79,6 +79,10 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Price any row** — the per-sheet override that lets a rate be typed on a row whose type or quantity would not otherwise take one. It never opens a row past the formula gate, the category gate or the **merged-row lock**. *Avoid*: priceability override (in prose).
 
+- **Copied cells** — a merged row's Qty, Rate or Amount that holds its top row's value only because the parser copied it down from under the merge; the client never wrote it on that row. A committed BoQ never keeps copied cells: they are blank on a merged row. A value the client wrote in an unmerged cell of the row, or one a person typed, is not a copied cell. *Avoid*: duplicate values, inherited values.
+
+- **Dormant value** — a value a person stored on a row (a rate, a BCS cost, a category, a remark, a colour) before that row was known to be a **merged row**. It is kept as it was, never deleted, but it no longer counts: the pricing editor hides it, counts and totals skip it, and no download writes it. *Avoid*: orphan value, stale value, cleared value (nothing was cleared).
+
 - **Area structure** — the mapping of a spreadsheet column to the project area it measures (e.g. column G → "7th floor / T-1"). It is carried by the sheet's *area names* (Section 2) + *column→area mapping* (Section 3), authored by the reviewer. It is **separate** from the header declaration: it is never auto-derived from the area-tier rows.
 
 - **Excluded rows (manual)** — rows the reviewer explicitly removes from the data region *in addition to* the header row, expressed as a list of **skip definitions**. Each skip definition is either a **single row** (one row number) or a **row range** (a start row + an end row, inclusive). This is the primary tool for the two cases the single header row can't cover: extra header tiers *below* the header row (rate splits, area tiers), and a column-header that *repeats mid-sheet* or a stray banner between data rows. They exclude *by position* (not by classification), anywhere in the sheet.
