@@ -85,7 +85,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   Transfer, its bill kept as the record's proof, and Unreconcile hidden where Move accepts the line (#1762), by
   `BIN/walk_move_to_transfer.py`; Move of a card spend to a Won project, still in Pending Invoices Upload -> Credit
   Card with its holder (#1761), by `BIN/walk_card_move.py`; Move of an expense created from a bank or Cashfree line
-  (#1760), by `BIN/walk_bank_move.py`; a Porter line's Move wording and the delivery's details in its dialog, from the
+  (#1760), by `BIN/walk_bank_move.py`; a hand Create on ICICI lines that share one Tran. Id (two different lines each
+  take an expense, one bank line staged twice takes one), by `BIN/walk_icici_one_expense.py`; a Porter line's Move
+  wording and the delivery's details in its dialog, from the
   line and from the expense's edit dialog (#1759), by `BIN/walk_porter_move.py`; the Move's phrase box, its pre-fill
   rules, and the project alias it saves that the next Cashbook import places (#1758), by
   `BIN/walk_cashbook_phrase.py`.

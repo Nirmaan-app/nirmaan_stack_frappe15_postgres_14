@@ -47,6 +47,7 @@ from nirmaan_stack.services.outflow_import.import_created_expense import (  # no
     IMPORT_CREATED_EXPENSE_INDEX,
     IMPORT_CREATED_EXPENSE_KEY,
     IMPORT_CREATED_EXPENSE_PREDICATE,
+    line_identity_of,
     transfers_with_two_import_created_expenses,
 )
 # #1606: a hand Link recognises this index's refusal by this name.
@@ -65,7 +66,16 @@ class OutflowRowMatch(Document):
             frappe.throw("transfer_id is required for an outflow row match.")
         if not (self.target_doctype or "").strip() or not (self.target_name or "").strip():
             frappe.throw("target_doctype and target_name are required for an outflow row match.")
+        if self.is_new():
+            self._snapshot_line_identity()
         self._assert_kind_is_legal()
+
+    def _snapshot_line_identity(self):
+        """`line_identity`'s one writer: what the bank printed on this row's line, for a bank passbook
+        (`import_created_expense.line_identity_of`); blank on every other source. Set here, on every
+        insert, so that no writer of a match record can leave it out or pass its own: the one-Expense
+        index keys a passbook line on it. Frozen after insert with the other fields."""
+        self.line_identity = line_identity_of(self.source, self.import_row)
 
     def _assert_kind_is_legal(self):
         """The one-way stamp, and the freeze around it (ADR-0020 D3)."""
@@ -170,16 +180,21 @@ def ensure_one_import_created_expense_per_transfer():
       the job's later create of the same Txn Id, or a Link of its twin line to another Expense, is refused.
     * SETTLED ONLY. Unreconcile stamps the row Reversed, which frees the key: a reopened line can be
       created, or Linked, again.
-    * THE KEY IS THE TXN ID, EXCEPT ON A BANK PASSBOOK, WHERE IT IS THE LINE (`import_row`). An ICICI statement
-      prints one Tran. Id on two different lines, and the upload keeps both
-      (`duplicates.WIDE_IDENTITY_SOURCES`), so each line takes its own created Expense. One line still takes
-      only one: a hand Create does not lock its line, so this index is what refuses the second of two Creates
-      that started together. The key's text is `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`.
+    * THE KEY IS THE TXN ID, EXCEPT ON A BANK PASSBOOK, WHERE IT IS THE LINE'S IDENTITY (`line_identity`:
+      Txn Id, amount, date, direction and remarks, the identity the upload tells lines apart by). An ICICI
+      statement prints one Tran. Id on two different lines, and the upload keeps both
+      (`duplicates.WIDE_IDENTITY_SOURCES`), so each line takes its own created Expense. One bank line still
+      takes only one. A hand Create does not lock its line, so this index is what refuses the second of two
+      Creates that started together; and two statements that overlap stage one bank line twice, so the key is
+      what the bank printed, never the staged row (`import_row`), or each copy would take an Expense. A row
+      with no `line_identity` is held by its Txn Id. The key's text is
+      `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`.
 
     ⚠️ `IF NOT EXISTS` MATCHES BY NAME, so on a database that has an earlier shape of the index this is a no-op
     that leaves it in place. Each change of shape has a patch that drops and rebuilds it:
     `patches/v3_0/outflow_match_one_expense_per_cashbook_txn.py` (#1601's wider rows) and
-    `patches/v3_0/outflow_match_one_expense_per_passbook_line.py` (the per-source key). Called from
+    `patches/v3_0/outflow_match_one_expense_per_passbook_line.py` (the per-source key, which also fills
+    `line_identity` on the rows written before that field). Called from
     `on_doctype_update` and from the three patches, each of which first refuses a database that already breaks
     the rule (`import_created_expense.transfers_with_two_import_created_expenses`).
     """

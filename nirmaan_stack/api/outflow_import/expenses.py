@@ -229,8 +229,8 @@ class TxnIdTickedTwiceError(frappe.ValidationError):
 
 def already_imported_sentence(key: str | None) -> str | None:
     """"Already imported in batch <batch> as <ledger> <name>." for the Expense that holds this key of the
-    one-Expense index, or `None` when none holds it. `key` is the refused line's Txn Id, or the line itself on a
-    bank passbook (`import_created_expense.import_created_expense_key`).
+    one-Expense index, or `None` when none holds it. `key` is the refused line's Txn Id, or its line identity on
+    a bank passbook (`import_created_expense.import_created_expense_key`).
 
     ⚠️ CALL IT AFTER A FULL ROLLBACK of the refused write: inside that transaction's snapshot the other
     Expense is invisible."""
@@ -1183,8 +1183,10 @@ def create_expense(
 
 def _refuse_as_already_imported(staged, doc, exc: Exception) -> None:
     """The one-Expense-per-Txn-Id index refused this Create (spec #1585 C): say "Already imported" and name
-    the Expense, never the database error (user story P9). On a bank passbook the index holds the line, so the
-    Expense named is this line's own, never one of another line that shares its Txn Id.
+    the Expense, never the database error (user story P9). On a bank passbook the index holds the line's
+    identity, so the Expense named is the one this bank payment already has -- created from another batch's copy
+    of the line, or by a Create of this line that got in first -- never one of a different line that shares its
+    Txn Id.
 
     ⚠️ A FULL ROLLBACK, NOT THE SAVEPOINT'S. The Expense holding the Txn Id was committed after this request's
     snapshot -- that is how every guard before the write missed it -- so it can only be read in a new
