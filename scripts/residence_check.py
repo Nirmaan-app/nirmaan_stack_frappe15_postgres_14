@@ -928,6 +928,7 @@ def counting_call_lines(src: str) -> list[int]:
     lines.update(n.lineno for n in ast.walk(refs.tree)
                  if isinstance(n, ast.Attribute) and n.attr == "autoname" and isinstance(n.ctx, ast.Store))
     lines.update(n.lineno for n in refs.builtin_calls("setattr") if len(n.args) > 1 and _folded(n.args[1]) == "autoname")
+    lines.update(n.value.lineno for n in ast.walk(refs.tree) if isinstance(n, ast.keyword) and n.arg == "autoname")
     lines.update(refs.dynamic_names()[1])
     lines.update(line for line, obj in refs.opaque_access()
                  if any(_reaches(p, (NAMING_MODULE,)) for p in refs.dotted_all(obj)))
@@ -1002,11 +1003,22 @@ def _hook_handlers(doctype: str, app_root: Path) -> str:
     `_app_modules_reached` follows: under such a key in any dict (doc_events, override_doctype_class, a later
     `.update(...)`, a comprehension over a list holding it), assigned to a target that names it
     (`doc_events["X"]["y"] = ...`, `doc_events.setdefault("X", {})["y"] = ...`), or handed to a call beside it. A
-    module-level name is read as what it is bound to, in keys and in values."""
+    module-level name is read as what it is bound to, in keys and in values. The app modules hooks.py imports are
+    read with it (an imported doc_events dict, a doctype name kept in a constants module)."""
     hooks = app_root / "nirmaan_stack" / "hooks.py"
     if not hooks.is_file():
         return ""
-    tree = ast.parse(read(hooks))
+    files, todo = [], [hooks]                           # hooks.py, and the app modules it imports (Frappe reads
+    while todo and len(files) < 50:                     # every name hooks.py holds, an imported dict too)
+        f = todo.pop()
+        if f in files:
+            continue
+        files.append(f)
+        todo.extend(_app_modules_reached("\n".join(
+            ast.unparse(n) for n in ast.walk(ast.parse(read(f))) if isinstance(n, (ast.Import, ast.ImportFrom))) or "pass",
+            app_root, f))
+    trees = [ast.parse(read(f)) for f in files]
+    tree = ast.Module(body=[stmt for t in trees for stmt in t.body], type_ignores=[])
     bound = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1
              and isinstance(n.targets[0], ast.Name)}
 
@@ -1104,7 +1116,8 @@ def counted_names() -> list[str]:
 #
 # What it guards: a job that runs a method THE CALLER NAMES (frappe.enqueue / enqueue_doc, safe_enqueue,
 # queue_action, rq and its queues). Frappe operations that queue their own housekeeping jobs (delete_doc's link
-# clean-up, sendmail, notifications, a Prepared Report, a Data Import, bulk workflow) are out of its reach.
+# clean-up, sendmail, notifications, a Prepared Report, a Data Import, bulk workflow, and the form save /
+# apply_workflow path that queues a submit when a doctype sets queue_in_background) are out of its reach.
 
 RAW_ENQUEUE_HOME = "nirmaan_stack/services/background_ops.py"
 RAW_ENQUEUE_SUPPRESSIONS = "scripts/raw-enqueue-suppressions.json"
@@ -1140,10 +1153,10 @@ _REEXPORTED = {"enqueue": "frappe.enqueue", "enqueue_doc": "frappe.enqueue_doc",
                "queue_submission": "frappe.enqueue", "Job": "rq.job.Job", "Queue": "rq.Queue",
                "get_queue": f"{BACKGROUND_JOBS}.get_queue", "get_queues": f"{BACKGROUND_JOBS}.get_queues",
                "get_redis_conn": f"{BACKGROUND_JOBS}.get_redis_conn"}
-_ENQUEUE_PATHS = ("frappe.enqueue", "frappe.enqueue_doc")
+_ENQUEUE_PATHS = ("frappe.enqueue", "frappe.enqueue_doc", "frappe.task")   # @frappe.task gives f.enqueue
 # Doctypes whose records have the scheduler queue a method they name (matched in any string, so a table name too),
 # and the attributes that re-point a job already queued.
-_QUEUEING_DOCTYPES = {"scheduled job type", "server script"}
+_QUEUEING_DOCTYPES = {"scheduled job type", "server script", "submission queue"}
 _JOB_FIELDS = {"func_name"}
 # Frappe modules whose functions write the records the scheduler queues (a Scheduled Job Type, a Server Script's
 # Scheduler Event).
@@ -1276,7 +1289,12 @@ def raw_enqueue_lines(src: str) -> list[int]:
                          n.func, ast.Attribute) else n.func) in ("patch", "object")}  # patch.object(x, "enqueue")
     lines.update(line for line, text, node in refs.strings(nodes=True) if id(node) not in mock_targets and (
         "." in text and _guarded(text) or text in RQ_QUEUEING_METHODS or text.startswith("rq:")
-        or any(d in text.lower() for d in _QUEUEING_DOCTYPES)))
+        or any(d in text.lower().replace("_", " ") for d in _QUEUEING_DOCTYPES)))
+    lines.update(n.lineno for n in ast.walk(refs.tree) if isinstance(n, ast.Call) and len(n.args) >= 2
+                 and refs.last_name(n.func) == "cancel")    # rq's Job.cancel(pipeline, enqueue_dependents)
+    lines.update(n.lineno for n in ast.walk(refs.tree) if isinstance(n, ast.Subscript)
+                 and "sys.modules" in refs.dotted_all(n.value) and _folded(n.slice) is not None
+                 and _reaches(_folded(n.slice), _GUARDED_ROOTS))
     lines.update(n.lineno for n in ast.walk(refs.tree) if isinstance(n, ast.Attribute) and (
         n.attr == "connection" and isinstance(n.ctx, ast.Load) and not _connection_read(refs, n)
         or n.attr in _JOB_FIELDS and isinstance(n.ctx, ast.Store)))

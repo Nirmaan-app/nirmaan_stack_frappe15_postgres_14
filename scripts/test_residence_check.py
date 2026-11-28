@@ -711,6 +711,32 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
         found = counted_names_on_background_doctypes(doctype_dir, list(rows), {}, app_root=app)
         self.assertEqual(sorted({f.split(":")[0] for f in found}), sorted(rows), found)
 
+    def test_hooks_read_through_the_app_modules_hooks_imports_and_an_autoname_keyword_counts(self):
+        # #1795 bypass hunt, pass 5.
+        app = self.doctype_dir / "app"
+        doctype_dir = app / "nirmaan_stack" / "nirmaan_stack" / "doctype"
+        (app / "nirmaan_stack").mkdir(parents=True)
+        (app / "nirmaan_stack" / "namer.py").write_text(
+            "from frappe.model.naming import make_autoname\ndef name_row(doc, method=None):\n"
+            "    doc.name = make_autoname('SR-.#')\n")
+        (app / "nirmaan_stack" / "constants.py").write_text("KEYED_ROW = 'Keyed Row'\n")
+        (app / "nirmaan_stack" / "doc_hooks.py").write_text(
+            "doc_events = {'Imported Row': {'autoname': 'nirmaan_stack.namer.name_row'}}\n")
+        (app / "nirmaan_stack" / "hooks.py").write_text(
+            "from nirmaan_stack.doc_hooks import doc_events\n"
+            "from nirmaan_stack.constants import KEYED_ROW\n"
+            "more = {KEYED_ROW: {'autoname': 'nirmaan_stack.namer.name_row'}}\n")
+        rows = {"Imported Row": "pass\n", "Keyed Row": "pass\n",
+                "Keyword Row": "class X:\n    def before_insert(self):\n"
+                               "        self.meta.update(dict(autoname='format:KR-{#####}'))\n"}
+        for name, controller in rows.items():
+            folder = doctype_dir / name.lower().replace(" ", "_")
+            folder.mkdir(parents=True)
+            (folder / f"{folder.name}.json").write_text(json.dumps({"name": name, "autoname": "hash"}))
+            (folder / f"{folder.name}.py").write_text(controller)
+        found = counted_names_on_background_doctypes(doctype_dir, list(rows), {}, app_root=app)
+        self.assertEqual(sorted({f.split(":")[0] for f in found}), sorted(rows), found)
+
     def test_a_relative_import_and_every_hook_naming_the_doctype_are_followed(self):
         app = self.doctype_dir / "app"
         pkg = app / "nirmaan_stack" / "nirmaan_stack" / "utils"
@@ -928,6 +954,22 @@ class RawEnqueues(unittest.TestCase):
                "    getattr(doc, '_'.join(('queue', kind)))('submit')\n"
                "    getattr(doc, fieldname)\n")
         self.assertEqual(raw_enqueue_lines(src), [4, 5, 6, 7, 9])
+
+    def test_every_route_the_fifth_bypass_hunt_found_counts(self):
+        # #1795 bypass hunt, pass 5: each counted line queues a job running a method the caller names.
+        src = ("import frappe, sys\n"
+               "from rq.job import Job\n"
+               "frappe.new_doc('Submission Queue').insert(doc, 'Submit')\n"
+               "def cancel_with_dependents(job_id, conn):\n"
+               "    job = Job.fetch(job_id, connection=conn)\n"
+               "    job.cancel(None, True)\n"
+               "@frappe.task(queue='long')\n"
+               "def rebuild():\n"
+               "    pass\n"
+               "frappe.get_doc({'doctype': frappe.unscrub('scheduled_job_type'), 'method': 'm.f'}).insert()\n"
+               "vars(sys.modules['frappe'])['x']\n"
+               "doc.cancel()\n")
+        self.assertEqual(raw_enqueue_lines(src), [3, 6, 7, 10, 11])
 
     def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
         src = ("from frappe.utils.background_jobs import get_queue\n"
