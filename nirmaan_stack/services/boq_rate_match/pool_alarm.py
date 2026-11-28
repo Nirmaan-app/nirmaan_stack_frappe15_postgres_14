@@ -19,7 +19,8 @@ already in Error Log means no new one. So the gate opening and closing again pas
 stale, is a new title and a new row. (Log Settings' Error Log clean-up, 30 days by default, lets a longer episode
 write again once its row is cleared.)
 
-Never on a dev site (`nirmaan_env == "dev"`, which never builds a pool). Each alarm is guarded on its own: one that
+Never on a dev site (`nirmaan_env == "dev"`): a dev env's scheduler is paused and no build follows its migrate, so
+its pool is built by hand if at all, and its age says nothing. Each alarm is guarded on its own: one that
 fails is logged to the `boq_rate_match` log and the other still runs; the call never raises.
 """
 import datetime

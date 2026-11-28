@@ -212,7 +212,9 @@ closed (no build, the 06:00 one included, until a migrate succeeds; the pool the
 (#1794, `pool_alarm.check_pool_alarms`, run by the 5-minute healer after the check, each guarded on its own; never on a
 dev site) writes ONE Error Log row, no notification, per episode: a "migrating" mark whose `at` is over 60 minutes old
 ("Match pool: a migrate has held the pool gate closed since <at>"), and a pool file whose mtime is over
-`POOL_MAX_AGE_SEC` (1 day) old ("Match pool: the pool file is more than 1 day old (built <mtime>)"). The episode is
+`POOL_MAX_AGE_SEC` (1 day) old ("Match pool: the pool file is more than 1 day old (built <mtime>)"). The 1-day line is
+the owner's (2026-11-28), kept knowing that the 06:00 build is the only refresh: a morning whose build lands later than
+the day before's gets a row while it runs. The episode is
 the title itself (the mark's `at`, the file's mtime): a row with that title already present means no new row, so it
 writes nothing but that row. A build
 already running when a migrate starts is not stopped. The 5-minute check, `daily_pool_rebuild` (returns
