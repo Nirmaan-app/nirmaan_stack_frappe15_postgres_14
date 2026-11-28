@@ -135,6 +135,17 @@ def _job_timeout_in(exc):
     return None
 
 
+def _ai_client(api_key, **kwargs):
+    """The run's Anthropic client, with the SDK's own hidden retries off (max_retries=0), as boq_ai_assist and
+    boq_rate_match.call_runner build theirs. The SDK catches ANY exception raised while it sends, the job's time
+    limit included, and retries it as a connection error; with its retries on, a limit that fires mid-call sends a
+    second paid request that succeeds, and _job_timeout_in never sees the limit (#1795). _extract_batch's own
+    3-attempt loop is the one retry loop. `kwargs` reach the client unchanged (tests pass an http_client)."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=api_key, max_retries=0, **kwargs)
+
+
 def _is_transient(exc):
     """True when the error is worth retrying -- i.e. everything EXCEPT a positively-identified
     terminal error.
@@ -3798,9 +3809,7 @@ def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb
         api_key = get_boq_ai_api_key()
         if not api_key:
             return _envelope("no_key", [_blank_row(r) for r in rows])
-        import anthropic
-
-        client = anthropic.Anthropic(api_key=api_key)
+        client = _ai_client(api_key)
 
     total = len(rows)
     done = 0

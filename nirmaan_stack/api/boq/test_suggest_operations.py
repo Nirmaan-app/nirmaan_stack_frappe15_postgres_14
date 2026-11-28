@@ -211,22 +211,28 @@ class TestSuggestAndMatchAsBackgroundOperations(FrappeTestCase):
         self.assertEqual(get_status(op_id=self._press())["state"], "queued")
 
     def test_a_time_limit_inside_the_ai_call_ends_the_suggest_in_the_time_limit_words_with_no_retry(self):
-        """#1795: the limit fires where a suggest spends its time, inside the AI call, and the SDK re-raises it as a
-        connection error FROM the timeout. The real batch loop must not retry it as transient nor turn it into a
-        partial run: the operation ends in its time-limit words after that one call."""
-        import anthropic
+        """#1795: the limit fires where a suggest spends its time, inside the SDK's HTTP send. The client is the one
+        run_extraction builds, over a transport whose first send hits the limit, so the SDK's own retry loop is in
+        play: it must not resend the request, the batch loop must not retry it as transient nor turn it into a
+        partial run, and the operation ends in its time-limit words after that one request."""
+        import json
+
         import httpx
         from rq.timeouts import JobTimeoutException
 
-        client = mock.Mock()
+        sent = []
 
-        def ai_call(**kwargs):
-            try:
+        def transport(request):
+            sent.append(request)
+            if len(sent) == 1:
                 raise JobTimeoutException("Task exceeded maximum timeout value (1800 seconds)")
-            except JobTimeoutException as limit:
-                raise anthropic.APIConnectionError(request=httpx.Request("POST", "https://made-up.invalid")) from limit
+            return httpx.Response(200, json={
+                "id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+                "content": [{"type": "text", "text": json.dumps({"rows": []})}],
+                "stop_reason": "end_turn", "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1}})
 
-        client.messages.create.side_effect = ai_call
+        client = extraction._ai_client("fake-key", http_client=httpx.Client(transport=httpx.MockTransport(transport)))
         rows = [{"excel_row": 2, "description": "3C x 2.5 sqmm cable", "unit": "m", "qty": 1}]
 
         def the_real_batch_loop(boq, sheet_name, **kwargs):
@@ -236,11 +242,12 @@ class TestSuggestAndMatchAsBackgroundOperations(FrappeTestCase):
                 pass
 
         op_id = self._press()
-        with mock.patch.object(extraction.time, "sleep"), mock.patch.object(extraction, "_capture_write"):
+        with mock.patch.object(extraction.time, "sleep"), mock.patch.object(extraction, "_capture_write"), \
+                mock.patch("anthropic._base_client.time.sleep"):
             status = self._work(op_id, extract=the_real_batch_loop)
         self.assertEqual(status["state"], "failed")
         self.assertEqual(status["error"], "This operation took longer than its time limit and was stopped.")
-        self.assertEqual(client.messages.create.call_count, 1, "no paid AI call after the limit")
+        self.assertEqual(len(sent), 1, "no paid AI request after the limit")
 
     def test_a_time_limit_inside_the_advisory_second_opinion_is_not_swallowed(self):
         """#1795: the advisory review records a failed call and carries on, but the job's own limit is not a failed
