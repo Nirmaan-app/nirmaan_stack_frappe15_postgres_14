@@ -222,6 +222,7 @@ export class OperationFollower {
     this.opId = opId;
     this.context = context;
     this.finishHandled = false;
+    this.readAgain = false;   // a re-read the previous operation asked for; never one of this, unposted yet
     this.edge.storage.set(JSON.stringify({ opId, context }));
     this.setView({ phase: "starting", opId });
   }
@@ -243,12 +244,14 @@ export class OperationFollower {
     } finally {
       this.reading = false;
     }
-    if (this.opId !== opId || isEnded(this.view) || this.disposed) return;
+    if (this.disposed || isEnded(this.view)) return;
+    // A read asked for while this one was in flight -- of this operation, or of one followed meanwhile (#1795:
+    // without it that one was never read or polled).
     if (this.readAgain) {
       this.readAgain = false;
       return this.read();
     }
-    this.schedule();
+    if (this.opId === opId) this.schedule();
   }
 
   private schedule() {
