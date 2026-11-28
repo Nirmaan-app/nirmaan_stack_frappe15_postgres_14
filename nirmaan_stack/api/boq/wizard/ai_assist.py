@@ -400,12 +400,12 @@ def start_check(boq_name: str, sheet_name: str, trigger: str, op_id: str, last_p
     return run_name
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_check_operation(boq_name: str = None, sheet_name: str = None) -> dict:
     """The caller's own live check of one sheet, as {"op_id": <id> | None}: the operation the review screen then
     follows (a screen that did not start it, or a new tab). None when no check of this sheet is queued or running,
     or when another user's parse started it (only its owner may read an operation; the screen then waits on the
-    sheet's own reads). Also runs the health check, as a run start does.
+    sheet's own reads). Also runs the health check, as a run start does, and commits what it heals: POST only.
 
     URL: /api/method/nirmaan_stack.api.boq.wizard.ai_assist.get_check_operation
     """
@@ -879,7 +879,8 @@ def _run_ai_pass_worker(boq_name: str, sheet_name: str, run_name: str = None) ->
     """
     outcome = {"boq_name": boq_name, "sheet_name": sheet_name}
     if not ai_run_log.begin_run(run_name, boq_name, sheet_name):
-        return {"status": "stopped", **outcome}
+        superseded = ai_run_log.run_status(run_name) == "Superseded"
+        return {"status": "superseded" if superseded else "stopped", **outcome}
 
     api_key = None
     try:

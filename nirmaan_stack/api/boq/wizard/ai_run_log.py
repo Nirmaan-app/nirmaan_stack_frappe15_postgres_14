@@ -178,6 +178,11 @@ def begin_run(run_name: str | None, boq_name: str, sheet_name: str) -> bool:
     return True
 
 
+def run_status(run_name: str | None) -> str | None:
+    """The run record's status, or None when there is none."""
+    return frappe.db.get_value(_RUN_LOG, run_name, "status") if run_name else None
+
+
 def still_running(run_name: str | None) -> bool:
     """False when the health check failed this run while its worker was still busy -- the late
     answers are then discarded."""
