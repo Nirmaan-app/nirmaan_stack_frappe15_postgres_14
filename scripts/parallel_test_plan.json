@@ -2653,6 +2653,43 @@
    "writes": [],
    "reads": []
   },
+  "nirmaan_stack.services.boq_rate_master.test_cat3_item_notes": {
+   "seconds": 19.7,
+   "series": [],
+   "writes": [
+    "tabBoQ Rate Master Item"
+   ],
+   "reads": [
+    "tabAssignment Rule",
+    "tabBlock Module",
+    "tabBoQ Rate Category Config",
+    "tabBoQ Rate Master Snapshot",
+    "tabMilestone Tracker",
+    "tabServer Script",
+    "tabWorkflow"
+   ]
+  },
+  "nirmaan_stack.services.boq_rate_master.test_cat3_pricing_feed_labels": {
+   "seconds": 23.3,
+   "series": [],
+   "writes": [],
+   "reads": [
+    "tabAssignment Rule",
+    "tabBlock Module",
+    "tabBoQ Rate Category Config",
+    "tabBoQ Rate Master Item",
+    "tabBoQ Rate Master Snapshot",
+    "tabMilestone Tracker",
+    "tabServer Script",
+    "tabWorkflow"
+   ]
+  },
+  "nirmaan_stack.services.boq_rate_master.test_cat3_v92": {
+   "seconds": 12.3,
+   "series": [],
+   "writes": [],
+   "reads": []
+  },
   "nirmaan_stack.services.boq_rate_master.test_catalogue_gate": {
    "seconds": 13.3,
    "series": [],
@@ -2667,6 +2704,15 @@
    "series": [],
    "writes": [],
    "reads": []
+  },
+  "nirmaan_stack.services.boq_rate_master.test_catalogue_labels": {
+   "seconds": 17.2,
+   "series": [],
+   "writes": [],
+   "reads": [
+    "tabBoQ Rate Category Config",
+    "tabBoQ Rate Master Item"
+   ]
   },
   "nirmaan_stack.services.boq_rate_master.test_catalogue_lists": {
    "seconds": 16.5,
