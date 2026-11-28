@@ -95,7 +95,7 @@ class TestAMergeOverNoRateOrAmountColumn(unittest.TestCase):
     def test_a_covered_per_area_qty_on_a_freed_row_is_not_the_top_rows_copy(self):
         shape, build = merged_no_price.SHAPES[1]
         rows = _parse_shape(shape, build)
-        self.assertEqual(rows[5][3], {merged_no_price.AREA: 1})
+        self.assertEqual(rows[5][3], {merged_no_price.AREA: 59})
         for row in (6, 7, 8):
             self.assertEqual(rows[row][3], {}, f"row {row}")
 

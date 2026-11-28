@@ -9,7 +9,8 @@ UNIT_ONLY, sheet "Electrical", header on row 4:
 PER_AREA_QTY, sheet "Task Light", header on row 4:
   A Sl No | B Description | C Make/Model | D Unit | E Qty Block A (a per-area qty) | F Qty | G Rate | H Amount
   5-8  four fittings, each with its own unit, qty, rate and amount; Make/Model C5:C8 and the per-area qty E5:E8
-       are merged down. No row is marked, and rows 6-8 have no per-area qty (never row 5's copied).
+       are merged down, row 5 holding a per-area qty of 59. No row is marked, and rows 6-8 have no per-area qty: never
+       row 5's 59, which would count it four times in that area.
 
 QTY_UNIT_NOTHING_OWN, sheet "Wiring", header on row 4:
   A Sl No | B Description | C Unit | D Qty | E Rate | F Amount
@@ -91,7 +92,7 @@ PER_AREA_QTY = {
 def build_per_area_qty(path: Path) -> Path:
     descs = ("Desk lamp, LED 7 W", "Under-shelf light, LED 10 W", "Clip-on reading light, LED 5 W",
              "Wall-mounted task light, LED 12 W")
-    rows = [[n, desc, "Sample Make LX" if n == 1 else None, "nos", 1 if n == 1 else None, qty, rate, qty * rate]
+    rows = [[n, desc, "Sample Make LX" if n == 1 else None, "nos", 59 if n == 1 else None, qty, rate, qty * rate]
             for n, (desc, (qty, rate)) in enumerate(zip(descs, PER_AREA_QTY["figures"].values()), start=1)]
     return _sheet(PER_AREA_QTY["sheet_name"],
                   ["Sl No", "Description", "Make/Model", "Unit", "Qty Block A", "Qty", "Rate", "Amount"], rows,

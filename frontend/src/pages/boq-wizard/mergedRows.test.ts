@@ -82,6 +82,11 @@ describe("isBlankMergedFigure (the pricing editor)", () => {
     for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 7 }, d, 0)).toBe(true);
   });
 
+  it("shows a merged row whose Qty cell says RO (rate only, stored as 0) blank, never 0", () => {
+    expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: "qty_total" }, 0)).toBe(true);
+    expect(shownCellValue({ merged_into_row: 35 }, { value_field: "qty_total" }, 0)).toBeUndefined();
+  });
+
   it("shows a merged row's own quantity, read-only, and still no rate or amount (owner, Q2)", () => {
     expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: "qty_total" }, 4)).toBe(false);
     expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: "qty_by_area" }, 2)).toBe(false);
