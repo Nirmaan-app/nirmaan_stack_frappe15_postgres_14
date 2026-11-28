@@ -23,7 +23,6 @@ Never on a dev site (`nirmaan_env == "dev"`, which never builds a pool). Each al
 fails is logged to the `boq_rate_match` log and the other still runs; the call never raises.
 """
 import datetime
-import json
 import os
 import time
 
@@ -43,9 +42,13 @@ def check_pool_alarms():
             if title and _log_once(title):
                 written.append(title)
         except Exception:  # noqa: BLE001 -- an alarm check never stops the healer or the other alarm
-            from nirmaan_stack.services.boq_rate_match.pool_autobuild import logger
-            logger().exception("match pool alarm: %s failed", alarm.__name__)
+            _log_failure(alarm.__name__)
     return written
+
+
+def _log_failure(name):
+    from nirmaan_stack.services.boq_rate_match.pool_autobuild import logger
+    logger().exception("match pool alarm: %s failed", name)
 
 
 def _pool_age_alarm():
@@ -66,16 +69,15 @@ def _gate_alarm():
     from nirmaan_stack.services.boq_rate_match import pool_autobuild as AB
 
     try:
-        with open(AB.mark_path(), encoding="utf-8") as f:
-            mark = json.load(f)
+        mark = AB.read_mark()
     except FileNotFoundError:
         return None             # no migrate has run on this folder yet: the gate's own refusal, not a held gate
-    if not mark.get("migrating"):
+    at = mark.get("at")
+    if not mark.get("migrating") or not at:
+        return None             # no "since" to name: no episode to tell apart
+    if (frappe.utils.now_datetime() - frappe.utils.get_datetime(at)).total_seconds() <= GATE_ALARM_AFTER_SEC:
         return None
-    since = frappe.utils.get_datetime(mark["at"])
-    if (frappe.utils.now_datetime() - since).total_seconds() <= GATE_ALARM_AFTER_SEC:
-        return None
-    return f"Match pool: a migrate has held the pool gate closed since {mark['at'][:19]}"
+    return f"Match pool: a migrate has held the pool gate closed since {at[:19]}"
 
 
 def _log_once(title):

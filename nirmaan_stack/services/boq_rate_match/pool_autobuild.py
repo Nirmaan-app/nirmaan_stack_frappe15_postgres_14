@@ -96,16 +96,22 @@ def _live_oid():
     return int(frappe.db.sql("select oid from pg_database where datname = current_database()")[0][0])
 
 
+def read_mark():
+    """The migrate mark as a dict ({} when the file holds anything but an object). Raises FileNotFoundError when there
+    is none, and the read or JSON error when it cannot be read."""
+    with open(mark_path(), encoding="utf-8") as f:
+        mark = json.load(f)
+    return mark if isinstance(mark, dict) else {}
+
+
 def site_ready():
     """None only when the migrate mark holds the live database's oid; else why not. Any read error is a refusal."""
     try:
-        with open(mark_path(), encoding="utf-8") as f:
-            mark = json.load(f)
+        mark = read_mark()
     except FileNotFoundError:
         return "no migrate has finished on this database (no migrate mark)"
     except Exception as exc:  # noqa: BLE001 -- a refusal, never a build
         return f"the migrate mark cannot be read ({type(exc).__name__})"
-    mark = mark if isinstance(mark, dict) else {}
     if mark.get("migrating"):
         return "a migrate is running on this database"
     try:

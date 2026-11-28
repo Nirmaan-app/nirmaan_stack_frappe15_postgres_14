@@ -22,6 +22,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.services.boq_rate_match import pool as P
 from nirmaan_stack.services.boq_rate_match import pool_alarm as A
+from nirmaan_stack.services.boq_rate_match import pool_autobuild as AB
 
 
 class TestPoolAlarm(FrappeTestCase):
@@ -41,9 +42,12 @@ class TestPoolAlarm(FrappeTestCase):
     def _mark(self, minutes_ago, migrating=True):
         at = self.now - timedelta(minutes=minutes_ago)
         mark = {"migrating": True} if migrating else {"oid": 1}
-        with open(os.path.join(os.path.dirname(self.path), "migrated.json"), "w", encoding="utf-8") as f:
+        with open(self._mark_path(), "w", encoding="utf-8") as f:
             json.dump({**mark, "at": str(at)}, f)
         return str(at)
+
+    def _mark_path(self):
+        return os.path.join(os.path.dirname(self.path), AB.MARK_NAME)
 
     def _check(self, env="production"):
         with patch.object(P, "pool_path", return_value=self.path), patch.dict(frappe.conf, {"nirmaan_env": env}):
@@ -115,7 +119,7 @@ class TestPoolAlarm(FrappeTestCase):
 
     def test_the_check_never_raises(self):
         self.assertEqual(self._check(), [])         # no mark and no pool file (a fresh deploy)
-        with open(os.path.join(os.path.dirname(self.path), "migrated.json"), "w", encoding="utf-8") as f:
+        with open(self._mark_path(), "w", encoding="utf-8") as f:
             f.write("{not json")
         self._pool_file(48)
         titles = self._check()                      # an unreadable mark still lets the pool-age alarm run
@@ -124,13 +128,20 @@ class TestPoolAlarm(FrappeTestCase):
         with patch.object(frappe.db, "exists", side_effect=RuntimeError("db down")):
             self.assertEqual(self._check(), [])
 
+    def test_a_mark_that_is_no_object_or_has_no_time_is_no_held_gate_and_no_failure(self):
+        for body in ("[1, 2]", json.dumps({"migrating": True})):
+            with open(self._mark_path(), "w", encoding="utf-8") as f:
+                f.write(body)
+            with patch.object(A, "_log_failure") as failed:
+                self.assertEqual(self._check(), [])
+            failed.assert_not_called()
+
 
 class TestHealerRunsTheAlarm(FrappeTestCase):
     """tasks/match_run_healer.heal_stale_match_runs: the scheduler's call runs the alarm beside the auto-build check;
     a failure of either never stops the other or the healing."""
 
     def _heal(self, autobuild=None, alarm=None, boqs=None):
-        from nirmaan_stack.services.boq_rate_match import pool_autobuild as AB
         from nirmaan_stack.tasks import match_run_healer as H
         with patch.object(AB, "autobuild_pool", side_effect=autobuild, return_value={}) as ab, \
                 patch.object(A, "check_pool_alarms", side_effect=alarm, return_value=[]) as al, \
@@ -155,3 +166,12 @@ class TestHealerRunsTheAlarm(FrappeTestCase):
         self.assertEqual(healed, [])
         ab.assert_called_once_with()
         le.assert_called_once()
+
+    def test_a_failing_healing_still_runs_the_alarm(self):
+        from nirmaan_stack.tasks import match_run_healer as H
+        with patch.object(H, "_heal", side_effect=RuntimeError("db gone")), \
+                patch.object(H, "_pool_autobuild_check"), \
+                patch.object(A, "check_pool_alarms", return_value=[]) as al:
+            with self.assertRaises(RuntimeError):
+                H.heal_stale_match_runs()
+        al.assert_called_once_with()
