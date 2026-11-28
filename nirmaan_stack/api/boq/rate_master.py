@@ -264,9 +264,30 @@ def get_rate_category_config(discipline=None, category_id=None):
 
     row = rows[0]
     row["config"] = _parse_json(row.get("config"), None)
-    if _withhold_cost("get_rate_category_config"):
+    stored_config = row["config"]
+    withhold = _withhold_cost("get_rate_category_config")
+    if withhold:
         row["config"] = _config_without_cost(row["config"])   # BCS-3: no cost pipeline, no cost key, outside Admin + Estimates
-    return _serve_category_config(row)
+    row = _serve_category_config(row)
+    if withhold:   # BCS-M1 K-F1: CAT-3's item_values (served beside the config) carries no value of a withheld row
+        row["item_values"] = _item_values_without_cost(row.get("discipline"), stored_config, row.get("item_values"))
+    return row
+
+
+def _item_values_without_cost(discipline, stored_config, item_values):
+    """BCS-M1 K-F1 (BCSM1-8 Q4 (a), enforcing R-BCS-107): CAT-3's `item_values` rebuilt WITHOUT the rows `_items_without_cost`
+    drops -- the same rule, read from `_cost_only_inputs`, no new list -- so a user outside Admin + Estimates meets no value
+    (item id, name, remark) of a withheld summary-only Pricing Input in it. The same build the store uses
+    (`catalogue_values.category_item_values` over `catalogue_lists.index_items`), on the kept rows only; `stored_config` is the
+    config BEFORE the withholding, so the grid's kinds are read exactly as the store reads them. When nothing is dropped the
+    served value is returned unchanged."""
+    from nirmaan_stack.services.boq_rate_master import catalogue_lists, catalogue_values
+
+    items, _configs = catalogue_lists._read(discipline)
+    kept = _items_without_cost(discipline, items)
+    if len(kept) == len(items) or not isinstance(stored_config, dict):
+        return item_values
+    return catalogue_values.category_item_values(stored_config, catalogue_lists.index_items(kept))
 
 
 def _serve_category_config(row):

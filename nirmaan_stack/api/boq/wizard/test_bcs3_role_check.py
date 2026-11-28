@@ -29,7 +29,9 @@ from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_
 ESTIMATES = "bcs3.estimates@example.invalid"
 PROCUREMENT = "bcs3.procurement@example.invalid"
 PMO = "bcs3.pmo@example.invalid"
+ADMIN = "bcs3.admin@example.invalid"   # BCS-M1 K-F1: an Admin (the pricing-access role "Nirmaan Admin Profile")
 ROLES = {
+    ADMIN: ["Nirmaan Admin Profile", "All"],
     ESTIMATES: ["Nirmaan Estimates Executive", "All"],
     PROCUREMENT: ["Nirmaan Procurement Executive", "All"],   # FULL rights on the doctype's own rows -- the hook must narrow it
     PMO: ["Nirmaan PMO Executive", "All"],                   # read on the doctype's own rows -- the hook must narrow it
@@ -223,6 +225,55 @@ class TestDataServicesCostContent(FrappeTestCase):
         # the match path calls these functions directly (pricing_step.load_asset); no HTTP endpoint = no filter, whoever runs it
         self.assertIn("cable_bcs", self._cfg(PROCUREMENT, "wiring_cabling", http=False)["pipelines"])
         self.assertIn("ratio", self._pi(self._items(PROCUREMENT, http=False), "popup_supply")["rates"])
+
+    # BCS-M1 K-F1 (BCSM1-8 Q4 (a), R-BCS-107): CAT-3's `item_values` (served beside the config) must not carry a value of the
+    # row `_items_without_cost` withholds. Red if `get_rate_category_config` stops filtering `item_values` for a no-cost user.
+    WITHHELD = "elec_bcs_install_per_sqft"   # Electrical's summary-only Pricing Input (summary_inputs)
+
+    def _item_values(self, user, category, http=True):
+        with _AsUser(user, _http("get_rate_category_config") if http else None):
+            return rate_master.get_rate_category_config(discipline="Electrical", category_id=category)["item_values"]
+
+    @staticmethod
+    def _carried(attrs):
+        return {(a, v) for a, v in (attrs or {}).items() if isinstance(v, (str, int, float)) and not isinstance(v, bool) and v != ""}
+
+    def test_a_no_cost_user_meets_no_value_of_the_withheld_pricing_input_in_item_values(self):
+        full = self._item_values(ESTIMATES, "electrical_pricing_inputs")
+        withheld = self._pi(self._items(ESTIMATES), self.WITHHELD)["attributes"]
+        self.assertIn(self.WITHHELD, full.get("item") or [], "precondition: the full item_values lists the withheld row")
+        kept = set()
+        for i in self._items(PROCUREMENT):
+            if i["kind"] == "electrical_pricing_input":
+                kept |= self._carried(i.get("attributes"))
+        only_withheld = self._carried(withheld) - kept
+        self.assertIn(("item", self.WITHHELD), only_withheld)
+        self.assertTrue(any(a == "name" for a, _v in only_withheld), "the withheld row's own name is among its values")
+        expect = {a: [v for v in vs if (a, v) not in only_withheld] for a, vs in full.items()}
+        expect = {a: vs for a, vs in expect.items() if vs}
+        for user in (PROCUREMENT, PMO):
+            with self.subTest(user=user):
+                cut = self._item_values(user, "electrical_pricing_inputs")
+                for a, v in only_withheld:   # no id, name, remark ... of the withheld row
+                    self.assertNotIn(v, cut.get(a) or [], (a, v))
+                self.assertEqual(cut, expect, "every other row's values are kept, unchanged and in order")
+
+    def test_admin_and_estimates_still_get_the_withheld_row_in_item_values(self):
+        for user in (ADMIN, ESTIMATES):
+            with self.subTest(user=user):
+                iv = self._item_values(user, "electrical_pricing_inputs")
+                self.assertIn(self.WITHHELD, iv.get("item") or [])
+        # a Python caller inside the server (no HTTP endpoint) keeps it too, whoever runs it
+        self.assertIn(self.WITHHELD, self._item_values(PROCUREMENT, "electrical_pricing_inputs", http=False).get("item") or [])
+
+    def test_item_values_without_a_withheld_row_are_unchanged_for_a_no_cost_user(self):
+        self.assertEqual(self._item_values(PROCUREMENT, "wiring_cabling"), self._item_values(ESTIMATES, "wiring_cabling"))
+        for cid in [r for r in frappe.get_all("BoQ Rate Category Config", filters={"discipline": "HVAC", "active": 1}, pluck="category_id")][:5]:
+            with _AsUser(ESTIMATES, _http("get_rate_category_config")):
+                a = rate_master.get_rate_category_config(discipline="HVAC", category_id=cid)["item_values"]
+            with _AsUser(PROCUREMENT, _http("get_rate_category_config")):
+                b = rate_master.get_rate_category_config(discipline="HVAC", category_id=cid)["item_values"]
+            self.assertEqual(a, b, cid)
 
     def test_hvac_is_unchanged_for_a_no_cost_user(self):
         for cid in [r for r in frappe.get_all("BoQ Rate Category Config", filters={"discipline": "HVAC", "active": 1}, pluck="category_id")][:5]:
