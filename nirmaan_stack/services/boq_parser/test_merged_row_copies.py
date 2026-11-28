@@ -53,9 +53,22 @@ class TestCoveredRows(unittest.TestCase):
                 ws = wb.active
                 roles = {c: e["role"] for c, e in shape["column_role_map"].items() if e["role"] in MERGE_ROLE_ROLES}
                 cells = covered_rows(ws.merged_cells.ranges, roles, merged_no_price.HEADER_ROW + 1,
-                                     reader.cell_has_value(ws))
+                                     reader.cell_has_figure(ws))
                 wb.close()
                 self.assertEqual({row: c.merged_into for row, c in cells.items()}, shape["covered"])
+
+
+    def test_only_a_number_in_an_uncovered_qty_or_rate_cell_frees_a_row(self):
+        # "RO" (rate only) or a dash in the Qty cell is no quantity of the row's own: the row stays merged.
+        roles = {"C": "unit", "D": "qty_total", "E": "rate_combined"}
+        for own, merged_into in (("RO", 5), ("-", 5), (" ", 5), ("3", None), (2.5, None)):
+            with self.subTest(own=own):
+                ws = openpyxl.Workbook().active
+                ws["C5"], ws["D5"], ws["E5"] = "nos", 4, 900
+                ws["D6"] = own
+                ws.merge_cells("C5:C6")
+                cells = covered_rows(ws.merged_cells.ranges, roles, 5, reader.cell_has_figure(ws))
+                self.assertEqual(cells[6].merged_into, merged_into)
 
 
 class TestFirstDataRow(unittest.TestCase):

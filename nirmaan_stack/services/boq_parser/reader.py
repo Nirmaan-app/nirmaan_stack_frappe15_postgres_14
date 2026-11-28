@@ -108,15 +108,15 @@ class CoveredRow(NamedTuple):
 
 
 def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
-                 has_value: Callable[[int, str], bool]) -> dict[int, CoveredRow]:
+                 has_figure: Callable[[int, str], bool]) -> dict[int, CoveredRow]:
     """THE merged-row test (spec #1773); both the parse (`iter_rows`) and the merged-rows job call it.
-    `merge_roles` is {column letter: role} of the sheet's MERGE_ROLE_ROLES columns; `has_value(row, column)` says
-    whether the sheet's own cell holds a value.
+    `merge_roles` is {column letter: role} of the sheet's MERGE_ROLE_ROLES columns; `has_figure(row, column)` says
+    whether the sheet's own cell holds a figure (`cell_has_figure`).
 
     A cell is covered when a vertical merge over its column runs down from the data (the merge's top at or below
     `data_start`, the first data row; the cell below that top). A row with a covered cell is a merged row of the
     uppermost of those merges' tops, unless no covered cell of it is in a rate or amount column (MERGE_PRICE_ROLES)
-    and it holds a value in a qty or rate column (OWN_FIGURE_ROLES) that no merge covers: that row is priced on its
+    and it holds a figure in a qty or rate column (OWN_FIGURE_ROLES) that no merge covers: that row is priced on its
     own (owner decision Q1, 2026-11-28). Either way its covered cells hold no value of its own."""
     covered: dict[int, dict[str, int]] = {}
     for rng in merged_ranges:
@@ -133,19 +133,31 @@ def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
         top = min(tops.values())
         freed = (
             not any(merge_roles[col] in MERGE_PRICE_ROLES for col in tops)
-            and any(role in OWN_FIGURE_ROLES and col not in tops and has_value(row, col)
+            and any(role in OWN_FIGURE_ROLES and col not in tops and has_figure(row, col)
                     for col, role in merge_roles.items())
         )
         rows[row] = CoveredRow(merged_into=None if freed else top, top=top, columns=frozenset(tops))
     return rows
 
 
-def cell_has_value(ws) -> Callable[[int, str], bool]:
-    """`covered_rows`' `has_value` over a worksheet: the cell holds something other than nothing or blank text."""
-    def has_value(row: int, col: str) -> bool:
+def cell_has_figure(ws) -> Callable[[int, str], bool]:
+    """`covered_rows`' `has_figure` over a worksheet: the cell holds a number (or numeric text, or a formula, which a
+    workbook loaded with its formulas shows as text). "RO" (rate only), a dash or other text is no figure."""
+    def has_figure(row: int, col: str) -> bool:
         value = ws.cell(row, column_index_from_string(col)).value
-        return value is not None and str(value).strip() != ""
-    return has_value
+        if isinstance(value, bool) or value is None:
+            return False
+        if isinstance(value, (int, float)):
+            return True
+        text = str(value).strip().replace(",", "")
+        if text.startswith("="):
+            return True
+        try:
+            float(text)
+        except ValueError:
+            return False
+        return True
+    return has_figure
 
 
 # ------------------------------------------------------------------
@@ -355,7 +367,7 @@ class BoqReader:
                         origin_row,
                     )
 
-        covered_by_row = (covered_rows(ws_val.merged_cells.ranges, merge_roles, data_start, cell_has_value(ws_val))
+        covered_by_row = (covered_rows(ws_val.merged_cells.ranges, merge_roles, data_start, cell_has_figure(ws_val))
                           if MERGED_ROW_BLANK_ENABLED and merge_roles is not None else {})
 
         if end_row is None:

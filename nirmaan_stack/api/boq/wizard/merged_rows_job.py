@@ -85,7 +85,7 @@ from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_parser.merged_row_copies import NODE_FIGURES, copy_candidates, split_copies
 from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
-from nirmaan_stack.services.boq_parser.reader import cell_has_value, covered_rows, first_data_row
+from nirmaan_stack.services.boq_parser.reader import cell_has_figure, covered_rows, first_data_row
 
 KIND = "mark_merged_rows"
 _BUSY = "The job that marks the merged rows of old committed BoQs is already queued or running."
@@ -345,7 +345,7 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
     role_map = committed.role_map
     merge_roles = {c: e["role"] for c, e in role_map.items() if (e or {}).get("role") in MERGE_ROLE_ROLES}
     start = first_data_row(committed.header_row, committed.config.get("skip_top_rows_after_header") or [])
-    cells = covered_rows(ws.merged_cells.ranges, merge_roles, start, cell_has_value(ws))
+    cells = covered_rows(ws.merged_cells.ranges, merge_roles, start, cell_has_figure(ws))
     _unmark(boq, sheet, {r for r, c in cells.items() if c.merged_into}, summary)
     if not cells or _already_marked(sheet.name):
         return 0
