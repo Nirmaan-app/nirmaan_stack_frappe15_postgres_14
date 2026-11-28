@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import json
 import re
 import subprocess
@@ -615,16 +616,41 @@ def _reaches(path: str, roots) -> bool:
     return any(path == r or path.startswith(r + ".") or r.startswith(path + ".") for r in roots)
 
 
+def _folded_all(nodes) -> list[str] | None:
+    parts = [_folded(n) for n in nodes]
+    return parts if all(p is not None for p in parts) else None
+
+
 def _folded(node: ast.AST) -> str | None:
-    """The string a constant expression builds: a literal, `"a" + "b"`, or an f-string of literals; else None."""
+    """The string a constant expression builds: a literal, `"a" + "b"`, `"a%s" % "b"`, `"{}".format("b")`,
+    `"".join(["a", "b"])`, or an f-string of literals; else None."""
     if isinstance(node, ast.Constant):
         return node.value if isinstance(node.value, str) else None
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _folded(node.left), _folded(node.right)
-        return left + right if left is not None and right is not None else None
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        left = _folded(node.left)
+        right = _folded_all(node.right.elts) if isinstance(node.right, ast.Tuple) else _folded_all([node.right])
+        if left is None or right is None:
+            return None
+        try:
+            return left + right[0] if isinstance(node.op, ast.Add) else left % (tuple(right) if isinstance(
+                node.right, ast.Tuple) else right[0])
+        except (TypeError, ValueError, IndexError):
+            return None
     if isinstance(node, ast.JoinedStr):
-        parts = [_folded(v.value if isinstance(v, ast.FormattedValue) else v) for v in node.values]
-        return "".join(parts) if all(p is not None for p in parts) else None
+        parts = _folded_all(v.value if isinstance(v, ast.FormattedValue) else v for v in node.values)
+        return "".join(parts) if parts is not None else None
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and not node.keywords:
+        head = _folded(node.func.value)
+        if head is not None and node.func.attr == "format":
+            args = _folded_all(node.args)
+            try:
+                return head.format(*args) if args is not None else None
+            except (IndexError, KeyError, ValueError):
+                return None
+        if head is not None and node.func.attr == "join" and len(node.args) == 1 and isinstance(
+                node.args[0], (ast.List, ast.Tuple)):
+            parts = _folded_all(node.args[0].elts)
+            return head.join(parts) if parts is not None else None
     return None
 
 
@@ -655,6 +681,13 @@ class _Refs:
                 self.imports.setdefault(self.scope(n), {}).setdefault(name, set()).add(path)
                 if isinstance(self.parent.get(n), ast.ClassDef):
                     self.class_imports.append((n.lineno, path))
+        for _ in range(3):                               # `fr = frappe`, then `bj = fr.utils.background_jobs`
+            for n in ast.walk(self.tree):
+                if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                        and isinstance(n.value, (ast.Name, ast.Attribute))):
+                    paths = self.dotted_all(n.value)
+                    if paths:
+                        self.imports.setdefault(self.scope(n), {}).setdefault(n.targets[0].id, set()).update(paths)
         self.docstrings = {id(n.value) for n in ast.walk(self.tree)
                            if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
 
@@ -761,8 +794,12 @@ class _Refs:
         """(line, text) -- or (line, text, node) -- of every string the code builds from constants, docstrings
         aside."""
         for n in ast.walk(self.tree):
-            if id(n) in self.docstrings or isinstance(self.parent.get(n), (ast.BinOp, ast.JoinedStr, ast.FormattedValue)):
-                continue
+            up = self.parent.get(n)
+            while isinstance(up, (ast.Tuple, ast.List, ast.FormattedValue, ast.Attribute)):
+                up = self.parent.get(up)
+            if id(n) in self.docstrings or (up is not None and up is not n and _folded(up) is not None
+                                            and isinstance(up, (ast.BinOp, ast.JoinedStr, ast.Call))):
+                continue                                # read as part of the larger string it builds
             text = _folded(n)
             if text is not None:
                 yield (n.lineno, text, n) if nodes else (n.lineno, text)
@@ -851,8 +888,8 @@ _SERIES_DOCTYPES = {"Series", "Document Naming Settings"}
 
 
 def _counting_text(text: str) -> bool:
-    return "tabseries" in text.lower() or text in _SERIES_DOCTYPES or _reaches(text, (NAMING_MODULE,)) and text != "frappe" \
-        or text in _COUNTING_CALLS
+    return ("tabseries" in text.lower() or text in _SERIES_DOCTYPES or _reaches(text, (NAMING_MODULE,)) and text != "frappe"
+            or text in _COUNTING_CALLS or text == "autoname")
 
 
 def counting_call_lines(src: str) -> list[int]:
@@ -860,7 +897,8 @@ def counting_call_lines(src: str) -> list[int]:
     frappe.model.naming under any alias, and every `_COUNTING_CALLS` name from any module or of unknown origin, counts;
     the one thing allowed is a call of `make_autoname("hash")`, which takes no number. So do: a star import from
     frappe (it brings those names in unseen); a string that names the tabSeries table, a doctype that writes it, the
-    naming module or a counting name; a doctype's `autoname` set in code; a reach into the naming module by a name no
+    naming module, a counting name or `autoname` (a doctype's naming rule changed in code: `meta.set("autoname",
+    ...)`); a doctype's `autoname` set as an attribute; a reach into the naming module by a name no
     reading can follow; a string no reading can follow handed to get_attr / import_module; and exec / eval of code
     that does any of this. Comments and docstrings are not code."""
     refs = _Refs(src)
@@ -898,7 +936,14 @@ def _app_modules_reached(src: str, app_root: Path, here: Path | None = None) -> 
     package = _module_name(here, app_root).split(".") if here is not None and here.is_relative_to(app_root) else []
     if here is not None and here.name != "__init__.py":
         package = package[:-1]
+    package_name = ".".join(package)
     for n in ast.walk(ast.parse(src)):
+        text = _folded(n)
+        if text is not None and text.startswith(".") and package_name:
+            try:                                        # import_module(".x", __package__)
+                names.add(importlib.util.resolve_name(text, package_name))
+            except (ImportError, ValueError):
+                pass
         if isinstance(n, ast.ImportFrom):
             base = n.module or ""
             if n.level:
@@ -926,19 +971,30 @@ def _app_modules_reached(src: str, app_root: Path, here: Path | None = None) -> 
 
 
 def _hook_handlers(doctype: str, app_root: Path) -> str:
-    """Every string hooks.py gives under a key naming `doctype` or every doctype ("*"), in any dict (doc_events,
-    override_doctype_class, a later `.update(...)`), as source text whose app modules `_app_modules_reached`
-    follows."""
+    """Every string hooks.py gives for `doctype` or every doctype ("*"), as source text whose app modules
+    `_app_modules_reached` follows: under such a key in any dict (doc_events, override_doctype_class, a later
+    `.update(...)`), assigned to such a subscript (`doc_events["X"] = ...`), or handed to a call beside it
+    (`setdefault("X", ...)`). A key may be a name hooks.py binds to the doctype's string."""
     hooks = app_root / "nirmaan_stack" / "hooks.py"
     if not hooks.is_file():
         return ""
-    found = []
-    for d in ast.walk(ast.parse(read(hooks))):
-        if isinstance(d, ast.Dict):
-            for k, v in zip(d.keys, d.values):
-                if k is not None and _folded(k) in (doctype, "*"):
-                    found.extend(repr(t) for t in map(_folded, ast.walk(v)) if t is not None)
-    return "\n".join(found)
+    tree = ast.parse(read(hooks))
+    consts = {n.targets[0].id: _folded(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+              and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and _folded(n.value) is not None}
+
+    def names_it(key) -> bool:
+        text = consts.get(key.id) if isinstance(key, ast.Name) else _folded(key) if key is not None else None
+        return text in (doctype, "*")
+
+    values = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Dict):
+            values.extend(v for k, v in zip(n.keys, n.values) if names_it(k))
+        elif isinstance(n, ast.Assign) and any(isinstance(t, ast.Subscript) and names_it(t.slice) for t in n.targets):
+            values.append(n.value)
+        elif isinstance(n, ast.Call) and any(names_it(a) for a in n.args):
+            values.extend(a for a in n.args if not names_it(a))
+    return "\n".join(repr(t) for v in values for t in map(_folded, ast.walk(v)) if t is not None)
 
 
 def counting_lines_reached(controller: Path, doctype: str, app_root: Path) -> list[tuple[Path, int]]:
@@ -1044,6 +1100,9 @@ _REEXPORTED = {"enqueue": "frappe.enqueue", "enqueue_doc": "frappe.enqueue_doc",
                "get_queue": f"{BACKGROUND_JOBS}.get_queue", "get_queues": f"{BACKGROUND_JOBS}.get_queues",
                "get_redis_conn": f"{BACKGROUND_JOBS}.get_redis_conn"}
 _ENQUEUE_PATHS = ("frappe.enqueue", "frappe.enqueue_doc")
+# Doctypes whose records run a method they name on a queue, and the attributes that re-point a job already queued.
+_QUEUEING_DOCTYPES = {"Scheduled Job Type"}
+_JOB_FIELDS = {"func_name"}
 _GUARDED_ROOTS = ("rq", BACKGROUND_JOBS, *_ENQUEUE_PATHS)
 
 
@@ -1088,13 +1147,7 @@ def _handle_read(refs: _Refs, handle: ast.AST) -> bool:
         registry_use = refs.parent.get(up)
         return isinstance(registry_use, ast.Attribute) and registry_use.attr in REGISTRY_READS
     if up.attr == "connection":
-        connection_use = refs.parent.get(up)
-        if isinstance(connection_use, ast.Attribute) and connection_use.attr == "ping":
-            return True                                     # is Redis up?
-        call = refs.parent.get(connection_use)
-        return (isinstance(connection_use, ast.keyword) and connection_use.arg == "connection"
-                and isinstance(call, ast.Call) and {_canonical(p) for p in refs.dotted_all(call.func)}
-                & {"rq.job.Job.fetch", "rq.job.Job.fetch_many"} != set())
+        return _connection_read(refs, up)
     return False
 
 
@@ -1112,6 +1165,16 @@ def _queueing_text(text: str) -> bool:
     return _guarded(text) or text in RQ_QUEUEING_METHODS or text in ("get_queue", "Queue")
 
 
+def _connection_read(refs: _Refs, connection: ast.Attribute) -> bool:
+    """Is this `.connection` (of a queue or a job) pinged, or handed to Job.fetch / fetch_many?"""
+    use = refs.parent.get(connection)
+    if isinstance(use, ast.Attribute) and use.attr == "ping":
+        return True
+    call = refs.parent.get(use)
+    return (isinstance(use, ast.keyword) and use.arg == "connection" and isinstance(call, ast.Call)
+            and {_canonical(p) for p in refs.dotted_all(call.func)} & {"rq.job.Job.fetch", "rq.job.Job.fetch_many"} != set())
+
+
 def raw_enqueue_lines(src: str) -> list[int]:
     """1-based lines of a Python source that may queue an RQ job. An allowed list, decided per outermost reference:
 
@@ -1123,7 +1186,9 @@ def raw_enqueue_lines(src: str) -> list[int]:
       an RQ_QUEUEING_METHODS name, on any object; a QUEUEING_KEYWORDS keyword  counts
 
     plus: a star import from frappe or rq, or an import of a guarded name in a class body (it is then reached as an
-    attribute); a string naming a guarded path, unless it is a mock.patch target; a string a dynamic-access function (get_attr, import_module,
+    attribute); a string naming a guarded path, a queueing name, an rq Redis key (`rq:...`) or a doctype whose records
+    queue a method (Scheduled Job Type), unless it is a mock.patch target; a queue's or job's `.connection` used for
+    anything but a ping or Job.fetch; a job's `func_name` set; a string a dynamic-access function (get_attr, import_module,
     methodcaller, ...) is handed that names a guarded path, a module holding one, or a queueing name, or one no
     reading can follow; a reach into such a module (or a queue) by a name no reading can follow (`getattr(frappe,
     name)`, `vars(frappe)`, `frappe.__dict__`); and exec / eval of code that does any of this. An allowed read:
@@ -1156,8 +1221,15 @@ def raw_enqueue_lines(src: str) -> list[int]:
     mock_targets = {id(n.args[0]) for n in ast.walk(refs.tree) if isinstance(n, ast.Call) and n.args and (
         set(refs.dotted_all(n.func)) & {"unittest.mock.patch", "mock.patch"} or refs.dotted(n.func) is None
         and refs.last_name(n.func) == "patch")}              # the one allowed mention: a mock.patch target
-    lines.update(line for line, text, node in refs.strings(nodes=True)
-                 if "." in text and _guarded(text) and id(node) not in mock_targets)
+    mock_targets |= {id(n.args[1]) for n in ast.walk(refs.tree) if isinstance(n, ast.Call) and len(n.args) > 1
+                     and refs.last_name(n.func) == "object" and refs.last_name(n.func.value if isinstance(
+                         n.func, ast.Attribute) else n.func) in ("patch", "object")}  # patch.object(x, "enqueue")
+    lines.update(line for line, text, node in refs.strings(nodes=True) if id(node) not in mock_targets and (
+        "." in text and _guarded(text) or text in RQ_QUEUEING_METHODS or text.startswith("rq:")
+        or text in _QUEUEING_DOCTYPES))
+    lines.update(n.lineno for n in ast.walk(refs.tree) if isinstance(n, ast.Attribute) and (
+        n.attr == "connection" and isinstance(n.ctx, ast.Load) and not _connection_read(refs, n)
+        or n.attr in _JOB_FIELDS and isinstance(n.ctx, ast.Store)))
     named, opaque = refs.dynamic_names()
     lines.update(opaque)
     lines.update(line for line, text in named if _queueing_text(text) or _reaches(text, _GUARDED_ROOTS))

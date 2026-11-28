@@ -643,6 +643,43 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
                              controller=f"{imports}\nclass X(Document):\n    def autoname(self):\n        {line}\n")
                 self.assertEqual(len(self.findings(["Sample Row"])), 1, self.findings(["Sample Row"]))
 
+    def test_every_route_the_third_bypass_hunt_found_is_refused(self):
+        # #1795 bypass hunt, pass 3, in the controller itself.
+        for line in ('self.meta.set("autoname", "format:SR-{#####}")',
+                     'frappe.db.sql("update `tab%s` set current = current + 1" % "Series")',
+                     'frappe.db.sql("update `{}` set current = 1".format("tab" + "Series"))',
+                     'frappe.db.sql("update `" + "".join(["tab", "Series"]) + "` set current = 1")',
+                     'frappe.db.sql("update `tab%s` set current = 1" % table_suffix + "Series")'):
+            with self.subTest(line=line):
+                self.doctype("Sample Row", autoname="",
+                             controller=f"import frappe\nclass X(Document):\n    def before_naming(self):\n        {line}\n")
+                self.assertEqual(len(self.findings(["Sample Row"])), 1, self.findings(["Sample Row"]))
+
+    def test_a_hook_by_subscript_or_named_key_and_a_relative_import_module_are_followed(self):
+        app = self.doctype_dir / "app"
+        doctype_dir = app / "nirmaan_stack" / "nirmaan_stack" / "doctype"
+        (app / "nirmaan_stack").mkdir(parents=True)
+        (app / "nirmaan_stack" / "naming_hooks.py").write_text(
+            "from frappe.model.naming import make_autoname\ndef name_row(doc, method=None):\n"
+            "    doc.name = make_autoname('SR-.#')\n")
+        (app / "nirmaan_stack" / "hooks.py").write_text(
+            "doc_events = {}\n"
+            "doc_events['Subscript Row'] = {'before_insert': 'nirmaan_stack.naming_hooks.name_row'}\n"
+            "NAMED = 'Named Row'\n"
+            "other = {NAMED: {'before_insert': 'nirmaan_stack.naming_hooks.name_row'}}\n")
+        for name, controller in (("Subscript Row", "pass\n"), ("Named Row", "pass\n"), (
+                "Relative Row", "import importlib\nclass X:\n    def autoname(self):\n"
+                                "        importlib.import_module('.row_naming', __package__).name_it(self)\n")):
+            folder = doctype_dir / name.lower().replace(" ", "_")
+            folder.mkdir(parents=True)
+            (folder / f"{folder.name}.json").write_text(json.dumps({"name": name, "autoname": "hash"}))
+            (folder / f"{folder.name}.py").write_text(controller)
+        (doctype_dir / "relative_row" / "row_naming.py").write_text(
+            "from frappe.model.naming import getseries\ndef name_it(doc):\n    doc.name = getseries('RR', 3)\n")
+        found = counted_names_on_background_doctypes(doctype_dir, ["Subscript Row", "Named Row", "Relative Row"], {},
+                                                     app_root=app)
+        self.assertEqual([f.split(":")[0] for f in found], ["Subscript Row", "Named Row", "Relative Row"], found)
+
     def test_a_relative_import_and_every_hook_naming_the_doctype_are_followed(self):
         app = self.doctype_dir / "app"
         pkg = app / "nirmaan_stack" / "nirmaan_stack" / "utils"
@@ -827,6 +864,25 @@ class RawEnqueues(unittest.TestCase):
                "eval(formula, {'__builtins__': {}})\n"
                "eval('1 + 1')\n")
         self.assertEqual(raw_enqueue_lines(src), [7, 8, 9, 10, 11, 12, 13, 14, 15, 17])
+
+    def test_every_route_the_third_bypass_hunt_found_counts(self):
+        # #1795 bypass hunt, pass 3: each counted line queues (or re-points) an RQ job inside the app.
+        src = ("import frappe\n"
+               "from frappe.utils.safe_exec import get_safe_globals\n"
+               "from frappe.utils.background_jobs import get_queue\n"
+               "from rq.job import Job\n"
+               "get_safe_globals()['frappe']['enqueue']('m.f')\n"
+               "frappe.get_doc({'doctype': 'Scheduled Job Type', 'method': 'm.f'}).insert()\n"
+               "fr = frappe\n"
+               "fr.enqueue('m.f')\n"
+               "def requeue_by_hand(job_id):\n"
+               "    q = get_queue('long')\n"
+               "    job = Job.fetch(job_id, connection=q.connection)\n"
+               "    job.connection.rpush('rq:queue:' + q.name, job.id)\n"
+               "    job.func_name = 'm.f'\n"
+               "patch.object(frappe, 'enqueue', side_effect=print)\n"
+               "boq_doc.origin = 'upload'\n")
+        self.assertEqual(raw_enqueue_lines(src), [5, 6, 8, 12, 13])
 
     def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
         src = ("from frappe.utils.background_jobs import get_queue\n"
