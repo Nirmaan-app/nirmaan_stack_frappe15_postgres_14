@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -76,3 +77,78 @@ class TestPoolAlarm(FrappeTestCase):
         self._mark(3 * 24 * 60, migrating=False)    # the last migrate finished days ago: healthy
         self._check()
         self.assertEqual(self._rows(), [])
+
+    def _pool_file(self, hours_ago):
+        with open(self.path, "wb") as f:
+            f.write(b"x")
+        when = time.time() - hours_ago * 3600
+        os.utime(self.path, (when, when))
+
+    def test_a_pool_file_more_than_a_day_old_writes_one_row_per_file(self):
+        self._mark(0, migrating=False)
+        self._pool_file(25)
+        self._check()
+        self._check()
+        rows = self._rows()
+        self.assertEqual(len(rows), 1)
+        self.assertIn("more than 1 day old", rows[0].method)
+        self._pool_file(1)                          # a build lands
+        self._check()
+        self._pool_file(30)                         # that file too goes stale (a different build)
+        self._check()
+        self.assertEqual(len(self._rows()), 2)
+
+    def test_a_pool_file_younger_than_a_day_writes_nothing(self):
+        self._mark(0, migrating=False)
+        self._pool_file(23)
+        self._check()
+        self.assertEqual(self._rows(), [])
+
+    def test_a_dev_site_writes_nothing(self):
+        self._mark(120)
+        self._pool_file(48)
+        self.assertEqual(self._check(env="dev"), [])
+        self.assertEqual(self._rows(), [])
+
+    def test_the_check_never_raises(self):
+        self.assertEqual(self._check(), [])         # no mark and no pool file (a fresh deploy)
+        with open(os.path.join(os.path.dirname(self.path), "migrated.json"), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        self._pool_file(48)
+        titles = self._check()                      # an unreadable mark still lets the pool-age alarm run
+        self.assertEqual(len(titles), 1)
+        self.assertIn("more than 1 day old", titles[0])
+        with patch.object(frappe.db, "exists", side_effect=RuntimeError("db down")):
+            self.assertEqual(self._check(), [])
+
+
+class TestHealerRunsTheAlarm(FrappeTestCase):
+    """tasks/match_run_healer.heal_stale_match_runs: the scheduler's call runs the alarm beside the auto-build check;
+    a failure of either never stops the other or the healing."""
+
+    def _heal(self, autobuild=None, alarm=None, boqs=None):
+        from nirmaan_stack.services.boq_rate_match import pool_autobuild as AB
+        from nirmaan_stack.tasks import match_run_healer as H
+        with patch.object(AB, "autobuild_pool", side_effect=autobuild, return_value={}) as ab, \
+                patch.object(A, "check_pool_alarms", side_effect=alarm, return_value=[]) as al, \
+                patch.object(H.frappe, "get_all", return_value=[]), patch.object(H.frappe, "log_error") as le:
+            healed = H.heal_stale_match_runs(boqs=boqs)
+        return healed, ab, al, le
+
+    def test_the_schedulers_call_runs_the_alarm_once_and_a_narrowed_call_does_not(self):
+        healed, ab, al, _le = self._heal()
+        self.assertEqual(healed, [])
+        ab.assert_called_once_with()
+        al.assert_called_once_with()
+        _h, _ab, al, _le = self._heal(boqs=["NONE"])
+        al.assert_not_called()
+
+    def test_a_failing_auto_build_check_still_runs_the_alarm_and_the_reverse(self):
+        healed, _ab, al, le = self._heal(autobuild=RuntimeError("boom"))
+        self.assertEqual(healed, [])
+        al.assert_called_once_with()
+        le.assert_called_once()
+        healed, ab, _al, le = self._heal(alarm=RuntimeError("boom"))
+        self.assertEqual(healed, [])
+        ab.assert_called_once_with()
+        le.assert_called_once()
