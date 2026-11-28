@@ -42,6 +42,7 @@ opens one. The DB's category gate and freeze summary count 0 blank rows, and no 
 A merged row's own Qty (owner decision Q2): "Edit BoQ" on "Merged rows own qty walk" -> Review, then -> "Tendering".
 Rate and Amount are merged down rows 6-8, each row with its own Qty. Merged rows 7 and 8 show their own Qty (3 and 2)
 on the review screen and in the pricing editor, read-only (no box), with Rate and Amount blank; top row 6 shows 4.
+On the review screen rows 7 and 8 raise no flag (their Check cells are empty, no "rows to check" box; owner, 2026-11-28).
 
 The read-only sheet viewer (#1773 review Q9): a click on the "Merged rows pricing walk" row of the project's BoQ tab
 opens it when the project is Won; merged row 8 shows none of its dormant remark, colour, cost or category there. On a
@@ -579,6 +580,11 @@ with session(a.task, a.user, a.password) as (page, out):
             check(got == qty, f"own qty (review): merged row {row_no} shows its own Qty {qty} (got {got!r})")
             check(bool(cells) and cells[q_ix].get_by_role("textbox").count() == 0,
                   f"own qty (review): merged row {row_no}'s Qty is read-only")
+            # Owner, 2026-11-28: a merged row gets no review flag, though it holds its own unit and qty.
+            got = cells[grid.col("Check")].inner_text().strip() if cells else None
+            check(got == "", f"own qty (review): merged row {row_no} has no flag in its Check cell (got {got!r})")
+        check(page.get_by_text(re.compile(r"\d+ rows? to check")).count() == 0,
+              "own qty (review): no 'rows to check' box (the merged rows raise no flag)")
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(800)
         save(page, out, "19-own-qty-review-390")

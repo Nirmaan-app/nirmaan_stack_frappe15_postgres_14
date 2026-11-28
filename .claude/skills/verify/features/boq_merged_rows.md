@@ -49,7 +49,8 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
   blank, not 0. The top row shows its real quantity.
 - `merged-own-qty` (owner decision Q2) on the `Merged rows own qty walk` BoQ, Rate and Amount are merged down rows 6-8
   and each row has its own Qty: merged rows 7 and 8 show 3 and 2 on the review screen and in the pricing editor,
-  read-only (no box), with Rate and Amount blank and no rate box; top row 6 shows 4. The DB's nodes agree.
+  read-only (no box), with Rate and Amount blank and no rate box; top row 6 shows 4. The DB's nodes agree. On the review
+  screen rows 7 and 8 raise no flag (no `Check type`, no "rows to check" box): a merged row gets no review flag.
 - `viewer-dormant-hidden` (#1773 review Q9) the read-only sheet viewer (a click on the BoQ's row on a Won project's
   BoQ tab) shows none of merged row 8's dormant remark, BCS cost, category or colour; top row 7's yellow shows.
 - `merged-db` the BoQ Review Rows and the committed BOQ Nodes hold the same `merged_into_row` (0 = not merged).
