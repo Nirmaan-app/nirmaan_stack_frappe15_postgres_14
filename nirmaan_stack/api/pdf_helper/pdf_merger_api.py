@@ -60,7 +60,6 @@ def ensure_a4(page):
         frappe.log_error(f"ensure_a4 failed: {e}")
     return page, was_converted
 
-@frappe.whitelist()
 def merge_pdfs_interleaved(main_pdf_content: bytes, items: list, on_progress=None) -> tuple:
     """
     Merge main PDF with attachments interleaved after each item's page.

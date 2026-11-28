@@ -21,5 +21,5 @@ class ReminderSchedule(Document):
 
 	def on_update(self):
 		from nirmaan_stack.tasks.reminders import send_due_reminders
-		frappe.enqueue(send_due_reminders)
+		frappe.enqueue(send_due_reminders, enqueue_after_commit=True)
 		frappe.publish_realtime("reminder_logs_updated", after_commit=True)
