@@ -59,9 +59,9 @@ class TestCoveredRows(unittest.TestCase):
 
 
     def test_only_a_number_in_an_uncovered_qty_or_rate_cell_frees_a_row(self):
-        # "RO" (rate only) or a dash in the Qty cell is no quantity of the row's own: the row stays merged.
+        # "RO" (rate only), a dash or a 0 in the Qty cell is no quantity of the row's own: the row stays merged.
         roles = {"C": "unit", "D": "qty_total", "E": "rate_combined"}
-        for own, merged_into in (("RO", 5), ("-", 5), (" ", 5), ("3", None), (2.5, None)):
+        for own, merged_into in (("RO", 5), ("-", 5), (" ", 5), (0, 5), ("0.0", 5), ("3", None), (2.5, None)):
             with self.subTest(own=own):
                 ws = openpyxl.Workbook().active
                 ws["C5"], ws["D5"], ws["E5"] = "nos", 4, 900
