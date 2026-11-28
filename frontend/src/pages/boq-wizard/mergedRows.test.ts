@@ -36,6 +36,13 @@ describe("shownCellValue", () => {
   it("shows a merged row's quantity blank, not 0", () => {
     expect(shownCellValue({ merged_into_row: 7 }, total, 0)).toBeUndefined();
     expect(shownCellValue({ merged_into_row: 15 }, area, 0)).toBeUndefined();
+    expect(shownCellValue({ merged_into_row: 15 }, area, null)).toBeUndefined();
+  });
+
+  it("shows a merged row's own quantity, from a cell its merge does not cover (owner, Q2)", () => {
+    // Rate and amount merged over rows 35-37, each row with its own qty: the stored qty is the client's.
+    expect(shownCellValue({ merged_into_row: 35 }, total, 4)).toBe(4);
+    expect(shownCellValue({ merged_into_row: 35 }, area, 2.5)).toBe(2.5);
   });
 
   it("keeps the top row's and any unmerged row's quantity, 0 included", () => {
@@ -72,12 +79,20 @@ describe("isBlankMergedFigure (the pricing editor)", () => {
   ];
 
   it("shows a merged row's quantity, rate and amount blank, not 0", () => {
-    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 7 }, d)).toBe(true);
+    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 7 }, d, 0)).toBe(true);
+  });
+
+  it("shows a merged row's own quantity, read-only, and still no rate or amount (owner, Q2)", () => {
+    expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: "qty_total" }, 4)).toBe(false);
+    expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: "qty_by_area" }, 2)).toBe(false);
+    for (const f of ["rate_combined", "rate_by_area", "amount_total", "amount_by_area"]) {
+      expect(isBlankMergedFigure({ merged_into_row: 35 }, { value_field: f }, 500)).toBe(true);
+    }
   });
 
   it("keeps a merged row's description and every unmerged row's figures", () => {
-    expect(isBlankMergedFigure({ merged_into_row: 7 }, { value_field: "description" })).toBe(false);
-    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 0 }, d)).toBe(false);
+    expect(isBlankMergedFigure({ merged_into_row: 7 }, { value_field: "description" }, "x")).toBe(false);
+    for (const d of cols) expect(isBlankMergedFigure({ merged_into_row: 0 }, d, 0)).toBe(false);
   });
 });
 

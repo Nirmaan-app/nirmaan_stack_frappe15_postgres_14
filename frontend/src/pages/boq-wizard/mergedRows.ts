@@ -1,6 +1,7 @@
 /**
  * Merged rows (spec #1773): a row below the top of a vertical merge over the Unit, Qty, Rate or
- * Amount column in the client's workbook. The server decides which rows are merged (the parse sets
+ * Amount column in the client's workbook (under a merge over no Rate or Amount column, a row with
+ * its own Qty or Rate is not one; owner, 2026-11-28). The server decides which rows are merged (the parse sets
  * `merged_into_row`, the top row's Excel row; 0 or absent = not merged) and refuses a rate on one
  * (`pricing._guard_not_merged_row`, reading `persist.node_merged_into_row`). This module is the
  * client's one home for the rule (`isMergedRow`) and its wording.
@@ -61,20 +62,31 @@ export function mergedRowBadge(row: MaybeMerged): MergedRowBadge | null {
   const top = row.merged_into_row;
   return {
     label: `Merged into row ${top}`,
-    title: `In the client's file, this row's Unit, Qty, Rate or Amount cell is merged with row ${top}, so its figures belong to row ${top}.`,
+    title: `In the client's file, this row's Unit, Qty, Rate or Amount cell is merged with row ${top}, so it is priced on row ${top}.`,
   };
 }
 
 const QTY_FIELDS = new Set(["qty_total", "qty_by_area"]);
 
 /**
- * The value a review cell shows. A merged row's quantity shows blank, not 0: its quantity belongs
- * to the top row, and the stored 0 only means it has none. Every other cell shows `val` unchanged.
- * Only the read-only cells use it: the editable quantity cells are template-origin only, and a
- * template BoQ is never parsed from a client workbook, so it has no merged rows.
+ * Is this a merged row's quantity cell with no quantity of its own? A Qty cell the client's merge
+ * covers is stored as 0 (none); a Qty in a cell the merge does not cover is the client's own, and
+ * shows, read-only (owner decision Q2, 2026-11-28).
+ */
+function isBlankMergedQty(row: MaybeMerged, d: { value_field: string }, val: unknown): boolean {
+  if (!isMergedRow(row) || !QTY_FIELDS.has(d.value_field)) return false;
+  const n = typeof val === "number" ? val : Number(val);
+  return val === null || val === undefined || val === "" || !Number.isFinite(n) || n === 0;
+}
+
+/**
+ * The value a review cell shows. A merged row's quantity shows blank, not 0, unless it is the
+ * row's own (Q2). Every other cell shows `val` unchanged. Only the read-only cells use it: the
+ * editable quantity cells are template-origin only, and a template BoQ is never parsed from a
+ * client workbook, so it has no merged rows.
  */
 export function shownCellValue(row: MaybeMerged, d: { value_field: string }, val: unknown): unknown {
-  return isMergedRow(row) && QTY_FIELDS.has(d.value_field) ? undefined : val;
+  return isBlankMergedQty(row, d, val) ? undefined : val;
 }
 
 /** The pricing editor's lock text for a merged row (its gutter tooltip), or null for any other row. */
@@ -94,18 +106,19 @@ export function mergedRowInputLockText(row: MaybeMerged): string | null {
   return `Merged with row ${top} in the client's file. Make changes on row ${top}.`;
 }
 
-const PRICING_FIGURE_FIELDS = new Set([
-  ...QTY_FIELDS,
+const PRICE_FIELDS = new Set([
   "rate_supply", "rate_install", "rate_combined", "rate_by_area",
   "amount_supply", "amount_install", "amount_total", "amount_by_area",
 ]);
 
 /**
- * Does this pricing-editor cell show blank because its row is merged? A merged row's quantity, rate
- * and amount show blank, not 0: its figures belong to its merge's top row.
+ * Does this pricing-editor cell show blank because its row is merged? A merged row's rate and
+ * amount show blank, not 0: it is priced on its merge's top row. Its quantity shows blank too,
+ * unless it is the row's own (Q2): then it shows, read-only, and no amount is taken from it
+ * (`pricingRollup.rowOwnAmount` gives a merged row none). `val` is the cell's stored value.
  */
-export function isBlankMergedFigure(row: MaybeMerged, d: { value_field: string }): boolean {
-  return isMergedRow(row) && PRICING_FIGURE_FIELDS.has(d.value_field);
+export function isBlankMergedFigure(row: MaybeMerged, d: { value_field: string }, val: unknown): boolean {
+  return (isMergedRow(row) && PRICE_FIELDS.has(d.value_field)) || isBlankMergedQty(row, d, val);
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

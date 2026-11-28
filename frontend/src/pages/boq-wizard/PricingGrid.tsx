@@ -3678,9 +3678,10 @@ const PricingGridRow = memo(function PricingGridRow({
           );
         }
 
-        // ── Spec #1773: a merged row's quantity, rate and amount cells show BLANK (its figures belong
-        //    to its merge's top row). Reached only read-only: isRateEditableRow refused the rate above. ──
-        if (isBlankMergedFigure(row, d)) {
+        // ── Spec #1773: a merged row's rate and amount cells, and a quantity cell its merge covers, show
+        //    BLANK (it is priced on its merge's top row); its own quantity shows read-only (Q2). Reached
+        //    only read-only: isRateEditableRow refused the rate above. ──
+        if (isBlankMergedFigure(row, d, resolveDescriptorValue(row, d))) {
           return (
             <td
               key={d.col}
