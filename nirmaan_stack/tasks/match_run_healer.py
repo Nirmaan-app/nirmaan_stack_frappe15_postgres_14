@@ -68,29 +68,54 @@ def heal_stale_match_runs(boqs: list[str] | None = None) -> list[str]:
     DEV2-B9 (owner answer 3 to B9-Q2, "H"): the scheduler's call then runs the pool's auto-build check
     (services/boq_rate_match/pool_autobuild), after the healing and whatever it raised; a failing check is logged and
     never stops the healing. This registered job carries it so that no new hooks.py line (which needs a migrate) is.
-    #1794: then the pool alarm (services/boq_rate_match/pool_alarm), on its own, so neither check stops the other."""
+    #1794: then the pool alarm (services/boq_rate_match/pool_alarm), on its own, so neither check stops the other.
+    Each check runs in a transaction of its own, committed: the scheduler rolls back a job that raised, and a DB
+    error in the healing (or in the other check) aborts the transaction, so a row written in it would be lost."""
+    heal_finished = False
     try:
-        return _heal(boqs)
+        result = _heal(boqs)
+        heal_finished = True
+        return result
     finally:
         if boqs is None:
-            _pool_autobuild_check()
-            _pool_alarm_check()
+            # A healing that raised: drop what it left (the scheduler drops it anyway) and end an aborted
+            # transaction. One that finished: keep what it wrote (a queue-read failure row).
+            if heal_finished:
+                frappe.db.commit()
+            else:
+                frappe.db.rollback()
+            _in_own_transaction(_pool_autobuild_check, "Match pool auto-build check failed")
+            _in_own_transaction(_pool_alarm_check, "Match pool alarm check failed")
+
+
+def _in_own_transaction(check, failure_title):
+    """Run `check` and commit what it wrote; a failure is logged (after a rollback, since it may have aborted the
+    transaction) and committed too. Never raises, and always leaves a clean transaction behind it."""
+    try:
+        check()
+    except Exception:  # noqa: BLE001 -- a check never stops the healing or the other check
+        traceback = frappe.get_traceback()
+        try:
+            frappe.db.rollback()
+            frappe.log_error(title=failure_title, message=traceback)
+        except Exception:  # noqa: BLE001 -- the DB is unusable: say so in the log file, and leave no transaction open
+            frappe.logger("nirmaan_match_healer", allow_site=True).exception(failure_title)
+            try:
+                frappe.db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+    frappe.db.commit()
 
 
 def _pool_autobuild_check():
-    try:
-        from nirmaan_stack.services.boq_rate_match.pool_autobuild import autobuild_pool
-        autobuild_pool()
-    except Exception:
-        frappe.log_error(title="Match pool auto-build check failed", message=frappe.get_traceback())
+    from nirmaan_stack.services.boq_rate_match.pool_autobuild import autobuild_pool
+    autobuild_pool()
 
 
 def _pool_alarm_check():
-    try:
-        from nirmaan_stack.services.boq_rate_match.pool_alarm import check_pool_alarms
-        check_pool_alarms()
-    except Exception:
-        frappe.log_error(title="Match pool alarm check failed", message=frappe.get_traceback())
+    from nirmaan_stack.services.boq_rate_match.pool_alarm import check_pool_alarms
+    check_pool_alarms()
 
 
 def _heal(boqs):

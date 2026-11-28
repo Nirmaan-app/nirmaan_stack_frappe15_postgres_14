@@ -278,4 +278,55 @@ describe("OperationFollower", () => {
     await vi.advanceTimersByTimeAsync(POLL_MS_SOCKET_DOWN);
     expect(f.finished).toEqual([{ result: { run: "made-up-run" }, context: { run: "made-up-run" } }]);
   });
+
+  /** A server whose read of A hangs until the test lets it land; every other read answers at once. */
+  function slowReadOfA(f: ReturnType<typeof fakeEdge>) {
+    let landA: () => void = () => undefined;
+    const answer = f.edge.readStatus;
+    f.edge.readStatus = vi.fn(async (opId: string) => {
+      if (opId === A) await new Promise<void>((resolve) => { landA = resolve; });
+      return answer(opId);
+    });
+    return { land: () => landA() };
+  }
+
+  it("reads and polls an operation followed while the previous one's read is in flight, socket down (#1795)", async () => {
+    const f = fakeEdge();
+    const follower = new OperationFollower(f.edge);
+    const a = slowReadOfA(f);
+    follower.followStarted(A);
+    await flush();
+
+    f.serverSays({ op_id: B, state: "queued" });
+    follower.followStarted(B);
+    a.land();
+    for (let i = 0; i < 4; i += 1) await flush();  // A's read lands, then B's is made
+    expect(f.last()).toEqual({ phase: "queued", opId: B });
+
+    f.serverSays({ op_id: B, state: "finished", result: { ok: true } });
+    await vi.advanceTimersByTimeAsync(POLL_MS_SOCKET_DOWN);
+    expect(f.last()).toEqual({ phase: "finished", opId: B, result: { ok: true } });
+  });
+
+  it("never reads a newly started operation before its start request lands, whatever the previous one asked", async () => {
+    const f = fakeEdge();
+    const follower = new OperationFollower(f.edge);
+    const a = slowReadOfA(f);
+    follower.followStarted(A);
+    await flush();
+    follower.readNow(A);                           // a socket message for A while its read is in flight
+
+    f.serverSays({ op_id: B, state: "lost", error: "The server has no record of this operation." });
+    f.edge.makeId = () => B;
+    let land: () => void = () => undefined;
+    const started = follower.start(() => new Promise<void>((resolve) => { land = resolve; }));
+    a.land();
+    await vi.advanceTimersByTimeAsync(POLL_MS_SOCKET_UP * 3);
+    expect(f.last()).toEqual({ phase: "starting", opId: B });
+
+    f.serverSays({ op_id: B, state: "queued" });
+    land();
+    await started;
+    expect(f.last()).toEqual({ phase: "queued", opId: B });
+  });
 });

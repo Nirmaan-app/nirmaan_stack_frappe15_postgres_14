@@ -48,6 +48,11 @@ A shared glossary of domain terms. Definitions only — no implementation detail
   screen as waiting, checking, then its counts. A failed or lost check never undoes the parse. *Avoid*: AI status,
   Claude job. (Spec #1654, #1668.)
 
+- **Superseded (AI check)** — the end of an AI check whose sheet was parsed again after the check was started:
+  its answers belong to a sheet that no longer exists, so they are thrown away and nothing is written. It is not
+  a failure, and a newer check of the sheet, if one is running, carries on. *Avoid*: stopped (a check the health
+  check had already failed), cancelled. (#1795.)
+
 - **Assignable classification** — the subset of classifications a human (or an accepted suggestion) may *set* on a row: *line item*, *preamble*, *note*, *spacer*. *Subtotal marker* and *header repeat* are **detection-only** — the parser (or a Provider) may *detect* them and they display as such, but they cannot be hand-assigned or accepted onto a row. A Provider suggestion of a detection-only class is informational, never acceptable.
 
 ## Vendor credit & adjustment application
@@ -725,6 +730,12 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   still being prepared; once that one ends, however it ends, the user may start again. Different kinds do not hold
   each other back: a handover binder waiting in the queue never holds back one document's download. *Avoid*: lock,
   per-user lock. (Spec #1654, follow-up on #1663 and #1664, 2026-11-19; the document's own kind, #1671.)
+
+- **Raw enqueue** — work put on the server's queue without a background operation, so it has no status record
+  and no screen can follow it. Every way of queuing work counts as one except the background-operation
+  module's own, and except reading the queue to see what waits on it; the ones that stay (a cron job's rebuild,
+  the statement imports) are each named with the reason. *Avoid*: direct job, plain enqueue. (#1671, widened
+  #1795.)
 
 - **Cron job** — a background operation the system starts on a fixed schedule (such as daily), not a user; it has no
   owner and no screen follows it. Always the two words. *Avoid*: bare "job" (a construction project), "daily job".

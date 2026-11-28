@@ -15,6 +15,8 @@ shadowing; user-facing strings are passed plain.)
 import json
 import re
 
+from rq.timeouts import JobTimeoutException
+
 import frappe
 
 ITEM_DOCTYPE = "BoQ Rate Master Item"
@@ -813,7 +815,8 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
     extraction, WRITE the Suggestion Run doc (prior active -> active=0) at terminal SUCCESS, commit,
     queue the match after a COMPLETE run, and return the run's outcome as the operation's result.
     On an unexpected failure the run is marked failed (its checkpoints kept) and the work raises
-    with that reason, so the operation ends failed in those words. The per-sheet marker is released
+    with that reason, so the operation ends failed in those words; past its RQ time limit it ends in the
+    operation's own time-limit words instead (#1795), its checkpoints kept the same way. The per-sheet marker is released
     either way, but only while it still names this operation: a duplicate ending late frees nothing."""
     # A FRESH run's run_id is this operation's id. Read from the operation itself, never from the
     # per-sheet marker, which a later start may have claimed since.
@@ -949,7 +952,7 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             match = _start_match_after_suggest(boq, sheet_name, run_id, scope, resume_run_id)
             if match is not None:
                 payload["match"] = match
-    except Exception:
+    except Exception as exc:
         # Roll back FIRST: after a database error the transaction is aborted, and the Error Log write, the
         # failed mark below would fail with it (#1657). The rollback discards only
         # the uncommitted work since the last checkpoint; every checkpoint was committed as it was taken, so
@@ -959,11 +962,17 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             frappe.db.rollback()
         except Exception:  # noqa: BLE001
             pass
-        frappe.log_error(title="BoQ suggest worker failed", message=frappe.get_traceback())
+        timed_out = isinstance(exc, JobTimeoutException)
+        traceback = None if timed_out else frappe.get_traceback()
         halt_reason = "The suggestion run stopped unexpectedly. Anything already extracted was kept."
         if run_name:
             _mark_run_failed(run_name, halt_reason)
+        if timed_out:
             frappe.db.commit()
+            # #1795: the operation ends in its own time-limit words (background_ops), as classify and parse do.
+            raise
+        frappe.log_error(title="BoQ suggest worker failed", message=traceback)
+        frappe.db.commit()
         # The operation ends failed in the run's own words (background_ops.run reads a ValidationError's text).
         raise frappe.ValidationError(halt_reason) from None
     finally:

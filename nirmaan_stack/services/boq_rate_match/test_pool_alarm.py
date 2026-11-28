@@ -175,3 +175,73 @@ class TestHealerRunsTheAlarm(FrappeTestCase):
             with self.assertRaises(RuntimeError):
                 H.heal_stale_match_runs()
         al.assert_called_once_with()
+
+
+class TestTheAlarmRowOutlivesAFailedHealing(FrappeTestCase):
+    """#1794 leftover: the scheduler rolls back a job that raised, and a DB error aborts the transaction. The alarm's
+    row and the auto-build check's own failure row are each committed in a transaction of their own, so a healing
+    that raised (after aborting the transaction) loses neither. Real commits: the rows a test writes are deleted, by
+    name, in its cleanup."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="pool_alarm_heal_test_")
+        self.path = os.path.join(self.dir, "boq_rate_match", f"match_pool_v{P.POOL_FORMAT}.pkl")
+        os.makedirs(os.path.dirname(self.path))
+        since = frappe.utils.now_datetime() - timedelta(minutes=61)
+        with open(os.path.join(os.path.dirname(self.path), AB.MARK_NAME), "w", encoding="utf-8") as f:
+            json.dump({"migrating": True, "at": str(since)}, f)
+        self.gate_title = f"Match pool: a migrate has held the pool gate closed since {str(since)[:19]}"
+        self.start = frappe.utils.now_datetime()
+
+    def tearDown(self):
+        # Roll back first (a failed test may have left the transaction aborted), then delete exactly this test's
+        # rows -- the gate row by its title (it names this test's mark time to the second), the auto-build row by
+        # the error this test raised -- each in its own try and commit, and report any that stayed.
+        frappe.db.rollback()
+        mine = [*frappe.get_all("Error Log", filters={"creation": [">=", self.start], "method": self.gate_title},
+                                pluck="name"),
+                *frappe.get_all("Error Log", filters={"creation": [">=", self.start],
+                                                      "method": "Match pool auto-build check failed",
+                                                      "error": ["like", "%failed after a DB error%"]}, pluck="name")]
+        left = []
+        for name in mine:
+            try:
+                frappe.delete_doc("Error Log", name, ignore_permissions=True, force=True)
+                frappe.db.commit()
+            except Exception as e:  # noqa: BLE001 -- report it, and still try the rest
+                frappe.db.rollback()
+                left.append(f"{name}: {e}")
+        shutil.rmtree(self.dir, ignore_errors=True)
+        if left:
+            print(f"pool alarm test: Error Log rows not cleaned up: {left}")
+
+    @staticmethod
+    def _abort_then_raise(*_a, **_k):
+        try:
+            frappe.db.sql('select no_such_column from "tabError Log"')
+        except Exception:  # noqa: BLE001 -- the point is the aborted transaction it leaves
+            pass
+        raise RuntimeError("failed after a DB error")
+
+    def _run_as_the_scheduler(self, heal=None, autobuild=None):
+        from nirmaan_stack.tasks import match_run_healer as H
+        with patch.object(P, "pool_path", return_value=self.path), \
+                patch.dict(frappe.conf, {"nirmaan_env": "production"}), \
+                patch.object(H, "_heal", side_effect=heal, return_value=[]), \
+                patch.object(AB, "autobuild_pool", side_effect=autobuild, return_value={}):
+            with self.assertRaises(RuntimeError):
+                H.heal_stale_match_runs()
+        frappe.db.rollback()                        # what the scheduler does to a job that raised
+
+    def _titles(self):
+        return set(frappe.get_all("Error Log", filters={"creation": [">=", self.start]}, pluck="method"))
+
+    def test_a_healing_that_aborted_the_transaction_and_raised_keeps_the_alarm_row(self):
+        self._run_as_the_scheduler(heal=self._abort_then_raise)
+        self.assertIn(self.gate_title, self._titles())
+
+    def test_an_auto_build_check_that_aborted_the_transaction_keeps_its_failure_row_and_the_alarm_row(self):
+        self._run_as_the_scheduler(heal=self._abort_then_raise, autobuild=self._abort_then_raise)
+        titles = self._titles()
+        self.assertIn("Match pool auto-build check failed", titles)
+        self.assertIn(self.gate_title, titles)

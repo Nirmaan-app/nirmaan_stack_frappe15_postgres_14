@@ -163,3 +163,15 @@ class TestNextDueDateFollowsDone(FrappeTestCase):
             ),
             1,
         )
+
+
+class TestTheSweepWaitsForTheCommit(FrappeTestCase):
+    """#1795 (CODING_STANDARDS.md, Writing backend Python): the sweep on_update queues runs only once the save is
+    committed, so it never reads the schedule as it was before the save, and a rolled-back save queues nothing."""
+
+    def test_on_update_queues_the_sweep_after_commit(self):
+        doc = frappe.new_doc("Reminder Schedule")
+        with patch("frappe.enqueue") as enqueue, patch("frappe.publish_realtime"):
+            doc.on_update()
+        enqueue.assert_called_once()
+        self.assertIs(enqueue.call_args.kwargs.get("enqueue_after_commit"), True)

@@ -119,6 +119,33 @@ _TERMINAL_MARKERS = (
 )
 
 
+def _job_timeout_in(exc):
+    """The queue's JobTimeoutException behind `exc`, or None. The job's time limit fires wherever the worker is,
+    in practice inside the AI call, and the Anthropic SDK re-raises it as APIConnectionError FROM the timeout, so
+    the chain of causes is walked (as boq_ai_assist.classify_failure does). A catch-all that finds one re-raises
+    it: never retried, never turned into a halt, so the suggest worker ends the operation in its time-limit words
+    (#1795). Matched by name, as boq_ai_assist._is_job_timeout does, so this module needs no rq import."""
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        if type(cur).__name__ == "JobTimeoutException":
+            return cur
+        seen.add(id(cur))
+        cur = cur.__cause__ or cur.__context__
+    return None
+
+
+def _ai_client(api_key, **kwargs):
+    """The run's Anthropic client, with the SDK's own hidden retries off (max_retries=0), as boq_ai_assist and
+    boq_rate_match.call_runner build theirs. The SDK catches ANY exception raised while it sends, the job's time
+    limit included, and retries it as a connection error; with its retries on, a limit that fires mid-call sends a
+    second paid request that succeeds, and _job_timeout_in never sees the limit (#1795). _extract_batch's own
+    3-attempt loop is the one retry loop. `kwargs` reach the client unchanged (tests pass an http_client)."""
+    import anthropic
+
+    return anthropic.Anthropic(api_key=api_key, max_retries=0, **kwargs)
+
+
 def _is_transient(exc):
     """True when the error is worth retrying -- i.e. everything EXCEPT a positively-identified
     terminal error.
@@ -279,7 +306,10 @@ def _capture_write(record):
         with open(path, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         return path
-    except Exception:
+    except Exception as exc:
+        timed_out = _job_timeout_in(exc)
+        if timed_out is not None:
+            raise timed_out     # the job's own limit is not a capture failure (#1795)
         return None
 
 
@@ -1105,6 +1135,9 @@ def second_opinion_review(client, model, review_prompt, payload_item, row_items,
         text = "".join(getattr(b, "text", "") for b in resp.content)
         verdict = _parse_review_object(text)
     except Exception as exc:   # advisory: never fails the run
+        timed_out = _job_timeout_in(exc)
+        if timed_out is not None:
+            raise timed_out     # the job's own limit ends the run, not just this advisory call (#1795)
         drops["second_opinion_failed"].append({"excel_row": rid, "error": repr(exc)[:300]})
         return []
     flags = []
@@ -3433,6 +3466,9 @@ def _extract_batch(client, model, prompt_text, attr_defs, rows_batch, synonyms=N
             # guaranteed-failed calls. Propagate immediately and let the caller SPLIT instead.
             raise
         except Exception as exc:
+            timed_out = _job_timeout_in(exc)
+            if timed_out is not None:
+                raise timed_out     # the job's own limit: no retry, no halt (#1795)
             last = exc
             # CAPTURE (failed attempt). The reply that could not be parsed is the evidence, and it
             # is otherwise discarded when the next attempt overwrites `text`. Records whatever this
@@ -3773,9 +3809,7 @@ def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb
         api_key = get_boq_ai_api_key()
         if not api_key:
             return _envelope("no_key", [_blank_row(r) for r in rows])
-        import anthropic
-
-        client = anthropic.Anthropic(api_key=api_key)
+        client = _ai_client(api_key)
 
     total = len(rows)
     done = 0

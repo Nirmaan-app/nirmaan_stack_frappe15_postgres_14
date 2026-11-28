@@ -191,6 +191,76 @@ class TestSuggestAndMatchAsBackgroundOperations(FrappeTestCase):
         self.assertIn("stopped unexpectedly", status["error"])
         self.assertEqual(get_status(op_id=self._press())["state"], "queued")
 
+    def test_a_suggest_past_its_time_limit_ends_in_the_operations_time_limit_words_and_keeps_its_checkpoints(self):
+        """#1795: as classify and parse do. The batch checkpointed before the limit stays on the failed run."""
+        from rq.timeouts import JobTimeoutException
+
+        def one_batch_then_the_limit(boq, sheet_name, checkpoint_cb=None, **kwargs):
+            checkpoint_cb([{"excel_row": 2, "description": "d", "attributes": {"tag": {"value": "r2"}}}], [2])
+            frappe.db.commit()                      # what extraction's checkpoint does after each batch
+            raise JobTimeoutException("Task exceeded maximum timeout value")
+
+        op_id = self._press()
+        status = self._work(op_id, extract=one_batch_then_the_limit)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["error"], "This operation took longer than its time limit and was stopped.")
+        run = frappe.get_all(_RUN, filters={"boq": self.boq, "sheet_name": self.sheet},
+                             fields=["status", "attempted_rows"], order_by="creation desc", limit=1)[0]
+        self.assertEqual(run.status, "failed")
+        self.assertEqual(frappe.parse_json(run.attempted_rows), [2])
+        self.assertEqual(get_status(op_id=self._press())["state"], "queued")
+
+    def test_a_time_limit_inside_the_ai_call_ends_the_suggest_in_the_time_limit_words_with_no_retry(self):
+        """#1795: the limit fires where a suggest spends its time, inside the SDK's HTTP send. The client is the one
+        run_extraction builds, over a transport whose first send hits the limit, so the SDK's own retry loop is in
+        play: it must not resend the request, the batch loop must not retry it as transient nor turn it into a
+        partial run, and the operation ends in its time-limit words after that one request."""
+        import json
+
+        import httpx
+        from rq.timeouts import JobTimeoutException
+
+        sent = []
+
+        def transport(request):
+            sent.append(request)
+            if len(sent) == 1:
+                raise JobTimeoutException("Task exceeded maximum timeout value (1800 seconds)")
+            return httpx.Response(200, json={
+                "id": "msg_1", "type": "message", "role": "assistant", "model": "m",
+                "content": [{"type": "text", "text": json.dumps({"rows": []})}],
+                "stop_reason": "end_turn", "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+        client = extraction._ai_client("fake-key", http_client=httpx.Client(transport=httpx.MockTransport(transport)))
+        rows = [{"excel_row": 2, "description": "3C x 2.5 sqmm cable", "unit": "m", "qty": 1}]
+
+        def the_real_batch_loop(boq, sheet_name, **kwargs):
+            batches = extraction._extract_with_ceiling_split(
+                lambda b: extraction._extract_batch(client, "m", "p", [{"id": "size", "type": "text"}], b), rows)
+            for _ in batches:
+                pass
+
+        op_id = self._press()
+        with mock.patch.object(extraction.time, "sleep"), mock.patch.object(extraction, "_capture_write"), \
+                mock.patch("anthropic._base_client.time.sleep"):
+            status = self._work(op_id, extract=the_real_batch_loop)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["error"], "This operation took longer than its time limit and was stopped.")
+        self.assertEqual(len(sent), 1, "no paid AI request after the limit")
+
+    def test_a_time_limit_inside_the_advisory_second_opinion_is_not_swallowed(self):
+        """#1795: the advisory review records a failed call and carries on, but the job's own limit is not a failed
+        call: it must reach the batch, or the run keeps making paid calls past its limit."""
+        from rq.timeouts import JobTimeoutException
+
+        client = mock.Mock()
+        client.messages.create.side_effect = JobTimeoutException("Task exceeded maximum timeout value")
+        drops = {"second_opinion_failed": [], "second_opinion_usage": {"calls": 0, "input": 0, "output": 0}}
+        with self.assertRaises(JobTimeoutException):
+            extraction.second_opinion_review(client, "m", "review", {"id": 2, "text": "d"}, [], drops, 2)
+        self.assertEqual(drops["second_opinion_failed"], [])
+
     def test_a_complete_suggest_queues_its_match_as_its_own_operation_shown_queued(self):
         op_id = self._press()
         status = self._work(op_id, match_enabled=True)
