@@ -8,7 +8,9 @@
 An ICICI statement can print one Tran. Id on two different lines: same id, amount, date and direction, different
 remarks. The upload keeps both (`duplicates.WIDE_IDENTITY_SOURCES`), and a person Creates an Expense from each.
 One line still never takes two: a hand Create does not lock its line, so the one-Expense index is what refuses
-the second of two Creates that started together. Every other source keeps one created Expense per Txn Id.
+the second of two Creates that started together. Nor does one bank line staged twice, by two statements that
+overlap: its two copies are one payment, and the second Create is refused whichever copy it is made on. Every
+other source keeps one created Expense per Txn Id.
 
 HOW THE RACE IS FORCED, as `test_cashbook_one_expense_race` does: the late connection makes one read (its
 snapshot), waits while the early Create commits, then runs the same Create.
@@ -23,7 +25,7 @@ import threading
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from nirmaan_stack.api.outflow_import.expenses import create_expense
+from nirmaan_stack.api.outflow_import.expenses import AlreadyImportedError, create_expense
 from nirmaan_stack.api.outflow_import.test_cashbook_one_expense_per_txn import _index_exists
 from nirmaan_stack.api.outflow_import.test_cashbook_one_expense_race import _on_own_connection
 from nirmaan_stack.api.outflow_import.test_recorded_money_guard import (
@@ -48,12 +50,12 @@ from nirmaan_stack.services.outflow_import.sources import ICICI_STATEMENT_SOURCE
 from nirmaan_stack.services.outflow_import.status import ROW_MISMATCHED, ROW_SETTLED
 
 
-class TwoLinesOneTxnIdCase(RecordedMoneyFixture):
-    """Two open ICICI lines of one batch: one Txn Id, amount, date and direction, a remark each."""
+class PassbookLinesCase(RecordedMoneyFixture):
+    """Open ICICI lines of one Txn Id, amount, date and direction, staged directly."""
 
     def setUp(self):
         super().setUp()
-        self.first, self.second = self._two_lines()
+        self.token = frappe.generate_hash(length=10).upper()
 
     def tearDown(self):
         frappe.db.rollback()
@@ -64,44 +66,47 @@ class TwoLinesOneTxnIdCase(RecordedMoneyFixture):
         )
         super().tearDown()
 
-    def _two_lines(self) -> list:
+    def _batch(self) -> str:
         batch = frappe.new_doc(BATCH_DOCTYPE)
         batch.update({"source": ICICI, "status": "In Review"})
         batch.insert(ignore_permissions=True)
         self.batches.append(batch.name)
-        token = frappe.generate_hash(length=10).upper()
-        names = []
-        for leg in ("1", "2"):
-            remarks = f"TestInsuranceRenewal{token}{leg}"
-            row = frappe.new_doc(ROW_DOCTYPE)
-            row.update(
-                {
-                    "import_batch": batch.name,
-                    "source": ICICI,
-                    "transfer_id": f"TESTS{token}",
-                    "amount": 4250.0,
-                    "direction": "Debit",
-                    "added_on": LINE_DATE,
-                    "remarks": remarks,
-                    "settlement_reference": resolve_settlement_reference(
-                        bank_reference_no="",
-                        reference_id="",
-                        transfer_id=f"TESTS{token}",
-                        remarks=remarks,
-                        source=ICICI,
-                    ),
-                    "row_status": ROW_MISMATCHED,
-                }
-            )
-            row.insert(ignore_permissions=True)
-            names.append(row.name)
-        frappe.db.commit()
-        return names
+        return batch.name
 
-    def _create(self, line: str) -> str:
-        return create_expense(row=line, doctype=NON_PROJECT_EXPENSE, expense_type=self.non_project_type)[
-            "settled"
-        ]["name"]
+    def _line_in(self, batch: str, remarks: str) -> str:
+        """One open line of `batch`, committed. Two lines differ only by their batch and `remarks`."""
+        transfer_id = f"TESTS{self.token}"
+        row = frappe.new_doc(ROW_DOCTYPE)
+        row.update(
+            {
+                "import_batch": batch,
+                "source": ICICI,
+                "transfer_id": transfer_id,
+                "amount": 4250.0,
+                "direction": "Debit",
+                "added_on": LINE_DATE,
+                "remarks": remarks,
+                "settlement_reference": resolve_settlement_reference(
+                    bank_reference_no="",
+                    reference_id="",
+                    transfer_id=transfer_id,
+                    remarks=remarks,
+                    source=ICICI,
+                ),
+                "row_status": ROW_MISMATCHED,
+            }
+        )
+        row.insert(ignore_permissions=True)
+        frappe.db.commit()
+        return row.name
+
+    def _remarks(self, leg: str) -> str:
+        return f"TestInsuranceRenewal{self.token}{leg}"
+
+    def _create(self, line: str, **confirm) -> str:
+        return create_expense(
+            row=line, doctype=NON_PROJECT_EXPENSE, expense_type=self.non_project_type, **confirm
+        )["settled"]["name"]
 
     def _create_from_an_older_snapshot(self, line: str):
         """Start a Create of `line` on its own connection and hold it after its first read. Returns `finish`,
@@ -139,6 +144,23 @@ class TwoLinesOneTxnIdCase(RecordedMoneyFixture):
         return frappe.get_all(
             MATCH_DOCTYPE, filters={"import_row": line, "match_kind": "Settled"}, pluck="target_name"
         )
+
+
+class TwoLinesOneTxnIdCase(PassbookLinesCase):
+    """Two open ICICI lines of one batch: one Txn Id, amount, date and direction, a remark each."""
+
+    def setUp(self):
+        super().setUp()
+        batch = self._batch()
+        self.first, self.second = (self._line_in(batch, self._remarks(leg)) for leg in ("1", "2"))
+
+
+class OneLineInTwoBatchesCase(PassbookLinesCase):
+    """One bank line staged by two statements that overlap: a copy in each batch, alike down to the remarks."""
+
+    def setUp(self):
+        super().setUp()
+        self.first, self.second = (self._line_in(self._batch(), self._remarks("1")) for _ in range(2))
 
 
 class TestTwoLinesOfOneTxnIdEachGetAnExpense(TwoLinesOneTxnIdCase):
@@ -184,6 +206,43 @@ class TestOneLineNeverGetsTwoExpenses(TwoLinesOneTxnIdCase):
             self.assertNotIn(twins, refusal)
         self.assertEqual(self._expenses_of(self.first), [first_expense])
         self.assertEqual(self._expenses_of(self.second), [second_expense])
+
+
+class TestOneBankLineInTwoBatchesGetsOneExpense(OneLineInTwoBatchesCase):
+    def test_a_create_on_the_second_copy_is_refused_and_names_the_first_expense(self):
+        expense = self._create(self.first)
+
+        with self.assertRaises(AlreadyImportedError) as refused:
+            self._create(self.second, confirm_mismatch=True)
+
+        self.assertIn(expense, str(refused.exception))
+        self.assertEqual(self._expenses_of(self.first), [expense])
+        self.assertEqual(self._settled_to(self.second), [])
+
+    def test_the_refusal_names_the_payments_own_expense_never_a_twin_lines(self):
+        twin = self._line_in(frappe.db.get_value(ROW_DOCTYPE, self.first, "import_batch"), self._remarks("2"))
+        twins_expense = self._create(twin)
+        expense = self._create(self.first)
+
+        with self.assertRaises(AlreadyImportedError) as refused:
+            self._create(self.second, confirm_mismatch=True)
+
+        self.assertIn(expense, str(refused.exception))
+        self.assertNotIn(twins_expense, str(refused.exception))
+        self.assertEqual(self._expenses_of(self.first), [expense])
+        self.assertEqual(self._expenses_of(twin), [twins_expense])
+
+    def test_two_creates_at_once_on_the_two_copies_leave_one_expense(self):
+        finish = self._create_from_an_older_snapshot(self.second)
+        try:
+            expense = self._create(self.first)
+        finally:
+            refusal = finish()
+
+        self.assertRegex(refusal, r"^AlreadyImportedError\(")
+        self.assertIn(expense, refusal)
+        self.assertEqual(self._expenses_of(self.first), [expense])
+        self.assertEqual(self._settled_to(self.second), [])
 
 
 class RawMatchRowsCase(FrappeTestCase):
