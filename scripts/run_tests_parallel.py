@@ -52,7 +52,9 @@ import threading
 import time
 from pathlib import Path
 
-APP = Path(__file__).resolve().parent.parent
+# Not resolve(): a bench whose apps/nirmaan_stack is a link to a checkout elsewhere (swap_app.sh) must find ITS bench,
+# not the folder two up from the checkout.
+APP = Path(os.path.abspath(__file__)).parent.parent
 BENCH = APP.parent.parent
 PLAN = Path(__file__).resolve().parent / "parallel_test_plan.json"
 BUSY = re.compile(r"run-tests|pg_dump|envsync.*backup|vitest\.mjs|node_modules/\.bin/vitest|typecheck\.mjs")

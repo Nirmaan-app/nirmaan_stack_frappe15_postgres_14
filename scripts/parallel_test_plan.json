@@ -3054,11 +3054,31 @@
     "tabBoQ Sheet"
    ]
   },
+  "nirmaan_stack.services.boq_rate_match.test_pool_alarm": {
+   "seconds": 2.4,
+   "series": [],
+   "writes": [],
+   "reads": [
+    "tabAssignment Rule",
+    "tabBlock Module",
+    "tabServer Script",
+    "tabWorkflow"
+   ]
+  },
   "nirmaan_stack.services.boq_rate_match.test_pool_autobuild": {
    "seconds": 17.8,
    "series": [],
    "writes": [],
    "reads": []
+  },
+  "nirmaan_stack.services.boq_rate_match.test_pool_job": {
+   "seconds": 8.5,
+   "series": [],
+   "writes": [],
+   "reads": [
+    "tabBoQ Rate Suggestion Run",
+    "tabBoQ Sheet"
+   ]
   },
   "nirmaan_stack.services.boq_rate_match.test_pricing_step": {
    "seconds": 15.5,
@@ -3139,12 +3159,6 @@
     "tabBoQ Row Category",
     "tabNirmaan Versions"
    ]
-  },
-  "nirmaan_stack.tasks.test_match_run_healer": {
-   "seconds": 14.0,
-   "series": [],
-   "writes": [],
-   "reads": []
   }
  }
 }
