@@ -194,12 +194,26 @@ class TestTheAlarmRowOutlivesAFailedHealing(FrappeTestCase):
         self.start = frappe.utils.now_datetime()
 
     def tearDown(self):
+        # Roll back first (a failed test may have left the transaction aborted), then delete exactly this test's
+        # rows -- the gate row by its title (it names this test's mark time to the second), the auto-build row by
+        # the error this test raised -- each in its own try and commit, and report any that stayed.
         frappe.db.rollback()
-        for name in frappe.get_all("Error Log", filters={"creation": [">=", self.start], "method": [
-                "in", [self.gate_title, "Match pool auto-build check failed"]]}, pluck="name"):
-            frappe.delete_doc("Error Log", name, ignore_permissions=True, force=True)
-        frappe.db.commit()
+        mine = [*frappe.get_all("Error Log", filters={"creation": [">=", self.start], "method": self.gate_title},
+                                pluck="name"),
+                *frappe.get_all("Error Log", filters={"creation": [">=", self.start],
+                                                      "method": "Match pool auto-build check failed",
+                                                      "error": ["like", "%failed after a DB error%"]}, pluck="name")]
+        left = []
+        for name in mine:
+            try:
+                frappe.delete_doc("Error Log", name, ignore_permissions=True, force=True)
+                frappe.db.commit()
+            except Exception as e:  # noqa: BLE001 -- report it, and still try the rest
+                frappe.db.rollback()
+                left.append(f"{name}: {e}")
         shutil.rmtree(self.dir, ignore_errors=True)
+        if left:
+            print(f"pool alarm test: Error Log rows not cleaned up: {left}")
 
     @staticmethod
     def _abort_then_raise(*_a, **_k):

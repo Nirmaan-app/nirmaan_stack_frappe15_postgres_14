@@ -15,8 +15,9 @@ shadowing; user-facing strings are passed plain.)
 import json
 import re
 
-import frappe
 from rq.timeouts import JobTimeoutException
+
+import frappe
 
 ITEM_DOCTYPE = "BoQ Rate Master Item"
 CONFIG_DOCTYPE = "BoQ Rate Category Config"
@@ -962,15 +963,16 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
         except Exception:  # noqa: BLE001
             pass
         timed_out = isinstance(exc, JobTimeoutException)
-        if not timed_out:
-            frappe.log_error(title="BoQ suggest worker failed", message=frappe.get_traceback())
+        traceback = None if timed_out else frappe.get_traceback()
         halt_reason = "The suggestion run stopped unexpectedly. Anything already extracted was kept."
         if run_name:
             _mark_run_failed(run_name, halt_reason)
-            frappe.db.commit()
         if timed_out:
-            # #1795: the operation ends in its own time-limit words, as classify and parse do.
+            frappe.db.commit()
+            # #1795: the operation ends in its own time-limit words (background_ops), as classify and parse do.
             raise
+        frappe.log_error(title="BoQ suggest worker failed", message=traceback)
+        frappe.db.commit()
         # The operation ends failed in the run's own words (background_ops.run reads a ValidationError's text).
         raise frappe.ValidationError(halt_reason) from None
     finally:

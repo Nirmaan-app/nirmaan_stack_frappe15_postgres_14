@@ -71,16 +71,19 @@ def heal_stale_match_runs(boqs: list[str] | None = None) -> list[str]:
     #1794: then the pool alarm (services/boq_rate_match/pool_alarm), on its own, so neither check stops the other.
     Each check runs in a transaction of its own, committed: the scheduler rolls back a job that raised, and a DB
     error in the healing (or in the other check) aborts the transaction, so a row written in it would be lost."""
-    healed = False
+    heal_finished = False
     try:
         result = _heal(boqs)
-        healed = True
+        heal_finished = True
         return result
     finally:
         if boqs is None:
             # A healing that raised: drop what it left (the scheduler drops it anyway) and end an aborted
             # transaction. One that finished: keep what it wrote (a queue-read failure row).
-            frappe.db.commit() if healed else frappe.db.rollback()
+            if heal_finished:
+                frappe.db.commit()
+            else:
+                frappe.db.rollback()
             _in_own_transaction(_pool_autobuild_check, "Match pool auto-build check failed")
             _in_own_transaction(_pool_alarm_check, "Match pool alarm check failed")
 
@@ -95,8 +98,12 @@ def _in_own_transaction(check, failure_title):
         try:
             frappe.db.rollback()
             frappe.log_error(title=failure_title, message=traceback)
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 -- the DB is unusable: say so in the log file, and leave no transaction open
             frappe.logger("nirmaan_match_healer", allow_site=True).exception(failure_title)
+            try:
+                frappe.db.rollback()
+            except Exception:  # noqa: BLE001
+                pass
             return
     frappe.db.commit()
 

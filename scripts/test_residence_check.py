@@ -706,7 +706,22 @@ class RawEnqueues(unittest.TestCase):
                "    s.enqueue_call('m.f')\n"
                "    getattr(s, 'enqueue')('m.f')\n"
                "    hand_over(s)\n")
-        self.assertEqual(raw_enqueue_lines(src), [5, 6, 8, 11, 12, 13])
+        self.assertEqual(raw_enqueue_lines(src), [4, 6, 7, 11, 12, 13])  # a module-level handle counts where kept
+
+    def test_a_queue_kept_anywhere_but_a_functions_own_name_counts_and_a_closure_is_followed(self):
+        src = ("from frappe.utils.background_jobs import get_queue\n"
+               "Q = get_queue('long')\n"
+               "def f():\n"
+               "    Q.enqueue('m.f')\n"
+               "def g():\n"
+               "    global R\n"
+               "    R = get_queue('long')\n"
+               "def h():\n"
+               "    s = get_queue('long')\n"
+               "    def inner():\n"
+               "        s.enqueue('m.f')\n"
+               "    return inner\n")
+        self.assertEqual(raw_enqueue_lines(src), [2, 7, 11])
 
     def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
         src = ("from frappe.utils.background_jobs import get_queue\n"
