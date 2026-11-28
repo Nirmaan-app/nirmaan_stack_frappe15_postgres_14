@@ -36,8 +36,8 @@ is settled:
 * CREATED as a new Expense: that index cannot fire, because every Create has a new `target_name`.
   The one-Expense index (`ofm_match_import_created_expense_unique`,
   `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`) holds one created Expense per Txn Id, and on a
-  `WIDE_IDENTITY_SOURCES` source one per line identity: this module's own `row_identity`, stored on
-  the match row as `identity_key`. So a copy of a line staged again in a second batch takes no second
+  `WIDE_IDENTITY_SOURCES` source one per line identity: this module's own `row_identity`, hashed by
+  `identity_key` and stored on the match row as `line_identity`. So a copy of a line staged again in a second batch takes no second
   created Expense.
 
 This module is ERGONOMICS -- a clear message and saved work. That is what makes it safe for the
