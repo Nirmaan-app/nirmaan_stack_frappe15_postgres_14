@@ -67,12 +67,14 @@ def heal_stale_match_runs(boqs: list[str] | None = None) -> list[str]:
     those BoQs (how a test stays inside its own fixtures); the scheduler passes none.
     DEV2-B9 (owner answer 3 to B9-Q2, "H"): the scheduler's call then runs the pool's auto-build check
     (services/boq_rate_match/pool_autobuild), after the healing and whatever it raised; a failing check is logged and
-    never stops the healing. This registered job carries it so that no new hooks.py line (which needs a migrate) is."""
+    never stops the healing. This registered job carries it so that no new hooks.py line (which needs a migrate) is.
+    #1794: then the pool alarm (services/boq_rate_match/pool_alarm), on its own, so neither check stops the other."""
     try:
         return _heal(boqs)
     finally:
         if boqs is None:
             _pool_autobuild_check()
+            _pool_alarm_check()
 
 
 def _pool_autobuild_check():
@@ -81,6 +83,14 @@ def _pool_autobuild_check():
         autobuild_pool()
     except Exception:
         frappe.log_error(title="Match pool auto-build check failed", message=frappe.get_traceback())
+
+
+def _pool_alarm_check():
+    try:
+        from nirmaan_stack.services.boq_rate_match.pool_alarm import check_pool_alarms
+        check_pool_alarms()
+    except Exception:
+        frappe.log_error(title="Match pool alarm check failed", message=frappe.get_traceback())
 
 
 def _heal(boqs):
