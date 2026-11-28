@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from nirmaan_stack.services.boq_parser.classifier import RowClassification
 from nirmaan_stack.services.boq_parser.config import (
     ColumnRole,
     MappingConfig,
@@ -10,7 +11,6 @@ from nirmaan_stack.services.boq_parser.config import (
     SheetConfig,
 )
 from nirmaan_stack.services.boq_parser.orchestrator import parse_boq
-from nirmaan_stack.services.boq_parser.classifier import RowClassification
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_no_price
 

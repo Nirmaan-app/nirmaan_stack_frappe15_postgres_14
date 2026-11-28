@@ -63,7 +63,8 @@ RAW `set_value`, NOT `doc.save` -- AND WHY SKIPPING THE LIFECYCLE IS CORRECT HER
     values zeroed here were never entered by anyone -- they are the parser's copies of the top row's cells, which
     the top row keeps and the workbook still holds. No recompute is needed: the committed controllers are
     capture-only (no amount or parent rate is derived from these fields), and a merged row carries no amount of
-    its own. The child table `BOQ Node Qty By Area` has no doc_events.
+    its own. A freed row (no merged row, FREED ROWS above) loses only figures a covered cell fed and that equal its
+    top row's -- copies its own Qty and Rate never produced -- so nothing of its own is recomputed from them. The child table `BOQ Node Qty By Area` has no doc_events.
 """
 
 from __future__ import annotations
@@ -194,29 +195,30 @@ def _log(into: list, entry: tuple) -> None:
 
 def _mark_boq(boq, sheets, summary) -> bool:
     """Mark one BoQ's sheets; True when it is finished (nothing left that a rerun could do)."""
-    to_read = sheets
     info = frappe.db.get_value("BOQs", boq, ["origin", "source_file_url"], as_dict=True) or {}
     if info.get("origin") == "template" or not info.get("source_file_url"):
         reason = ("skipped: a template-origin BoQ has no client workbook" if info.get("origin") == "template"
                   else "skipped: the BoQ has no stored workbook")
-        for s in to_read:
+        for s in sheets:
             _log(summary["skipped"], (boq, s.sheet_name, reason))
         return True
     try:
         path = _fetch_boq_file_to_tempfile(info["source_file_url"])
     except Exception as exc:  # noqa: BLE001 -- one unreadable workbook never stops the job
         frappe.db.rollback()
-        for s in to_read:
+        for s in sheets:
             _log(summary["skipped"], (boq, s.sheet_name, f"skipped: the workbook could not be fetched ({exc})"))
         return False
     wb = None
     try:
-        wb = openpyxl.load_workbook(path)  # not read_only: merged_cells needs the full load
+        # Not read_only: merged_cells needs the full load. data_only: the cached values, as the parse reads them, so
+        # covered_rows frees exactly the rows a parse frees (a formula cell reads its result, not its text).
+        wb = openpyxl.load_workbook(path, data_only=True)
         # Every sheet is tried, so a list and not a short-circuiting all().
-        return all([_mark_one_sheet(boq, s, wb, summary) for s in to_read])
+        return all([_mark_one_sheet(boq, s, wb, summary) for s in sheets])
     except Exception as exc:  # noqa: BLE001 -- a workbook openpyxl cannot open never stops the job
         frappe.db.rollback()
-        for s in to_read:
+        for s in sheets:
             _log(summary["skipped"], (boq, s.sheet_name, f"skipped: the workbook could not be read ({exc})"))
         return False
     finally:
@@ -372,7 +374,7 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
     in_merges = _other_merged_cells(ws, set(cells))
     marked = 0
     for excel_row in sorted(cells):
-        covered, top_row, merged_into = cells[excel_row].columns, cells[excel_row].top, cells[excel_row].merged_into
+        merged_into, top_row, covered = cells[excel_row]
         candidates = copy_candidates(
             role_map, set(covered), _own_columns(ws, excel_row, role_map, covered, in_merges.get(excel_row, set())))
         _mark_review_row(review_rows.get(excel_row), review_rows.get(top_row), merged_into, candidates)

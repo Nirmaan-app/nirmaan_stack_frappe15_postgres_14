@@ -141,17 +141,21 @@ def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
 
 
 def cell_has_figure(ws) -> Callable[[int, str], bool]:
-    """`covered_rows`' `has_figure` over a worksheet: the cell holds a number (or numeric text, or a formula, which a
-    workbook loaded with its formulas shows as text). "RO" (rate only), a dash or other text is no figure."""
+    """`covered_rows`' `has_figure` over a worksheet read for its cached values (as the parse reads it): the cell holds
+    a number or numeric text. "RO" (rate only), a dash or other text is no figure. A cell inside a one-row merge
+    across columns reads its merge's value, as the parse copies it sideways."""
+    sideways = {(r, c): (rng.min_row, rng.min_col)
+                for rng in ws.merged_cells.ranges if rng.min_row == rng.max_row
+                for r in (rng.min_row,) for c in range(rng.min_col + 1, rng.max_col + 1)}
+
     def has_figure(row: int, col: str) -> bool:
-        value = ws.cell(row, column_index_from_string(col)).value
+        value = ws.cell(*sideways.get((row, column_index_from_string(col)),
+                                      (row, column_index_from_string(col)))).value
         if isinstance(value, bool) or value is None:
             return False
         if isinstance(value, (int, float)):
             return True
         text = str(value).strip().replace(",", "")
-        if text.startswith("="):
-            return True
         try:
             float(text)
         except ValueError:

@@ -7,8 +7,8 @@ from pathlib import Path
 import openpyxl
 
 from nirmaan_stack.services.boq_parser import merged_row_copies as copies
-from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
 from nirmaan_stack.services.boq_parser import reader
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
 from nirmaan_stack.services.boq_parser.reader import covered_rows, first_data_row
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_no_price
@@ -69,6 +69,18 @@ class TestCoveredRows(unittest.TestCase):
                 ws.merge_cells("C5:C6")
                 cells = covered_rows(ws.merged_cells.ranges, roles, 5, reader.cell_has_figure(ws))
                 self.assertEqual(cells[6].merged_into, merged_into)
+
+
+    def test_a_figure_in_a_one_row_merge_across_columns_is_the_rows_own(self):
+        # Row 6's rate is written in D6 and merged across D6:E6 (E is the rate column): the parse reads E6 as that
+        # rate, so the row holds a rate of its own and the Unit merge over it frees it.
+        roles = {"C": "unit", "E": "rate_combined"}
+        ws = openpyxl.Workbook().active
+        ws["C5"], ws["E5"], ws["D6"] = "nos", 900, 750
+        ws.merge_cells("C5:C6")
+        ws.merge_cells("D6:E6")
+        cells = covered_rows(ws.merged_cells.ranges, roles, 5, reader.cell_has_figure(ws))
+        self.assertIsNone(cells[6].merged_into)
 
 
 class TestFirstDataRow(unittest.TestCase):
