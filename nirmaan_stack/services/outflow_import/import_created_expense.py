@@ -11,7 +11,7 @@ The index itself is built by its owner, `outflow_row_match.ensure_one_import_cre
 module holds what the import's writers read about it: the Cashbook job (`cashbook._write_failed`) and a hand
 Create (`expenses.create_expense`) turn a refusal into "Already imported", and a hand Link of a Cashbook line
 (`expenses.refuse_link_of_a_held_txn_id`) into a sentence; each names the holder. It also works out the line
-identity a match row stores (`line_identity_of`, called by the match record's `validate`).
+identity a match row stores (`line_identity_to_store`, called by the match record's `validate`).
 
 ⚠️ THE NAMES SAY "IMPORT-CREATED" AND PREDATE #1601. Since then the index also holds a Cashbook line's Link. The
 index's name is how a refusal is recognised, and an append-only patch imports these functions from the controller,
@@ -35,6 +35,7 @@ __all__ = [
     "import_created_expense_key",
     "is_import_created_expense_refusal",
     "line_identity_of",
+    "line_identity_to_store",
     "transfers_with_two_import_created_expenses",
 ]
 
@@ -55,9 +56,13 @@ IMPORT_CREATED_EXPENSE_PREDICATE = """match_kind = 'Settled'
 # different lines of one Txn Id each take their own created Expense, and one bank line takes one however many
 # batches staged a copy of it.
 # ⚠️ A BLANK `line_identity` FALLS BACK TO THE TXN ID, the rule every other source has. A unique index never
-# compares a NULL key, so without the fallback a match row written with no identity (raw SQL, a line that could
-# not be read) would be held by nothing. The fallback can refuse a Create that should pass; it cannot let one
-# payment take two.
+# compares a NULL key, so without the fallback a match row with no identity would be held by nothing. The index
+# alone holds such a row only against other rows keyed on the same Txn Id, never against an identity-keyed row of
+# that Txn Id, which may be the same bank payment. So the match record's `validate` keeps the rule whole on every
+# insert (`line_identity_to_store`): a passbook row on a line it cannot read is refused, and a line whose Txn Id
+# an identity-less row already holds stores no identity either, so the index refuses its Expense on the Txn Id.
+# The rows with none are the patch's rows whose line was gone; under the Txn Id key they were built from, each is
+# its Txn Id's only row. A raw-SQL writer runs no `validate` and must apply this rule itself.
 # ⚠️ THE INDEX IS BUILT FROM THIS TEXT, and `CREATE INDEX IF NOT EXISTS` matches by name. A source added to
 # `WIDE_IDENTITY_SOURCES` changes the key only after a patch fills `line_identity` on that source's match rows
 # and drops and rebuilds the index (`v3_0.outflow_match_one_expense_per_passbook_line` is the model).
@@ -77,8 +82,9 @@ def line_identity_of(source: str | None, line: str) -> str | None:
     different lines that share a Txn Id do not. `None` for a source outside `WIDE_IDENTITY_SOURCES`, and for a
     line that does not exist.
 
-    ⚠️ THE MATCH RECORD'S `validate` IS ITS ONE WRITER, on insert; the value is frozen after that. The patch
-    `v3_0.outflow_match_one_expense_per_passbook_line` filled the rows written before the field."""
+    What the line says, nothing more: the value a match row stores is `line_identity_to_store`, which the match
+    record's `validate` calls on insert; it is frozen after that. The patch
+    `v3_0.outflow_match_one_expense_per_passbook_line` filled the rows written before the field from this."""
     if source not in WIDE_IDENTITY_SOURCES:
         return None
     stored = frappe.db.get_value(
@@ -98,10 +104,47 @@ def line_identity_of(source: str | None, line: str) -> str | None:
     )
 
 
+def line_identity_to_store(source: str | None, line: str, transfer_id: str) -> str | None:
+    """`Outflow Row Match.line_identity` for a new match row of `source` on line `line` (its name) with this Txn
+    Id: the line's identity (`line_identity_of`) on a source in `WIDE_IDENTITY_SOURCES`, `None` elsewhere.
+
+    ALSO `None` WHEN THE TXN ID IS HELD BY A ROW WITH NO IDENTITY (see `IMPORT_CREATED_EXPENSE_KEY`). That row
+    holds the Txn Id itself, so this one is keyed on the Txn Id too, and the index refuses it a second created
+    Expense of what may be the same bank payment. Every such row is old (nothing below writes one), so reading it
+    here races with nothing.
+
+    ⚠️ REFUSES A LINE OF SUCH A SOURCE THAT CANNOT BE READ. Stored with no identity, its row would hold its Txn Id
+    against rows keyed on the Txn Id only, and an identity-keyed row of the same payment would pass it."""
+    if source not in WIDE_IDENTITY_SOURCES:
+        return None
+    identity = line_identity_of(source, line)
+    if not identity:
+        frappe.throw(
+            f"Line {line} cannot be read, so its match record cannot hold its bank payment. "
+            "Nothing was written.",
+            title="Line not found",
+        )
+    return None if _txn_id_held_with_no_line_identity(transfer_id) else identity
+
+
+def _txn_id_held_with_no_line_identity(transfer_id: str) -> bool:
+    """True when a row the index covers, of a `WIDE_IDENTITY_SOURCES` source, holds this Txn Id with no
+    `line_identity`."""
+    return bool(
+        frappe.db.sql(
+            f"""SELECT 1 FROM "tabOutflow Row Match"
+               WHERE transfer_id = %s AND source IN ({_LINE_KEYED_SOURCES})
+                 AND COALESCE(line_identity, '') = '' AND {IMPORT_CREATED_EXPENSE_PREDICATE}
+               LIMIT 1""",
+            (transfer_id,),
+        )
+    )
+
+
 def import_created_expense_key(source: str | None, line: str, transfer_id: str) -> str:
-    """`IMPORT_CREATED_EXPENSE_KEY` of the match row a line of `source` writes: the line's identity
-    (`line_identity_of`) for a source in `WIDE_IDENTITY_SOURCES`, else its Txn Id. `line` is the line's name."""
-    return line_identity_of(source, line) or transfer_id
+    """`IMPORT_CREATED_EXPENSE_KEY` of the match row a line of `source` writes: the `line_identity` it stores
+    (`line_identity_to_store`), else its Txn Id. `line` is the line's name."""
+    return line_identity_to_store(source, line, transfer_id) or transfer_id
 
 
 def transfers_with_two_import_created_expenses() -> list[str]:

@@ -44,7 +44,7 @@ Rerun both checks when a change touches any of these (the coverage record):
 | `nirmaan_stack/services/outflow_import/candidates.py` | `prior_import_sightings` (which stored lines count as already imported: every status) |
 | `nirmaan_stack/api/outflow_import/card_create.py` | `_create_one` -- the locking prior art the spec copies |
 | `nirmaan_stack/nirmaan_stack/doctype/outflow_row_match/outflow_row_match.py` | `ensure_one_import_created_expense_per_transfer` (rule 3's index); `ensure_settled_target_unique` never fires for a Cashbook create |
-| `nirmaan_stack/services/outflow_import/import_created_expense.py` | `IMPORT_CREATED_EXPENSE_INDEX`, `IMPORT_CREATED_EXPENSE_PREDICATE`, `IMPORT_CREATED_EXPENSE_KEY`, `import_created_expense_key`, `line_identity_of`, `is_import_created_expense_refusal`, `import_created_expense_holding` |
+| `nirmaan_stack/services/outflow_import/import_created_expense.py` | `IMPORT_CREATED_EXPENSE_INDEX`, `IMPORT_CREATED_EXPENSE_PREDICATE`, `IMPORT_CREATED_EXPENSE_KEY`, `import_created_expense_key`, `line_identity_of`, `line_identity_to_store`, `is_import_created_expense_refusal`, `import_created_expense_holding` |
 | `nirmaan_stack/api/outflow_import/porter_rectify.py`, `rectify.py`, `rectify_replace.py`, `rectify_transfer.py`, `rectify_sources.py`, `cashbook_matches.py` | Move (#1757, spec #1753): `rectify_line` (row, leg, Expense locks; `stamp_reversed`; one savepoint), `replace_expense` (the replacement through `create_expense_from_row`, same `payment_ref`; `delete_created`; `record_cashbook_match`), `move_to_internal_transfer` -- one transaction per line, committed by `_rectify_group` |
 | any new unique index or advisory lock on expenses, `payment_ref` or Cashbook lines; any new writer of an Expense, a `payment_ref`, an `Outflow Row Match` or a Cashbook line's `row_status` | changes a rule or a step of the model |
 
@@ -269,11 +269,11 @@ Measured at `5830c8599` with `run.sh`: every config came out as expected (exit 0
    key is `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`. For a source in `duplicates.WIDE_IDENTITY_SOURCES`
    it is `Outflow Row Match.line_identity`: the upload's own identity of the line (`duplicates.row_identity`: Txn
    Id, amount, date, direction, remarks, as `duplicates.identity_key`), which the match record's `validate` sets
-   on every insert (`import_created_expense.line_identity_of`). An ICICI statement prints one Tran. Id on several
+   on every insert (`import_created_expense.line_identity_to_store`). An ICICI statement prints one Tran. Id on several
    lines, and each takes its own created Expense; one bank line staged in two batches takes one, because its
    copies share an identity. The key is what the bank printed and never the staged row (`import_row`): keyed on
    the row, each copy of one bank line would take an Expense of its own. A match row with no identity falls back
-   to its Txn Id. Every other source's key is `transfer_id`. `import_created_expense_holding` and
+   to its Txn Id, and every later line of that Txn Id stores none either, so it is held by the Txn Id too. Every other source's key is `transfer_id`. `import_created_expense_holding` and
    `already_imported_sentence` take that key; the Cashbook job and a Cashbook line's Link pass the Txn Id, which
    is their key. Re-read, no step changed, and every config and the race test came out as expected. A passbook
    line's created Expense holds its line identity, so it no longer refuses a Cashbook line that carries the same

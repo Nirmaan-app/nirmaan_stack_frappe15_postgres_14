@@ -18,7 +18,9 @@ the function the match record's `validate` calls on insert). ROW BY ROW IN PYTHO
 digest of five fields that `duplicates.identity_key` defines, and a second copy of that in SQL could drift from
 it. RAW SQL, and no hook is skipped that matters: the value is a snapshot of what the line already says, so
 there is nothing to recompute; nothing reads it but the index; and the controller's freeze (`validate`) would
-refuse a document save that set it. A row whose line no longer exists stays blank, on the Txn Id rule.
+refuse a document save that set it. A row whose line no longer exists stays blank, on the Txn Id rule, and holds its whole Txn Id: under the
+old key it was its Txn Id's only row, and a later line of that Txn Id stores no identity either
+(`import_created_expense.line_identity_to_store`).
 
 WHY DROP AND REBUILD. The controller builds the index with `CREATE UNIQUE INDEX IF NOT EXISTS`, which matches by
 NAME: on a database that already has the index keyed on the Txn Id it is a no-op. So this patch drops it and

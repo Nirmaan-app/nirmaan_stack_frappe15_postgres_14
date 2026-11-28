@@ -47,7 +47,7 @@ from nirmaan_stack.services.outflow_import.import_created_expense import (  # no
     IMPORT_CREATED_EXPENSE_INDEX,
     IMPORT_CREATED_EXPENSE_KEY,
     IMPORT_CREATED_EXPENSE_PREDICATE,
-    line_identity_of,
+    line_identity_to_store,
     transfers_with_two_import_created_expenses,
 )
 # #1606: a hand Link recognises this index's refusal by this name.
@@ -71,11 +71,12 @@ class OutflowRowMatch(Document):
         self._assert_kind_is_legal()
 
     def _snapshot_line_identity(self):
-        """`line_identity`'s one writer: what the bank printed on this row's line, for a bank passbook
-        (`import_created_expense.line_identity_of`); blank on every other source. Set here, on every
-        insert, so that no writer of a match record can leave it out or pass its own: the one-Expense
-        index keys a passbook line on it. Frozen after insert with the other fields."""
-        self.line_identity = line_identity_of(self.source, self.import_row)
+        """`line_identity`'s one writer: what the bank printed on this row's line, for a bank passbook;
+        blank on every other source, and on a line whose Txn Id a row with no identity already holds
+        (`import_created_expense.line_identity_to_store`, which refuses a passbook line it cannot read).
+        Set here, on every insert, so that no writer of a match record can leave it out or pass its own:
+        the one-Expense index keys a passbook line on it. Frozen after insert with the other fields."""
+        self.line_identity = line_identity_to_store(self.source, self.import_row, self.transfer_id)
 
     def _assert_kind_is_legal(self):
         """The one-way stamp, and the freeze around it (ADR-0020 D3)."""
@@ -187,7 +188,8 @@ def ensure_one_import_created_expense_per_transfer():
       takes only one. A hand Create does not lock its line, so this index is what refuses the second of two
       Creates that started together; and two statements that overlap stage one bank line twice, so the key is
       what the bank printed, never the staged row (`import_row`), or each copy would take an Expense. A row
-      with no `line_identity` is held by its Txn Id. The key's text is
+      with no `line_identity` is held by its Txn Id, and so is every later line of that Txn Id
+      (`import_created_expense.line_identity_to_store`). The key's text is
       `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`.
 
     ⚠️ `IF NOT EXISTS` MATCHES BY NAME, so on a database that has an earlier shape of the index this is a no-op
