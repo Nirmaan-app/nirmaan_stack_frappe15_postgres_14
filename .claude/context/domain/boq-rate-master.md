@@ -114,6 +114,13 @@ conversion in CAT-1b; QR-S (a); QR-TEAM (a): C1 scoped to the BoQ / rate-master 
   "Deactivate anyway" / "Save anyway"; the CSV preview lists "Values no row will carry after this upload". Only a rate-file LOAD refuses.
 - **The Add-row lists** read `item_values`, served BESIDE the config by `get_rate_category_config` (every value the category's grid
   items carry; brand from the row) - the config itself is byte-identical, so the panel and the rules page never move.
+- **`item_values` never carries a row the cost withholding drops (BCS-M1 K-F1, enforcing R-BCS-107).** For a user outside
+  Admin + Estimates, `get_rate_category_config` withholds cost (BCS-3) and THEN rebuilds `item_values` over only the rows
+  `_items_without_cost` keeps (`_item_values_without_cost` in `api/boq/rate_master.py`; the same rule, read from
+  `_cost_only_inputs`, no second list), so the summary-only Electrical Pricing Input (`elec_bcs_install_per_sqft`) shows no id,
+  name or remark there. Admin, Estimates and server-side Python callers get `item_values` unchanged; where nothing is withheld it is
+  returned as served. Tests: `test_bcs3_role_check.py` (one positive, two negative). Known limit: the served cache (at most a minute
+  per worker) can still hand a no-cost user the row's values right after an Admin deactivates it.
 - **The "Change to..." family picker** (`familyChoices(spec, items)`, CAT-2 P1): with the served catalogue a family is offered only
   when an SKU of the block's kinds carries it; an offered alias follows its target.
 - **The guards** (each green on the tree, red on one injected typed value in a new place): **C1** (`scripts/residence_check.py`, in
@@ -6518,6 +6525,12 @@ BCS explantion visibly different"), R4 (23:31, section headers, not a tag per li
 rules: no stale figure in an explanation, no internal label on a product screen), Question 1 answers 1a / 2a / 3a / 4a (2026-11-25
 00:20). v75 = v74 + ONLY texts (asserted by the mint's `text_only`): every item, rate, step (but its `explain`), Pricing Input
 figure, config key and worked example byte-equal; every cost figure v74's (the exact guard, 14,528 cases, 0 differ).
+
+**v75 is the Electrical file main dev and production run after the BCS merge (8b862dbbc; main dev since CU-1, 2026-11-29).** It loads
+DIRECTLY over v72: each rate file is a whole Electrical asset, and `load_rate_master(path, replace=True)` checks the file against itself
+and the catalogue it leaves standing, never against the live version, so v73 / v74 are history, not steps. The route:
+`env/bin/python -I scripts/_instruments/mint_electrical_v75_bcsw.py load --site <site>` (its `agree` is file-only), then `... verify
+--site <site>` (live == file).
 
 ### What the file carries now
 - The FORMULA-row lines: each price step a FORMULA cell shows has its own plain line (`explain`), so the shared stock phrases of

@@ -26,7 +26,7 @@ Load-bearing invariants, "THE CATALOGUE DECIDES ...".
   reads the roles and the constants are deleted (C1 115 -> 95 entries); the rules page's Paint reads
   `paint_row.family`; the "Change to..." picker offers only families an SKU carries. Nothing a pricer
   sees changes (replay 0 / 0, 21 AI requests byte-identical).
-- **CAT-3 (the old CAT-3a + CAT-4; HVAC v92), built; the browser cert waits for a sign-in; not pushed:** catalogue labels
+- **CAT-3 (the old CAT-3a + CAT-4; HVAC v92), pushed (owner, 2026-11-28 13:49):** catalogue labels
   made from each row's own values on every read / export / load, and the cable / pole / cloth code lists
   read them (C1 95 -> 78); the Rate Master Add-row lists from the items; `item_notes` (Admin; one field
   + migrate), the Notes and Labels columns, the amber "could not label" chip, the "what stops working"
@@ -34,7 +34,8 @@ Load-bearing invariants, "THE CATALOGUE DECIDES ...".
   Pressure Gauge) to item notes. No price, no AI request moves. The deploy note: the migrate, the
   generated type, v92.
 - **Left:** CAT-3b (after the BCS merge): the Electrical placeholders, the gate on BCS's pricing-input
-  references, the earthing "Bus bar" target, any Electrical served-list declaration. Still a candidate:
+  references, the earthing "Bus bar" target, any Electrical served-list declaration; the label fixture
+  `rate-helper/__fixtures__/catalogueLabels.json` still names Electrical v72 (regenerate it from v75). Still a candidate:
   the raw readers (CSV export `category_display`, the load validators) filling, so the 15 whole-value
   texts can become references.
 
@@ -62,18 +63,26 @@ IS KEPT ...", and § The Suggest run store.
 Before CAT: **DU-3**, the fix slice from the DU-2 review of the Ducting rows (the last `## Slice DU-3`
 section of `boq-upload-plan.md`).
 
-**BCS lane (branch `feature/boq-bcs`, dev2):** slice **BCS-M1**, the lane's merge slice, took main's CAT-3 tip in (HVAC
-v92 loaded on dev2, `item_notes` migrated, Electrical v75 kept) so the owner can fast-forward `feature/boq-pricing-helper` to this
-branch with one push. Two fixes came with it: CAT-3's `item_values` no longer shows a no-cost user the BCS-withheld Pricing Input
-(`rate_master.py`), and CAT-3's `catalogueLabels.test.ts` reads its file through `parseJson` (oxlint). Rules: BCS-FX's
-(`.claude/context/domain/boq-pricing-editor.md` § "The final fix slice - BCS-FX"; the store: `boq-rate-master.md` § The Suggest
-run store). Next: the owner's push, then the main lane updates main dev (the BCS DocTypes, the next migrate's
-`BoQ_Row_Helper_Edit_boq_idx`, Electrical v75), then the deploy (pre-pack, runbook). Open: a per-box blank beside a filled box
+**The BCS work is on main (pushed 2026-11-28 23:31, `feature/boq-pricing-helper` = 8b862dbbc, a fast-forward from
+`feature/boq-bcs`).** BCS-M1 merged CAT-3 into the BCS branch with two fixes: `item_values` withholds BCS's summary-only Pricing
+Input from a no-cost user (`boq-rate-master.md` § Load-bearing invariants), and `catalogueLabels.test.ts` reads its file through
+`parseJson` (oxlint). Rules: BCS-FX's (`.claude/context/domain/boq-pricing-editor.md` § "The final fix slice - BCS-FX"; the store:
+`boq-rate-master.md` § The Suggest run store).
+**CU-1 (main dev catch-up), built:** main dev is on 8b862dbbc, migrated (`BoQ Row Helper Edit`, `BoQ Summary Inputs`, their three
+indexes; `BoQ Row BCS Rate` was already there), Electrical **v75** loaded (HVAC stays v92), the pricing bundle rebuilt. Every
+stored row's figures replay as before; the panel's working lines on wiring and pop-up box rows now show the parts of a price (BCS-3 /
+BCS-W wording), as on dev2. The deploy order: code, `bench migrate`, HVAC v92, Electrical v75, the pricing bundle. Next: the deploy
+pre-pack and the runbook for Abhishek, then CAT-3b. Open: a per-box blank beside a filled box
 needs a schema change (owner's call); the Admin reprice of an old Suggest record fills its BCS supply (owner to confirm); a typed
 0 beside a box the user then clears goes with it (decided while the owner was away; owner to confirm); point 4's quantity-0 rows
 such as BOQ-26-00012 row 48 (N9); a no-cost user may meet the withheld row's values for up to a minute after an Admin
 deactivates it (the served cache), and each no-cost Electrical config read re-reads the items; CAT-3's `catalogueLabels.json`
-fixture still names Electrical v72 (this branch has v75).
+fixture still names Electrical v72 (CAT-3b regenerates it from v75).
+
+**Known test flakes under load (each passes alone):** `test_create_from_template`'s clone test (`'lost' != 'failed'`);
+`test_site_ai_slots`' two-runs test (`sent_429`); `test_parse_run`'s `test_a_database_error_ends_the_operation_failed` (#1657, the
+same `'lost' != 'failed'` shape) - seen once, CU-1, under load with the memory limit waived; watch; the vitest `rmAccess1` SWEEP
+(60 s). A failure of any of them ALONE is a real failure.
 
 The session that starts the next slice replaces this section with: the slice's name, what it must
 deliver, and what is left.
