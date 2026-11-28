@@ -9,6 +9,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { parseJson } from "@/lib/parseJson";
 import fixture from "./__fixtures__/catalogueLabels.json";
 import { LABEL_VALUES, labelValue, valueCarrying } from "./catalogueLabels";
 import { withLabels, fixtureLabels } from "./labelsOverlay.harness";
@@ -17,7 +18,7 @@ import { clothFacingCladding, readCableKindWords, type ItemListPricingSpec } fro
 const DATA = path.resolve(__dirname, "../../../../../nirmaan_stack/services/boq_rate_master/data");
 const newest = (prefix: string) => {
   const f = fs.readdirSync(DATA).filter((n) => n.startsWith(prefix)).sort((a, b) => Number(a.match(/_v(\d+)/)![1]) - Number(b.match(/_v(\d+)/)![1])).pop()!;
-  return JSON.parse(fs.readFileSync(path.join(DATA, f), "utf8")) as { items: Array<{ kind: string; attributes: Record<string, unknown>; labels?: Record<string, string> }> };
+  return parseJson(fs.readFileSync(path.join(DATA, f), "utf8")) as { items: Array<{ kind: string; attributes: Record<string, unknown>; labels?: Record<string, string> }> };
 };
 
 describe("CAT-3 catalogue labels (TS reads the served labels)", () => {
