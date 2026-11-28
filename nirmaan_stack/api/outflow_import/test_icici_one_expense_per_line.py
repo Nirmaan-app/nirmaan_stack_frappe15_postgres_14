@@ -275,16 +275,18 @@ class RawMatchRowsCase(FrappeTestCase):
     def _identity(self, identity: str) -> str:
         return f"TESTIDENTITY-{self.token}-{identity}"
 
-    def _insert(self, source, transfer_id: str, identity: str | None = None, line: str | None = None) -> None:
+    def _insert(self, source, transfer_id: str, identity: str | None = None, line: str | None = None) -> str:
         """One Settled match row of `source` that created an Expense of its own, with this `line_identity`
-        (raw SQL runs no `validate`, so nothing else sets it), on `line` (a made-up line when left out)."""
+        (raw SQL runs no `validate`, so nothing else sets it), on `line` (a made-up line when left out).
+        Returns the row's name."""
+        name = frappe.generate_hash(length=12)
         frappe.db.sql(
             """INSERT INTO "tabOutflow Row Match"
                (name, import_row, transfer_id, line_identity, target_doctype, target_name, match_kind,
                 created_by_import, source, creation, modified)
                VALUES (%s, %s, %s, %s, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
             (
-                frappe.generate_hash(length=12),
+                name,
                 line or f"TESTLINE-{frappe.generate_hash(length=10)}",
                 transfer_id,
                 identity,
@@ -292,6 +294,7 @@ class RawMatchRowsCase(FrappeTestCase):
                 source,
             ),
         )
+        return name
 
     def _is_refused(self, source, transfer_id: str, identity: str | None = None) -> bool:
         """`_insert`, and whether the one-Expense index refused it."""
@@ -423,13 +426,38 @@ class TestThePatch(RawMatchRowsCase):
         self.assertIn(self._txn_id("GATEWAY"), str(caught.exception))
         self.assertFalse(_index_exists())
 
-    def test_a_row_whose_line_no_longer_exists_stays_held_by_its_txn_id(self):
+    def test_it_refuses_a_passbook_row_whose_line_is_gone_and_names_it(self):
+        """Nothing is left to read that row's line identity from. Keyed on its Txn Id, it would not meet a copy
+        of its bank line keyed on the identity."""
         self._drop_the_index()
-        self._insert(ICICI, self._txn_id("GONE"))
+        kept_line, gone_line = self._staged("A"), f"TESTGONE-{self.token}"
+        self._old_row_on(kept_line)
+        row = self._insert(ICICI, self._txn_id("GONE"), line=gone_line)
 
-        patch_module.execute()
+        with self.assertRaises(frappe.ValidationError) as caught:
+            patch_module.execute()
 
-        self.assertTrue(self._is_refused(ICICI, self._txn_id("GONE")))
+        message = str(caught.exception)
+        for told in (row, self._txn_id("GONE"), gone_line):
+            self.assertIn(told, message)
+        self.assertNotIn(kept_line, message)
+        self.assertFalse(_index_exists())
+
+    def test_it_refuses_a_created_expense_row_with_no_source_and_names_it(self):
+        """The index picks a row's key by its source, so a row with none may be a passbook line keyed on its
+        Txn Id."""
+        self._drop_the_index()
+        rows = [self._insert(blank, self._txn_id(f"NOSOURCE-{blank!r}")) for blank in (None, "")]
+        with_a_source = self._insert(CASHFREE_SOURCE, self._txn_id("GATEWAY"))
+
+        with self.assertRaises(frappe.ValidationError) as caught:
+            patch_module.execute()
+
+        message = str(caught.exception)
+        for row in rows:
+            self.assertIn(row, message)
+        self.assertNotIn(with_a_source, message)
+        self.assertFalse(_index_exists())
 
     def test_a_second_run_leaves_each_identity_and_the_index_as_the_first_made_them(self):
         line = self._staged("A")

@@ -1,12 +1,13 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and Contributors
 # See license.txt
 
-"""The match record sets its own `line_identity`, on every insert.
+"""The match record sets its own `line_identity`, on every insert, and a record that created its target names
+its `source`.
 
     DEVENV test --module nirmaan_stack.nirmaan_stack.doctype.outflow_row_match.test_outflow_row_match
 
 The one-Expense index keys a bank passbook line on `line_identity`, so no writer of a match record may leave it
-out or choose it. The record's other rules (the one-way Reversed stamp, the freeze) are pinned in
+out or choose it, and it picks that key by `source`. The record's other rules (the one-way Reversed stamp, the freeze) are pinned in
 `api/outflow_import/test_match_record`.
 
 Every line and match record is written inside the test's transaction and rolled back.
@@ -127,6 +128,15 @@ class TestLineIdentity(FrappeTestCase):
         )
 
         self.assertFalse(self._stored_identity(self._match_on(line)))
+
+    def test_a_record_that_created_its_target_must_name_its_source(self):
+        """The one-Expense index picks a record's key by its source. With none, a passbook line's record would
+        store no identity and be keyed on its Txn Id."""
+        created = {"created_by_import": 1, "target_doctype": "Non Project Expenses"}
+        self.assertTrue(self._stored_identity(self._match_on(self._line("A"), **created)))
+
+        with self.assertRaises(frappe.ValidationError):
+            self._match_on(self._line("B"), source=None, **created)
 
     def test_it_is_frozen_after_insert(self):
         match = self._match_on(self._line("A"))
