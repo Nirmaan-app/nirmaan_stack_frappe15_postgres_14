@@ -737,6 +737,22 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
         found = counted_names_on_background_doctypes(doctype_dir, list(rows), {}, app_root=app)
         self.assertEqual(sorted({f.split(":")[0] for f in found}), sorted(rows), found)
 
+    def test_a_naming_series_variables_hook_is_followed(self):
+        # #1795 bypass hunt, pass 6: a format: autoname with {SEQ}, whose value the naming_series_variables hook gives.
+        app = self.doctype_dir / "app"
+        doctype_dir = app / "nirmaan_stack" / "nirmaan_stack" / "doctype"
+        (app / "nirmaan_stack").mkdir(parents=True)
+        (app / "nirmaan_stack" / "naming_vars.py").write_text(
+            "from frappe.model.naming import getseries\ndef seq(partial, doc):\n    return getseries(doc.doctype, 5)\n")
+        (app / "nirmaan_stack" / "hooks.py").write_text("naming_series_variables = {'SEQ': 'nirmaan_stack.naming_vars.seq'}\n")
+        folder = doctype_dir / "seq_row"
+        folder.mkdir(parents=True)
+        (folder / "seq_row.json").write_text(json.dumps({"name": "Seq Row", "autoname": "format:SR-{SEQ}"}))
+        (folder / "seq_row.py").write_text("pass\n")
+        found = counted_names_on_background_doctypes(doctype_dir, ["Seq Row"], {}, app_root=app)
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("naming_vars.py:3", found[0])
+
     def test_a_relative_import_and_every_hook_naming_the_doctype_are_followed(self):
         app = self.doctype_dir / "app"
         pkg = app / "nirmaan_stack" / "nirmaan_stack" / "utils"

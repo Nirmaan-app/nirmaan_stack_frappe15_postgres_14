@@ -1047,6 +1047,11 @@ def _hook_handlers(doctype: str, app_root: Path) -> str:
             values.append(n.value)                      # doc_events["X"] = ..., doc_events["X"]["y"] = ...
         elif isinstance(n, ast.Call) and any(names_it(a) for a in n.args):
             values.extend(a for a in n.args if not names_it(a))
+    for n in ast.walk(tree):                            # naming_series_variables serves a {PLACEHOLDER} in any
+        if isinstance(n, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Call)):   # doctype's format: autoname
+            touched = n.targets if isinstance(n, ast.Assign) else [n.func if isinstance(n, ast.Call) else n.target]
+            if any(isinstance(m, ast.Name) and m.id == "naming_series_variables" for t in touched for m in ast.walk(t)):
+                values.extend([*n.args] if isinstance(n, ast.Call) else [n.value] if n.value is not None else [])
     return "\n".join(repr(t) for v in values for t in strings_in(v))
 
 
