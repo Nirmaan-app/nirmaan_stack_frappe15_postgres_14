@@ -1,7 +1,8 @@
 # BoQ merged rows: the review screen, the pricing editor and the Category column
 
 When a client's BoQ merges a Unit, Qty, Rate or Amount cell down over several rows, each row below the merge's top is
-a merged row (#1774): the review screen shows it as a Note under its top row with a `Merged into row N` pill and a
+a merged row (#1774; under a merge over no Rate or Amount cell, a row with its own Qty or Rate is not, owner
+2026-11-28): the review screen shows it as a Note under its top row with a `Merged into row N` pill and a
 blank quantity (#1788), and the pricing editor locks it by every path, rate, BCS cost, remark, colour, category, Looks
 OK and document-vs-formula choice alike (#1775, #1780, #1781), and shows none of the values stored on it before it was
 known to be merged (#1773 review); the carries land nothing on it (#1783), and the downloads leave its stored values

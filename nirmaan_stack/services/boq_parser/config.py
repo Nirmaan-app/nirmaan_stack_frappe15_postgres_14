@@ -20,9 +20,9 @@ _AREA_COMPATIBLE_ROLES = {
     "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
 }
 
-# Column roles a vertical merge over which makes a merged row (spec #1773): unit, qty (single or
-# per area), rate (combined, supply, install or per area) and amount (total, supply, install or
-# per area). Every other role -- sl_no, description and the notes family -- is not one.
+# Column roles whose cells a merged row leaves empty (spec #1773): unit, qty (single or per area),
+# rate (combined, supply, install or per area) and amount (total, supply, install or per area).
+# Every other role -- sl_no, description, make_model and the notes family -- is not one.
 MERGE_ROLE_ROLES: frozenset[str] = frozenset({
     "unit", "qty", "qty_total",
     "rate_supply", "rate_install", "rate_combined",
@@ -30,6 +30,16 @@ MERGE_ROLE_ROLES: frozenset[str] = frozenset({
     "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
     "amount_supply_by_area", "amount_install_by_area", "amount_total_by_area",
 })
+
+# Owner decision Q1 (2026-11-28, as corrected the same day): a row under a vertical merge over a rate or
+# amount column is always a merged row; a row under a merge over none of them (only unit or qty, say) is one
+# UNLESS it holds a value of its own in one of the OWN_FIGURE_ROLES columns that no merge covers.
+MERGE_PRICE_ROLES: frozenset[str] = frozenset(
+    r for r in MERGE_ROLE_ROLES if r.startswith(("rate_", "amount_"))
+)
+OWN_FIGURE_ROLES: frozenset[str] = frozenset(
+    r for r in MERGE_ROLE_ROLES if r in ("qty", "qty_total") or r.startswith("rate_")
+)
 
 # Roles that may appear on at most one column per sheet. "description" is
 # deliberately NOT a singleton (MC-1): a sheet may map the description role on

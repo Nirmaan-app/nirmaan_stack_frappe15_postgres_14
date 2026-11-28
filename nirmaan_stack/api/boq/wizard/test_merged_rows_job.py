@@ -13,9 +13,12 @@ every layer a person writes, through that layer's own write. The job runs on thi
 import contextlib
 import io
 import json
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 
 import frappe
+import openpyxl
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils.redis_wrapper import RedisWrapper
 
@@ -300,7 +303,7 @@ class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
         self._assert_unmarked()
 
     def test_a_sheet_already_marked_by_its_parse_is_left_alone(self):
-        # A commit since #1774 marks its merged rows itself; the job must not read the sheet at all.
+        # A commit since #1774 marks its merged rows itself; the job gives such a sheet no new mark.
         node = self._node_name(8)
         frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 7, update_modified=False)
         frappe.db.commit()
@@ -367,6 +370,25 @@ class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
         area_qty = frappe.get_all("BOQ Node Qty By Area", filters={"parent": nodes[16].name}, pluck="qty")
         self.assertFalse(any(area_qty), "row 16's per-area qty copied from row 15")
 
+    def test_the_review_rows_it_matches_by_excel_row_cannot_be_inserted_or_removed(self):
+        # #1773 review Q6: the job finds a review row by its source_row_number. Only a template-origin BoQ inserts or
+        # removes review rows (renumbering them), and the job skips those; a workbook BoQ refuses both.
+        from nirmaan_stack.api.boq.wizard import template_rows
+
+        def numbers():
+            return frappe.get_all("BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET},
+                                  fields=["row_index", "source_row_number"], order_by="row_index asc")
+
+        before = numbers()
+        with self.assertRaisesRegex(frappe.ValidationError, "only available for template-origin"):
+            template_rows.create_review_row(boq_name=self.boq_name, sheet_name=_SHEET, anchor_row_index=3,
+                                            position="above", classification="line_item", parent_index=-1,
+                                            description="Sample inserted row")
+        with self.assertRaisesRegex(frappe.ValidationError, "only available for template-origin"):
+            template_rows.delete_review_row(boq_name=self.boq_name, sheet_name=_SHEET, row_index=3)
+        frappe.db.rollback()
+        self.assertEqual(numbers(), before)
+
     def test_a_template_made_from_the_job_marked_boq_keeps_the_marks(self):
         from nirmaan_stack.api.boq.wizard import template_materialize
 
@@ -377,6 +399,81 @@ class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
         rows = frappe.get_all("BoQ Template Row", filters={"template": self.template, "sheet_name": _SHEET},
                               fields=["source_row_number", "merged_into_row"])
         self.assertEqual({r.source_row_number: r.merged_into_row for r in rows if r.merged_into_row}, _MERGED)
+
+
+class TestTheJobFreesARowThatHoldsItsOwnQtyOrRate(_CommittedTheOldWay):
+    """Owner decision Q1 (corrected 2026-11-28): a row under a merge over no rate or amount column that holds a qty
+    or rate of its own in a cell no merge covers is no merged row. The stored workbook here is the fixture with Unit
+    and the per-area qty also merged down C12:C13 and G12:G13 (the shape of a real 'Task Light' sheet): items 4 and
+    5 each keep their own qty, rate and amount. As a commit before #1774 did, row 13 holds row 12's per-area qty
+    (10), copied from under the merge.
+
+    First run: row 13 is not marked, and its copied per-area qty is zeroed and logged. Then row 13 is given the mark
+    the earlier rule gave it (top 12), on its node and its review row, as a parse since #1774 or an earlier run did;
+    the second run clears both marks, logs them, and leaves every figure and every other mark as it was."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._workbook_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._workbook_dir.cleanup)
+        wb = openpyxl.load_workbook(fx.FIXTURE_PATH)
+        wb[_SHEET].merge_cells("C12:C13")
+        wb[_SHEET].merge_cells("G12:G13")
+        path = Path(cls._workbook_dir.name) / "unit_and_area_qty_merged.xlsx"
+        wb.save(path)
+        wb.close()
+        frappe.db.set_value("BOQs", cls.boq_name, "source_file_url", str(path), update_modified=False)
+        frappe.db.set_value("BOQ Node Qty By Area", cls._area_child(13), "qty", 10, update_modified=False)
+        frappe.db.set_value("BoQ Review Row", cls._review_row(13), "qty_by_area", json.dumps({fx.AREA: 10}),
+                            update_modified=False)
+        frappe.db.commit()
+        cls.first, _ = cls._run()
+        frappe.db.set_value("BOQ Nodes", cls._node_name(13), "merged_into_row", 12, update_modified=False)
+        frappe.db.set_value("BoQ Review Row", cls._review_row(13), "merged_into_row", 12, update_modified=False)
+        merged_rows_job.forget_finished(cls.boq_name)
+        frappe.db.commit()
+        cls.nodes_before = cls._nodes()
+        cls.summary, cls.printed = cls._run()
+
+    @classmethod
+    def _review_row(cls, excel_row):
+        return frappe.db.get_value(
+            "BoQ Review Row", {"boq": cls.boq_name, "sheet_name": _SHEET, "source_row_number": excel_row}, "name")
+
+    @classmethod
+    def _area_child(cls, excel_row):
+        return frappe.db.get_value("BOQ Node Qty By Area", {"parent": cls._node_name(excel_row),
+                                                            "area_name": fx.AREA}, "name")
+
+    def test_the_first_run_marks_the_merged_rows_only_and_zeroes_the_freed_rows_copied_area_qty(self):
+        self.assertEqual(self.first["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
+        self.assertEqual([(b, s, r) for b, s, r, _ in self.first["freed"]], [(self.boq_name, _SHEET, 13)])
+        self.assertEqual(frappe.db.get_value("BOQ Node Qty By Area", self._area_child(13), "qty"), 0)
+        self.assertEqual(frappe.db.get_value("BOQ Node Qty By Area", self._area_child(12), "qty"), 10)
+        review = frappe.db.get_value("BoQ Review Row", self._review_row(13), "qty_by_area")
+        self.assertEqual(frappe.parse_json(review), {fx.AREA: 0})
+
+    def test_the_mark_is_cleared_on_the_node_and_the_review_row(self):
+        nodes = self._nodes()
+        self.assertEqual({r: n.merged_into_row for r, n in nodes.items() if n.merged_into_row}, _MERGED)
+        self.assertEqual(frappe.db.get_value("BoQ Review Row", self._review_row(13), "merged_into_row"), 0)
+        review = frappe.get_all("BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET,
+                                                           "merged_into_row": [">", 0]},
+                                fields=["source_row_number", "merged_into_row"])
+        self.assertEqual({r.source_row_number: r.merged_into_row for r in review}, _MERGED)
+
+    def test_every_figure_stays(self):
+        figures = ("qty", "combined_rate", "total_amount")
+        self.assertEqual({r: tuple(n[f] for f in figures) for r, n in self._nodes().items()},
+                         {r: tuple(n[f] for f in figures) for r, n in self.nodes_before.items()})
+        self.assertEqual(tuple(self._nodes()[13][f] for f in figures), (4, 1200, 4800))
+
+    def test_each_cleared_mark_is_logged(self):
+        self.assertEqual(sorted((b, s, r) for b, s, r, _ in self.summary["unmarked"]),
+                         [(self.boq_name, _SHEET, 13), (self.boq_name, _SHEET, 13)])
+        self.assertIn("unmarked", self.printed)
+        self.assertEqual((self.summary["marked"], self.summary["freed"]), ([], []))
 
 
 class TestTheReviewRowPerAreaShapes(FrappeTestCase):

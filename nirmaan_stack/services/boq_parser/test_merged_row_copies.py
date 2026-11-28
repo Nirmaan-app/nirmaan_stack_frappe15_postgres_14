@@ -1,42 +1,61 @@
 """Merged rows without a parse (spec #1773, ticket #1790): which cells make a merged row, read off the merge
 ranges alone, and which stored figures of a merged row are the parser's copies of its top row's. No site needed."""
+import tempfile
 import unittest
+from pathlib import Path
 
 import openpyxl
 
 from nirmaan_stack.services.boq_parser import merged_row_copies as copies
 from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
-from nirmaan_stack.services.boq_parser.reader import first_data_row, merged_row_cells
+from nirmaan_stack.services.boq_parser import reader
+from nirmaan_stack.services.boq_parser.reader import covered_rows, first_data_row
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
+from nirmaan_stack.services.boq_parser.tests.fixtures import merged_no_price
 
 _ROLE_MAP = fx.SHEET_CONFIG["column_role_map"]
 _A = fx.AREA
 
 
-class TestMergedRowCellsFromTheRangesAlone(unittest.TestCase):
+class TestCoveredRows(unittest.TestCase):
     def test_the_fixture_gives_each_merged_row_its_covered_columns_and_top(self):
         wb = openpyxl.load_workbook(fx.build())
         try:
             ranges = list(wb[fx.SHEET_NAME].merged_cells.ranges)
         finally:
             wb.close()
-        role_columns = {c for c, e in _ROLE_MAP.items() if e["role"] in MERGE_ROLE_ROLES}
-        cells = merged_row_cells(ranges, role_columns, first_data_row(fx.HEADER_ROW, []))
-        self.assertEqual({row: min(cols.values()) for row, cols in cells.items()}, fx.MERGED_ROWS)
-        self.assertEqual(cells[8], {"C": 7, "D": 7, "E": 7, "F": 7})
-        self.assertEqual(cells[16], {"G": 15})
+        roles = {c: e["role"] for c, e in _ROLE_MAP.items() if e["role"] in MERGE_ROLE_ROLES}
+        cells = covered_rows(ranges, roles, first_data_row(fx.HEADER_ROW, []), lambda r, c: False)
+        self.assertEqual({row: m.merged_into for row, m in cells.items()}, fx.MERGED_ROWS)
+        self.assertEqual(cells[8].columns, {"C", "D", "E", "F"})
+        self.assertEqual(cells[16].columns, {"G"})
 
     def test_a_merge_whose_top_is_above_the_first_data_row_makes_no_merged_row(self):
         ws = openpyxl.Workbook().active
         ws.merge_cells("D4:D6")   # from the header row down
         ws.merge_cells("D8:D9")   # in the data
-        self.assertEqual(merged_row_cells(ws.merged_cells.ranges, {"D"}, 5), {9: {"D": 8}})
+        self.assertEqual(covered_rows(ws.merged_cells.ranges, {"D": "rate_combined"}, 5, lambda r, c: False),
+                         {9: reader.CoveredRow(merged_into=8, top=8, columns=frozenset({"D"}))})
 
     def test_a_one_row_merge_or_a_column_outside_the_roles_makes_no_merged_row(self):
         ws = openpyxl.Workbook().active
         ws.merge_cells("E14:F14")
         ws.merge_cells("B12:B13")
-        self.assertEqual(merged_row_cells(ws.merged_cells.ranges, {"C", "D", "E", "F"}, 5), {})
+        roles = {"C": "unit", "D": "qty_total", "E": "rate_combined", "F": "amount_total"}
+        self.assertEqual(covered_rows(ws.merged_cells.ranges, roles, 5, lambda r, c: False), {})
+
+    def test_a_merge_over_no_rate_or_amount_column_marks_a_row_only_when_it_holds_no_qty_or_rate_of_its_own(self):
+        # Owner decision Q1 (corrected 2026-11-28): Unit merged alone, or a per-area qty and make/model, over rows
+        # that each have their own qty and rate frees them; Unit and Qty merged over rows holding nothing keeps them.
+        for shape, build in merged_no_price.SHAPES:
+            with self.subTest(sheet=shape["sheet_name"]), tempfile.TemporaryDirectory() as tmp:
+                wb = openpyxl.load_workbook(build(Path(tmp) / "shape.xlsx"))
+                ws = wb.active
+                roles = {c: e["role"] for c, e in shape["column_role_map"].items() if e["role"] in MERGE_ROLE_ROLES}
+                cells = covered_rows(ws.merged_cells.ranges, roles, merged_no_price.HEADER_ROW + 1,
+                                     reader.cell_has_value(ws))
+                wb.close()
+                self.assertEqual({row: c.merged_into for row, c in cells.items()}, shape["covered"])
 
 
 class TestFirstDataRow(unittest.TestCase):

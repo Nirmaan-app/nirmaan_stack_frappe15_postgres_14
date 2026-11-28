@@ -247,8 +247,8 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
 
         # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
         # (from the first data row on), so header-row merges keep propagating for area detection.
-        merge_role_columns = {
-            col for col, cr in sheet_config.column_role_map.items()
+        merge_roles = {
+            col: cr.role for col, cr in sheet_config.column_role_map.items()
             if cr.role in MERGE_ROLE_ROLES
         }
         data_start = first_data_row(header_row, sheet_config.skip_top_rows_after_header)
@@ -257,7 +257,7 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             rr for rr in reader.iter_rows(
                 sheet_name,
                 text_role_columns=text_role_columns,
-                merge_role_columns=merge_role_columns,
+                merge_roles=merge_roles,
                 data_start=data_start,
             )
             if rr.row_number not in skip_rows

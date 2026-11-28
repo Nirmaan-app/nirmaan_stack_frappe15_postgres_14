@@ -1,7 +1,8 @@
 """Mark the merged rows of every BoQ committed before #1774, once, in the background (spec #1773, #1778, #1790).
 
-Since #1774 the parser finds a merged row (a row below the top of a vertical merge over Unit, Qty, Rate or Amount)
-and the commit stores its top row on the node (`BOQ Nodes.merged_into_row`). A BoQ committed earlier has none of
+Since #1774 the parser finds a merged row (a row below the top of a vertical merge over Unit, Qty, Rate or Amount;
+under a merge over no Rate or Amount column, only a row that holds no Qty or Rate of its own; owner decision Q1,
+2026-11-28) and the commit stores its top row on the node (`BOQ Nodes.merged_into_row`). A BoQ committed earlier has none of
 this: its merged rows are unmarked and carry the Qty, Rate and Amount the parser copied down from the top row.
 Owner decision (2026-11-27): they are marked automatically, once, by the upgrade; nothing a person entered changes.
 
@@ -15,8 +16,18 @@ QUEUED BY THE UPGRADE, NEVER RUN INSIDE IT
 NO PARSE: ONE WORKBOOK AT A TIME, ITS MERGE RANGES ONLY
     Per BoQ, the stored workbook is fetched as the parse fetches it and loaded once (not read-only: merge ranges
     need a full load), closed and let go before the next BoQ. Per committed sheet it reads the stored
-    `column_role_map`, `header_row` and excluded rows, and the sheet's merge ranges; `reader.merged_row_cells`
+    `column_role_map`, `header_row` and excluded rows, and the sheet's merge ranges and cells; `reader.covered_rows`
     applies #1774's own merged-row test to them, so the marks are exactly the ones a parse since #1774 gives.
+
+FREED ROWS, AND UNMARKED ONES (owner decision Q1, 2026-11-28)
+    A row under a merge over no Rate or Amount column that holds a Qty or Rate of its own in a cell no merge covers
+    is no merged row: it is priced on its own. Until Q1 it was one, and a parse or an earlier run of this job marked
+    it. On every sheet it reads, the job first clears `merged_into_row` (to 0) on each current node and each review
+    row that is marked but is no merged row under the test above, and logs it ("unmarked"). The figures such a mark
+    zeroed cannot be told apart from a 0 a person entered, so they stay 0. Then, when the sheet has no mark left, it
+    marks as below, and zeroes a freed row's copies by the same rules without marking it (logged as "freed"): its
+    covered cells are empty in the workbook, so a figure fed only by one is the top row's, counted twice. A sheet
+    that still has marks was marked by its parse or an earlier run and gets nothing more.
 
 WHAT IS WRITTEN, ON EACH MERGED ROW'S NODE OF THE CURRENT COMMITTED VERSION
     `merged_into_row` = its top row. And each figure (qty, rate, amount; per area too) that
@@ -41,7 +52,9 @@ IDEMPOTENT AND RESUMABLE
     a crash or a timeout a rerun (`queue()` again, or `bench execute` on `run`) goes on from the BoQ it stopped in.
     A BoQ whose workbook could not be fetched or opened, or one of whose sheets failed (a lock timeout, a lost
     connection), is not recorded, so a rerun tries it again. A sheet that
-    already has a marked row (by its parse since #1774, or by an earlier run) is left alone.
+    still has a marked row after the unmarking (by its parse since #1774, or by an earlier run) gets no new mark.
+    The finished records of runs before Q1 sit under another parent, so a queue on an env that ran the job before
+    reads every BoQ again and unmarks what Q1 unmarks.
 
 RAW `set_value`, NOT `doc.save` -- AND WHY SKIPPING THE LIFECYCLE IS CORRECT HERE (CODING_STANDARDS rule 1)
     BOQ Nodes carries doc_events. `validate` re-checks the tree (type, parent, level) and a Line Item's qty, none of
@@ -72,7 +85,7 @@ from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 from nirmaan_stack.services.boq_parser.merged_row_copies import NODE_FIGURES, copy_candidates, split_copies
 from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
-from nirmaan_stack.services.boq_parser.reader import first_data_row, merged_row_cells, merged_row_top
+from nirmaan_stack.services.boq_parser.reader import cell_has_value, covered_rows, first_data_row
 
 KIND = "mark_merged_rows"
 _BUSY = "The job that marks the merged rows of old committed BoQs is already queued or running."
@@ -90,7 +103,9 @@ _REVIEW_FIELD = {
 }
 # A per-area amount's key in the review row's nested `amount_by_area` entry (commit_pipeline._explode_area_children).
 _AREA_AMOUNT_KEY = {"supply_amount": "supply", "install_amount": "install", "total_amount": "total"}
-_FINISHED_PARENT = "merged_rows_job"  # never `__global` / `__default`, whose rows every boot loads
+# Never `__global` / `__default`, whose rows every boot loads. "_q1": runs before owner decision Q1 recorded their
+# finished BoQs under "merged_rows_job"; those BoQs are read again, to unmark.
+_FINISHED_PARENT = "merged_rows_job_q1"
 NOT_QUEUED_TITLE = "Merged rows: the marking job was not queued"
 
 
@@ -134,9 +149,10 @@ def forget_finished(boq: str) -> None:
 
 def run(boqs: list[str] | None = None) -> dict:
     """Mark the merged rows of every current committed data sheet (only those of `boqs` when given), one BoQ at
-    a time. Returns {"marked": [(boq, sheet, rows marked)], "kept": [(boq, sheet, excel row, what)],
-    "skipped": [(boq, sheet, reason)], "already_finished": [boq]}."""
-    summary = {"marked": [], "kept": [], "skipped": [], "already_finished": []}
+    a time. Returns {"marked": [(boq, sheet, rows marked)], "unmarked": [(boq, sheet, excel row, what)],
+    "freed": [(boq, sheet, excel row, what)],
+    "kept": [(boq, sheet, excel row, what)], "skipped": [(boq, sheet, reason)], "already_finished": [boq]}."""
+    summary = {"marked": [], "unmarked": [], "freed": [], "kept": [], "skipped": [], "already_finished": []}
     if frappe.flags.in_migrate:
         print("Merged rows: not run inside migrate; queue it once the workers are up: "
               f"bench --site <site> execute {__name__}.queue")
@@ -162,6 +178,7 @@ def run(boqs: list[str] | None = None) -> dict:
             frappe.db.set_default(boq, "1", parent=_FINISHED_PARENT)
         frappe.db.commit()
     print(f"Merged rows marked on {len(summary['marked'])} committed sheet(s); "
+          f"{len(summary['unmarked'])} mark(s) cleared; {len(summary['freed'])} freed row(s) cleaned; "
           f"{len(summary['kept'])} typed value(s) kept; {len(summary['skipped'])} sheet(s) skipped; "
           f"{len(summary['already_finished'])} BoQ(s) finished earlier.")
     return summary
@@ -177,9 +194,7 @@ def _log(into: list, entry: tuple) -> None:
 
 def _mark_boq(boq, sheets, summary) -> bool:
     """Mark one BoQ's sheets; True when it is finished (nothing left that a rerun could do)."""
-    to_read = [s for s in sheets if not _already_marked(s.name)]
-    if not to_read:
-        return True
+    to_read = sheets
     info = frappe.db.get_value("BOQs", boq, ["origin", "source_file_url"], as_dict=True) or {}
     if info.get("origin") == "template" or not info.get("source_file_url"):
         reason = ("skipped: a template-origin BoQ has no client workbook" if info.get("origin") == "template"
@@ -328,12 +343,13 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
         raise ValueError("the workbook has no sheet of that name")
     ws = wb[sheet.sheet_name]
     role_map = committed.role_map
-    merge_columns = {c for c, e in role_map.items() if (e or {}).get("role") in MERGE_ROLE_ROLES}
+    merge_roles = {c: e["role"] for c, e in role_map.items() if (e or {}).get("role") in MERGE_ROLE_ROLES}
     start = first_data_row(committed.header_row, committed.config.get("skip_top_rows_after_header") or [])
-    cells = merged_row_cells(ws.merged_cells.ranges, merge_columns, start)
-    if not cells:
+    cells = covered_rows(ws.merged_cells.ranges, merge_roles, start, cell_has_value(ws))
+    _unmark(boq, sheet, {r for r, c in cells.items() if c.merged_into}, summary)
+    if not cells or _already_marked(sheet.name):
         return 0
-    tops = {merged_row_top(cols.values()) for cols in cells.values()}
+    tops = {c.top for c in cells.values()}
     nodes = {
         n.source_row_number: n for n in frappe.get_all(
             _NODE, filters={"sheet": sheet.name, "is_current": 1,
@@ -356,11 +372,10 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
     in_merges = _other_merged_cells(ws, set(cells))
     marked = 0
     for excel_row in sorted(cells):
-        covered = cells[excel_row]
-        top_row = merged_row_top(covered.values())
+        covered, top_row, merged_into = cells[excel_row].columns, cells[excel_row].top, cells[excel_row].merged_into
         candidates = copy_candidates(
             role_map, set(covered), _own_columns(ws, excel_row, role_map, covered, in_merges.get(excel_row, set())))
-        _mark_review_row(review_rows.get(excel_row), review_rows.get(top_row), top_row, candidates)
+        _mark_review_row(review_rows.get(excel_row), review_rows.get(top_row), merged_into, candidates)
         node, top = nodes.get(excel_row), nodes.get(top_row)
         if node is None:
             continue  # the row was excluded at commit: no node to mark
@@ -369,7 +384,7 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
         top_figures = _figures(top, _areas(top.name)) if top else {}
         copies, kept = split_copies(_figures(node, node_areas), top_figures, ordered)
         # Raw writes: the module docstring says why skipping the BOQ Nodes hooks is correct.
-        frappe.db.set_value(_NODE, node.name, {"merged_into_row": top_row,
+        frappe.db.set_value(_NODE, node.name, {"merged_into_row": merged_into or 0,
                                                **{f: 0 for area, f in copies if area is None}})
         for area, child in node_areas.items():
             zeroed = {f: 0 for a, f in copies if a == area}
@@ -379,18 +394,43 @@ def _mark_sheet(boq, sheet, wb, summary) -> int | None:
             what = f if area is None else f"{f} ({area})"
             _log(summary["kept"], (boq, sheet.sheet_name, excel_row,
                                    f"kept {what}: it differs from its top row's, so a person typed it"))
-        marked += 1
+        if merged_into:
+            marked += 1
+        elif copies:
+            _log(summary["freed"], (boq, sheet.sheet_name, excel_row,
+                                    f"not a merged row (its own qty or rate); zeroed the copies of row {top_row}: "
+                                    + ", ".join(f if a is None else f"{f} ({a})" for a, f in copies)))
     return marked
 
 
-def _mark_review_row(rr, top, top_row, candidates) -> None:
-    """Mark a merged row's review row and zero its copies, under the node's rules: a re-commit and "Set as master
-    template" read the mark and the figures from the review row, not the node. Raw write: a BoQ Review Row has no
-    doc_events, and a typed value it keeps is logged once, by the node."""
+def _unmark(boq, sheet, merged_rows: set[int], summary) -> None:
+    """Clear the mark of each current node and review row of the sheet that is marked but not in `merged_rows`, and
+    log it (owner decision Q1). Raw writes of `merged_into_row` alone: no BOQ Nodes hook reads it (the module
+    docstring), and a BoQ Review Row has no doc_events."""
+    for doctype, filters, label in (
+        (_NODE, {"sheet": sheet.name, "is_current": 1}, "node"),
+        (_REVIEW_ROW, {"boq": boq, "sheet_name": sheet.sheet_name}, "review row"),
+    ):
+        for r in frappe.get_all(doctype, filters={**filters, "merged_into_row": [">", 0]},
+                                fields=["name", "source_row_number", "merged_into_row"]):
+            if r.source_row_number in merged_rows:
+                continue
+            frappe.db.set_value(doctype, r.name, "merged_into_row", 0, update_modified=False)
+            _log(summary["unmarked"], (boq, sheet.sheet_name, r.source_row_number,
+                                       f"{label} unmarked (was under row {r.merged_into_row}): the client's merges "
+                                       "make it no merged row now; figures zeroed earlier stay 0"))
+
+
+def _mark_review_row(rr, top, merged_into, candidates) -> None:
+    """Mark a merged row's review row (a freed row's, merged_into None, stays unmarked) and zero its copies, under
+    the node's rules: a re-commit and "Set as master template" read the mark and the figures from the review row,
+    not the node. Raw write: a BoQ Review Row has no doc_events, and a typed value it keeps is logged once, by the
+    node."""
     if rr is None:
         return
     figures = _review_figures(rr)
     copies, _kept = split_copies(figures, _review_figures(top) if top else {},
                                  [k for k in figures if k in candidates])
-    frappe.db.set_value(_REVIEW_ROW, rr.name, {"merged_into_row": top_row, **_zeroed_review_copies(rr, copies)},
+    frappe.db.set_value(_REVIEW_ROW, rr.name,
+                        {"merged_into_row": merged_into or 0, **_zeroed_review_copies(rr, copies)},
                         update_modified=False)

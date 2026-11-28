@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, Mapping, NamedTuple
 
 import openpyxl
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
+
+from nirmaan_stack.services.boq_parser.config import MERGE_PRICE_ROLES, OWN_FIGURE_ROLES
 
 # ------------------------------------------------------------------
 # Bug 17: numeric-to-display-string helper for text-role columns
@@ -79,11 +81,11 @@ BUG_18_MERGE_PROPAGATION_BLANK_ENABLED: bool = True
 # ------------------------------------------------------------------
 # Merged rows (spec #1773): vertical merges over unit / qty / rate / amount columns
 # ------------------------------------------------------------------
-# When True, a covered cell below the top of a VERTICAL merged range in one of the
-# merge_role_columns of a data row reports None instead of the top cell's copied value, and its
-# row becomes a merged row of that top row (RawRow.merged_into_row). In the workbook those cells
-# are empty, so nothing the client wrote is lost. Header rows (above first_data_row) and one-row
-# (horizontal) ranges keep today's copying, which multi-area detection reads.
+# When True, each covered cell (`covered_rows`) of a data row reports None instead of the top cell's
+# copied value -- in the workbook it is empty, so nothing the client wrote is lost, and the top's
+# figure is never counted twice -- and a merged row gets its top row as RawRow.merged_into_row.
+# Header rows (above first_data_row) and one-row (horizontal) ranges keep today's copying, which
+# multi-area detection reads.
 # Set False for regression isolation only.
 MERGED_ROW_BLANK_ENABLED: bool = True
 
@@ -98,31 +100,52 @@ def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
     return row
 
 
-def is_merged_row_cell(col_letter: str, row: int, top_row: int, merge_role_columns, data_start: int) -> bool:
-    """THE merged-row test (spec #1773): a cell of `row` covered by a merge whose top-left is on `top_row` makes
-    `row` a merged row of `top_row` when its column is one of the unit / qty / rate / amount columns and the
-    merge runs down from the data (its top at or below the first data row, the cell below its top)."""
-    return col_letter in merge_role_columns and data_start <= top_row < row
+class CoveredRow(NamedTuple):
+    """A data row with covered cells (`covered_rows`)."""
+    merged_into: int | None   # its top row when it is a merged row; None when its own qty or rate frees it
+    top: int                  # the uppermost top of the merges over its covered cells, whose values they copy
+    columns: frozenset[str]   # its covered unit / qty / rate / amount columns, which read blank
 
 
-def merged_row_top(tops) -> int | None:
-    """A merged row's top row, from the tops of the merges over its cells: the uppermost (smallest row number)
-    wins. None when there are none."""
-    return min(tops, default=None)
+def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
+                 has_value: Callable[[int, str], bool]) -> dict[int, CoveredRow]:
+    """THE merged-row test (spec #1773); both the parse (`iter_rows`) and the merged-rows job call it.
+    `merge_roles` is {column letter: role} of the sheet's MERGE_ROLE_ROLES columns; `has_value(row, column)` says
+    whether the sheet's own cell holds a value.
 
-
-def merged_row_cells(merged_ranges, merge_role_columns, data_start: int) -> dict[int, dict[str, int]]:
-    """{merged row: {column letter: its merge's top row}} for each cell of the sheet's merged ranges that makes a
-    merged row (`is_merged_row_cell`), read off the ranges alone, no cell values. A row's top row is
-    `merged_row_top` of its columns' tops, as `iter_rows` reports it."""
-    cells: dict[int, dict[str, int]] = {}
+    A cell is covered when a vertical merge over its column runs down from the data (the merge's top at or below
+    `data_start`, the first data row; the cell below that top). A row with a covered cell is a merged row of the
+    uppermost of those merges' tops, unless no covered cell of it is in a rate or amount column (MERGE_PRICE_ROLES)
+    and it holds a value in a qty or rate column (OWN_FIGURE_ROLES) that no merge covers: that row is priced on its
+    own (owner decision Q1, 2026-11-28). Either way its covered cells hold no value of its own."""
+    covered: dict[int, dict[str, int]] = {}
     for rng in merged_ranges:
+        if rng.min_row < data_start:
+            continue
         for c in range(rng.min_col, rng.max_col + 1):
             col = get_column_letter(c)
+            if col not in merge_roles:
+                continue
             for r in range(rng.min_row + 1, rng.max_row + 1):
-                if is_merged_row_cell(col, r, rng.min_row, merge_role_columns, data_start):
-                    cells.setdefault(r, {})[col] = rng.min_row
-    return cells
+                covered.setdefault(r, {})[col] = rng.min_row
+    rows: dict[int, CoveredRow] = {}
+    for row, tops in covered.items():
+        top = min(tops.values())
+        freed = (
+            not any(merge_roles[col] in MERGE_PRICE_ROLES for col in tops)
+            and any(role in OWN_FIGURE_ROLES and col not in tops and has_value(row, col)
+                    for col, role in merge_roles.items())
+        )
+        rows[row] = CoveredRow(merged_into=None if freed else top, top=top, columns=frozenset(tops))
+    return rows
+
+
+def cell_has_value(ws) -> Callable[[int, str], bool]:
+    """`covered_rows`' `has_value` over a worksheet: the cell holds something other than nothing or blank text."""
+    def has_value(row: int, col: str) -> bool:
+        value = ws.cell(row, column_index_from_string(col)).value
+        return value is not None and str(value).strip() != ""
+    return has_value
 
 
 # ------------------------------------------------------------------
@@ -274,7 +297,7 @@ class BoqReader:
         start_row: int = 1,
         end_row: int | None = None,
         text_role_columns: set[str] | None = None,
-        merge_role_columns: set[str] | None = None,
+        merge_roles: Mapping[str, str] | None = None,
         data_start: int = 1,
     ) -> Iterator[RawRow]:
         """
@@ -293,10 +316,10 @@ class BoqReader:
         the cell's number_format. Pass None (default) for unchanged behavior.
         See _format_numeric_as_displayed() for the conversion rules (Bug 17).
 
-        merge_role_columns: optional set of the unit / qty / rate / amount column letters. A
-        covered cell in one of them that sits below the top of a vertical merged range whose top
-        is at or below data_start (the first data row) is blanked, and its row's merged_into_row
-        becomes `merged_row_top` of those ranges' tops (see MERGED_ROW_BLANK_ENABLED). Pass None (default) for unchanged behavior.
+        merge_roles: optional {column letter: role} of the unit / qty / rate / amount columns. Each
+        covered row (`covered_rows`, from data_start, the first data row, on) reports its covered
+        cells in those columns as None, and a merged row gets its top as merged_into_row (see
+        MERGED_ROW_BLANK_ENABLED). Pass None (default) for unchanged behavior.
         """
         ws_val = self._wb_values[sheet_name]
         ws_fml = self._wb_formulas[sheet_name]
@@ -332,6 +355,9 @@ class BoqReader:
                         origin_row,
                     )
 
+        covered_by_row = (covered_rows(ws_val.merged_cells.ranges, merge_roles, data_start, cell_has_value(ws_val))
+                          if MERGED_ROW_BLANK_ENABLED and merge_roles is not None else {})
+
         if end_row is None:
             # Use content-based last-row detection so empty sheets yield nothing
             # instead of returning a row of all-None cells (openpyxl's max_row
@@ -344,7 +370,7 @@ class BoqReader:
         for row_cells in ws_val.iter_rows(min_row=start_row, max_row=end_row):
             row_num = row_cells[0].row
             cells: dict[str, CellInfo] = {}
-            merged_into_row: int | None = None
+            covered_row = covered_by_row.get(row_num)
 
             for cell_val in row_cells:
                 col_letter = get_column_letter(cell_val.column)
@@ -396,19 +422,12 @@ class BoqReader:
                 ):
                     computed_value = None
 
-                # Merged rows (spec #1773): a covered cell below the top of a vertical merge over
-                # a unit / qty / rate / amount column of a data row is empty in the workbook, so
-                # it reports None, and the row is a merged row of the merge's top row.
-                if (
-                    MERGED_ROW_BLANK_ENABLED
-                    and merge_role_columns is not None
-                    and covered is not None
-                    and is_merged_row_cell(col_letter, row_num, origin_row, merge_role_columns, data_start)
-                ):
+                # Merged rows (spec #1773): a covered unit / qty / rate / amount cell of a data row is
+                # empty in the workbook, so it reports None.
+                if covered_row is not None and col_letter in covered_row.columns:
                     computed_value = None
                     formula_text = None
                     is_formula = False
-                    merged_into_row = merged_row_top(t for t in (merged_into_row, origin_row) if t is not None)
 
                 # Formatting — always the covered cell's own, never inherited from origin.
                 font_bold = bool(cell_val.font and cell_val.font.bold)
@@ -426,7 +445,8 @@ class BoqReader:
                     indent=indent,
                 )
 
-            yield RawRow(row_number=row_num, cells=cells, merged_into_row=merged_into_row)
+            yield RawRow(row_number=row_num, cells=cells,
+                         merged_into_row=covered_row.merged_into if covered_row is not None else None)
 
     def detect_header_row(
         self, sheet_name: str, scan_top_n: int = 15
