@@ -1429,6 +1429,11 @@ export interface ExportPricedBcsWorkbookResponse {
   >;
   /** {sheetName: reason} -- every sheet that got NO cost block, and why. */
   cost_skipped: Record<string, string>;
+  /** {sheetName: count} -- rates, remarks and colours left out because they are stored on a merged
+   *  row, and rates aimed at a covered cell of a merge (ADR-0052). Absent sheets left out none. */
+  merged_row_values_skipped: Record<string, number>;
+  /** {sheetName: count} -- BCS cost rows left out because they are stored on a merged row. */
+  merged_row_costs_skipped: Record<string, number>;
 }
 
 export interface ExportPricedWorkbookResponse {
@@ -1440,6 +1445,9 @@ export interface ExportPricedWorkbookResponse {
   skipped_formula_columns: Record<string, string[]>;
   /** {sheetName: colLetter} -- where a "Nirmaan Remarks" column was appended. */
   remark_columns: Record<string, string>;
+  /** {sheetName: count} -- rates, remarks and colours left out because they are stored on a merged
+   *  row, and rates aimed at a covered cell of a merge (ADR-0052). Absent sheets left out none. */
+  merged_row_values_skipped: Record<string, number>;
   last_exported_at: string;
 }
 

@@ -19,10 +19,12 @@ We decided:
    column no merge covers from the header row down (`export_merges.column_is_free`, #1786), so their top-row cells
    are always free.
 3. **What cannot be written is left out and counted, never a crash.** A rate or BCS cost stored on a merged row is
-   left out (`export_merges.drop_merged_row_rates`, reading the committed nodes' `merged_into_row`). A rate aimed at
+   left out (`export_merges.drop_merged_row_records`, reading the committed nodes' `merged_into_row`), and
+   so is a remark or colour stored on one (#1773 review). A rate aimed at
    a covered cell of a merge (any cell of it but its top-left) is never written either; both go through
    `export_merges.leave_out_merged`, which is what keeps a BoQ whose merged rows are not marked yet from crashing on openpyxl's read-only `MergedCell`. Both
-   counts go into the response's `merged_row_values_skipped`; BCS costs into `merged_row_costs_skipped`.
+   counts, with the remarks and colours, go into the response's `merged_row_values_skipped`; BCS costs into
+   `merged_row_costs_skipped`. The download's result note says per sheet how many were left out.
 4. **The fidelity check expects the merge count unchanged**, as it did before ADR-0051. Any merge lost or added
    refuses the download.
 

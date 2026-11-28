@@ -12,15 +12,20 @@ every layer a person writes, through that layer's own write. The job runs on thi
 """
 import contextlib
 import io
-from unittest.mock import MagicMock, patch
-
-import redis
+import json
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
 
 import frappe
+import openpyxl
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils.redis_wrapper import RedisWrapper
 
 from nirmaan_stack.api.boq.wizard import bcs, commit_pipeline, merged_rows_job, pricing
 from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile
 from nirmaan_stack.api.boq.wizard.test_merged_rows import _ParsedFixture
+from nirmaan_stack.api.boq.wizard.test_template_merged_rows import run_purge_scopes, template_purge_scopes
 from nirmaan_stack.patches.v3_0 import mark_merged_rows_on_committed_sheets as the_patch
 from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.boq_category import persist
@@ -62,11 +67,11 @@ class _CommittedTheOldWay(_ParsedFixture):
         frappe.db.commit()
 
     @classmethod
-    def tearDownClass(cls):
+    def _purge(cls):
         frappe.db.rollback()
         merged_rows_job.forget_finished(cls.boq_name)
         frappe.db.commit()
-        super().tearDownClass()
+        super()._purge()
 
     @classmethod
     def _node_name(cls, excel_row):
@@ -153,14 +158,23 @@ class TestTheUpgradeOnlyQueuesTheJob(_CommittedTheOldWay):
         self.assertIn("already queued or running", out.getvalue())
 
     def test_migrate_does_not_fail_when_redis_is_down(self):
-        down = MagicMock()
-        down.set.side_effect = redis.exceptions.ConnectionError("Redis is down")
-        with patch.object(frappe, "cache", return_value=down), patch.object(frappe, "enqueue") as enqueue, \
+        # Frappe's own cache client on a port nothing listens on: Redis down, as during a migrate.
+        down = RedisWrapper.from_url("redis://127.0.0.1:1/0")
+        started = frappe.utils.now()
+        with patch.object(frappe, "cache", down), patch.object(frappe, "enqueue") as enqueue, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             the_patch.execute()
         enqueue.assert_not_called()
         self.assertIn("not queued", out.getvalue())
         self.assertIn(".queue", out.getvalue(), "it says how to queue it later")
+        # One printed line scrolls away in a long migrate: an Error Log entry keeps it (#1773 review).
+        logs = frappe.get_all("Error Log", filters={"method": merged_rows_job.NOT_QUEUED_TITLE,
+                                                    "creation": [">=", started]},
+                              fields=["name", "error"], order_by="creation desc", limit=1)
+        self.assertTrue(logs, "no Error Log entry says the job was not queued")
+        self.addCleanup(lambda: (frappe.db.delete("Error Log", {"name": logs[0].name}), frappe.db.commit()))
+        self.assertIn(f"execute {merged_rows_job.__name__}.queue", logs[0].error)
+        self.assertIn("not queued (", logs[0].error, "it names why")
 
     def test_the_job_refuses_to_run_inside_migrate(self):
         # frappe.enqueue runs a job in place when Redis is down during migrate; the job must not.
@@ -289,7 +303,7 @@ class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
         self._assert_unmarked()
 
     def test_a_sheet_already_marked_by_its_parse_is_left_alone(self):
-        # A commit since #1774 marks its merged rows itself; the job must not read the sheet at all.
+        # A commit since #1774 marks its merged rows itself; the job gives such a sheet no new mark.
         node = self._node_name(8)
         frappe.db.set_value("BOQ Nodes", node, "merged_into_row", 7, update_modified=False)
         frappe.db.commit()
@@ -311,3 +325,184 @@ class TestTheJobSkipsWhatItCannotRead(_CommittedTheOldWay):
         self.assertEqual([(b, s) for b, s, _ in summary["skipped"]], [(self.boq_name, _SHEET)])
         self.assertIn("template", printed)
         self._assert_unmarked()
+
+
+class TestTheJobMarksTheReviewRowsToo(_CommittedTheOldWay):
+    """A re-commit and "Set as master template" read the review rows, not the nodes (#1773 review, finding 1)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.template = None  # read by _purge, which runs even when setUpClass fails
+        super().setUpClass()
+        cls._run()
+
+    @classmethod
+    def _purge(cls):
+        failures = run_purge_scopes(template_purge_scopes(cls.template))
+        super()._purge()
+        if failures:
+            raise AssertionError(f"clean-up of the job test's template left records: {failures}")
+
+    def test_the_review_rows_name_each_merged_rows_top_and_carry_no_copies(self):
+        rows = {r.source_row_number: r for r in frappe.get_all(
+            "BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET}, fields=["*"])}
+        self.assertEqual({n: r.merged_into_row for n, r in rows.items() if r.merged_into_row}, _MERGED)
+        for excel_row in _MERGED:
+            r = rows[excel_row]
+            with self.subTest(row=excel_row):
+                self.assertFalse(r.qty_total)
+                self.assertFalse(r.rate_combined)
+                self.assertFalse(r.amount_total)
+                self.assertFalse(any((frappe.parse_json(r.qty_by_area or "{}") or {}).values()))
+        self.assertEqual((rows[7].qty_total, rows[7].rate_combined, rows[7].amount_total), (1, 100000, 100000))
+
+    def test_a_recommit_keeps_the_marks_and_the_blanked_copies(self):
+        with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
+                          side_effect=_fetch_boq_file_to_tempfile):
+            result = commit_pipeline.commit_boq(self.boq_name, [_SHEET], confirm_orphan=1)
+        self.assertEqual(result["failed"], [])
+        nodes = self._nodes()
+        self.assertEqual({r: n.merged_into_row for r, n in nodes.items() if n.merged_into_row}, _MERGED)
+        for excel_row in _MERGED:
+            n = nodes[excel_row]
+            with self.subTest(row=excel_row):
+                self.assertEqual((n.qty, n.combined_rate, n.total_amount), (0, 0, 0))
+        area_qty = frappe.get_all("BOQ Node Qty By Area", filters={"parent": nodes[16].name}, pluck="qty")
+        self.assertFalse(any(area_qty), "row 16's per-area qty copied from row 15")
+
+    def test_the_review_rows_it_matches_by_excel_row_cannot_be_inserted_or_removed(self):
+        # #1773 review Q6: the job finds a review row by its source_row_number. Only a template-origin BoQ inserts or
+        # removes review rows (renumbering them), and the job skips those; a workbook BoQ refuses both.
+        from nirmaan_stack.api.boq.wizard import template_rows
+
+        def numbers():
+            return frappe.get_all("BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET},
+                                  fields=["row_index", "source_row_number"], order_by="row_index asc")
+
+        before = numbers()
+        with self.assertRaisesRegex(frappe.ValidationError, "only available for template-origin"):
+            template_rows.create_review_row(boq_name=self.boq_name, sheet_name=_SHEET, anchor_row_index=3,
+                                            position="above", classification="line_item", parent_index=-1,
+                                            description="Sample inserted row")
+        with self.assertRaisesRegex(frappe.ValidationError, "only available for template-origin"):
+            template_rows.delete_review_row(boq_name=self.boq_name, sheet_name=_SHEET, row_index=3)
+        frappe.db.rollback()
+        self.assertEqual(numbers(), before)
+
+    def test_a_template_made_from_the_job_marked_boq_keeps_the_marks(self):
+        from nirmaan_stack.api.boq.wizard import template_materialize
+
+        frappe.db.set_value("BOQs", self.boq_name, "is_template_source", 1)
+        frappe.db.commit()
+        with patch.object(template_materialize, "_existing_master", return_value=None):
+            type(self).template = template_materialize.set_as_master_template(seed_boq=self.boq_name)["template"]
+        rows = frappe.get_all("BoQ Template Row", filters={"template": self.template, "sheet_name": _SHEET},
+                              fields=["source_row_number", "merged_into_row"])
+        self.assertEqual({r.source_row_number: r.merged_into_row for r in rows if r.merged_into_row}, _MERGED)
+
+
+class TestTheJobFreesARowThatHoldsItsOwnQtyOrRate(_CommittedTheOldWay):
+    """Owner decision Q1 (corrected 2026-11-28): a row under a merge over no rate or amount column that holds a qty
+    or rate of its own in a cell no merge covers is no merged row. The stored workbook here is the fixture with Unit
+    and the per-area qty also merged down C12:C13 and G12:G13 (the shape of a real 'Task Light' sheet): items 4 and
+    5 each keep their own qty, rate and amount. As a commit before #1774 did, row 13 holds row 12's per-area qty
+    (10), copied from under the merge.
+
+    First run: row 13 is not marked, and its copied per-area qty is zeroed and logged. Then row 13 is given the mark
+    the earlier rule gave it (top 12), on its node and its review row, as a parse since #1774 or an earlier run did;
+    the second run clears both marks, logs them, and leaves every figure and every other mark as it was."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._workbook_dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._workbook_dir.cleanup)
+        wb = openpyxl.load_workbook(fx.FIXTURE_PATH)
+        wb[_SHEET].merge_cells("C12:C13")
+        wb[_SHEET].merge_cells("G12:G13")
+        path = Path(cls._workbook_dir.name) / "unit_and_area_qty_merged.xlsx"
+        wb.save(path)
+        wb.close()
+        frappe.db.set_value("BOQs", cls.boq_name, "source_file_url", str(path), update_modified=False)
+        frappe.db.set_value("BOQ Node Qty By Area", cls._area_child(13), "qty", 10, update_modified=False)
+        frappe.db.set_value("BoQ Review Row", cls._review_row(13), "qty_by_area", json.dumps({fx.AREA: 10}),
+                            update_modified=False)
+        frappe.db.commit()
+        cls.first, _ = cls._run()
+        frappe.db.set_value("BOQ Nodes", cls._node_name(13), "merged_into_row", 12, update_modified=False)
+        frappe.db.set_value("BoQ Review Row", cls._review_row(13), "merged_into_row", 12, update_modified=False)
+        merged_rows_job.forget_finished(cls.boq_name)
+        frappe.db.commit()
+        cls.nodes_before = cls._nodes()
+        cls.summary, cls.printed = cls._run()
+
+    @classmethod
+    def _review_row(cls, excel_row):
+        return frappe.db.get_value(
+            "BoQ Review Row", {"boq": cls.boq_name, "sheet_name": _SHEET, "source_row_number": excel_row}, "name")
+
+    @classmethod
+    def _area_child(cls, excel_row):
+        return frappe.db.get_value("BOQ Node Qty By Area", {"parent": cls._node_name(excel_row),
+                                                            "area_name": fx.AREA}, "name")
+
+    def test_the_first_run_marks_the_merged_rows_only_and_zeroes_the_freed_rows_copied_area_qty(self):
+        self.assertEqual(self.first["marked"], [(self.boq_name, _SHEET, len(_MERGED))])
+        self.assertEqual([(b, s, r) for b, s, r, _ in self.first["freed"]], [(self.boq_name, _SHEET, 13)])
+        self.assertEqual(frappe.db.get_value("BOQ Node Qty By Area", self._area_child(13), "qty"), 0)
+        self.assertEqual(frappe.db.get_value("BOQ Node Qty By Area", self._area_child(12), "qty"), 10)
+        review = frappe.db.get_value("BoQ Review Row", self._review_row(13), "qty_by_area")
+        self.assertEqual(frappe.parse_json(review), {fx.AREA: 0})
+
+    def test_the_mark_is_cleared_on_the_node_and_the_review_row(self):
+        nodes = self._nodes()
+        self.assertEqual({r: n.merged_into_row for r, n in nodes.items() if n.merged_into_row}, _MERGED)
+        self.assertEqual(frappe.db.get_value("BoQ Review Row", self._review_row(13), "merged_into_row"), 0)
+        review = frappe.get_all("BoQ Review Row", filters={"boq": self.boq_name, "sheet_name": _SHEET,
+                                                           "merged_into_row": [">", 0]},
+                                fields=["source_row_number", "merged_into_row"])
+        self.assertEqual({r.source_row_number: r.merged_into_row for r in review}, _MERGED)
+
+    def test_every_figure_stays(self):
+        figures = ("qty", "combined_rate", "total_amount")
+        self.assertEqual({r: tuple(n[f] for f in figures) for r, n in self._nodes().items()},
+                         {r: tuple(n[f] for f in figures) for r, n in self.nodes_before.items()})
+        self.assertEqual(tuple(self._nodes()[13][f] for f in figures), (4, 1200, 4800))
+
+    def test_each_cleared_mark_is_logged(self):
+        self.assertEqual(sorted((b, s, r) for b, s, r, _ in self.summary["unmarked"]),
+                         [(self.boq_name, _SHEET, 13), (self.boq_name, _SHEET, 13)])
+        self.assertIn("unmarked", self.printed)
+        self.assertEqual((self.summary["marked"], self.summary["freed"]), ([], []))
+
+
+class TestTheReviewRowPerAreaShapes(FrappeTestCase):
+    """The review row's per-area JSON, read and zeroed the way the commit explodes it into node children: a nested
+    rate or amount keeps its other kinds, a flat one is a combined rate or a total (#1773 review)."""
+
+    ROW = {
+        "qty_total": 2, "rate_supply": 0, "rate_install": 0, "rate_combined": 0,
+        "amount_supply": 0, "amount_install": 0, "amount_total": 0,
+        "qty_by_area": json.dumps({"A": 2, "B": 1}),
+        "rate_by_area": json.dumps({"A": {"supply_rate": 10, "install_rate": 3}, "B": 7}),
+        "amount_by_area": json.dumps({"A": {"supply": 20, "install": 6, "total": 26}, "B": 7}),
+    }
+
+    def test_each_shape_is_read_as_the_commit_reads_it(self):
+        figures = merged_rows_job._review_figures(self.ROW)
+        self.assertEqual(
+            {k: v for k, v in figures.items() if k[0] is not None},
+            {("A", "qty"): 2, ("B", "qty"): 1, ("A", "supply_rate"): 10, ("A", "install_rate"): 3,
+             ("B", "combined_rate"): 7, ("A", "supply_amount"): 20, ("A", "install_amount"): 6,
+             ("A", "total_amount"): 26, ("B", "total_amount"): 7},
+        )
+
+    def test_zeroing_keeps_every_figure_not_named(self):
+        updates = merged_rows_job._zeroed_review_copies(
+            self.ROW, [(None, "qty"), ("A", "supply_rate"), ("B", "combined_rate"), ("A", "total_amount"),
+                       ("B", "total_amount"), ("B", "qty")])
+        self.assertEqual(updates["qty_total"], 0)
+        self.assertEqual(json.loads(updates["qty_by_area"]), {"A": 2, "B": 0})
+        self.assertEqual(json.loads(updates["rate_by_area"]), {"A": {"supply_rate": 0, "install_rate": 3}, "B": 0})
+        self.assertEqual(json.loads(updates["amount_by_area"]),
+                         {"A": {"supply": 20, "install": 6, "total": 0}, "B": 0})

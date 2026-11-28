@@ -24,7 +24,7 @@ from nirmaan_stack.services.boq_parser.classifier import (
     classify_row,
     populate_preamble_candidate_scores,
 )
-from nirmaan_stack.services.boq_parser.config import MappingConfig, SheetConfig
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES, MappingConfig, SheetConfig
 from nirmaan_stack.services.boq_parser.hierarchy import (
     ResolvedRow,
     _apply_priced_preamble_with_children_review_flag_post_pass,
@@ -38,17 +38,6 @@ from nirmaan_stack.services.boq_parser.reader import BoqReader, first_data_row
 # in these columns should be formatted as the author saw them on screen (Bug 17).
 TEXT_ROLE_ROLES: frozenset[str] = frozenset({
     "sl_no", "description", "unit", "make_model", "append_to_notes"
-})
-
-# Column roles a vertical merge over which makes a merged row (spec #1773): unit, qty (single or
-# per area), rate (combined, supply, install or per area) and amount (total, supply, install or
-# per area). Every other role -- sl_no, description and the notes family -- is not one.
-MERGE_ROLE_ROLES: frozenset[str] = frozenset({
-    "unit", "qty", "qty_total",
-    "rate_supply", "rate_install", "rate_combined",
-    "amount_supply", "amount_install", "amount_total",
-    "rate_supply_by_area", "rate_install_by_area", "rate_combined_by_area",
-    "amount_supply_by_area", "amount_install_by_area", "amount_total_by_area",
 })
 
 
@@ -258,8 +247,8 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
 
         # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
         # (from the first data row on), so header-row merges keep propagating for area detection.
-        merge_role_columns = {
-            col for col, cr in sheet_config.column_role_map.items()
+        merge_roles = {
+            col: cr.role for col, cr in sheet_config.column_role_map.items()
             if cr.role in MERGE_ROLE_ROLES
         }
         data_start = first_data_row(header_row, sheet_config.skip_top_rows_after_header)
@@ -268,8 +257,8 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             rr for rr in reader.iter_rows(
                 sheet_name,
                 text_role_columns=text_role_columns,
-                merge_role_columns=merge_role_columns,
-                first_data_row=data_start,
+                merge_roles=merge_roles,
+                data_start=data_start,
             )
             if rr.row_number not in skip_rows
             and (header_row is None or rr.row_number >= header_row)

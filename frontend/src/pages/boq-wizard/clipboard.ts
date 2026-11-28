@@ -2,8 +2,9 @@
  * clipboard.ts -- PURE leaf helpers for the pricing-grid in-grid clipboard (BoQ Phase 5,
  * Slice A: copy / cut / paste / fill-down).
  *
- * This module is a PURE LEAF (mirrors reconcile.ts): it imports ONLY types (erased at
- * compile, so there is no runtime cycle even though PricingGrid imports these values back).
+ * This module is a PURE LEAF (mirrors reconcile.ts): it imports types, and the merged-row rule
+ * from the leaf mergedRows.ts, so there is no runtime cycle even though PricingGrid imports these
+ * values back.
  * It holds the geometry + classification logic that decides WHAT a clipboard gesture does;
  * the React orchestration (reading cell values, firing the batch write) lives in PricingGrid.
  *
@@ -20,6 +21,7 @@ import type {
   RateCellSaveArgs,
   RemarkSaveArgs,
 } from "./boqTypes";
+import { isMergedRow } from "./mergedRows";
 
 // ── Kinds ────────────────────────────────────────────────────────────────────────
 /** The copyable cell kinds. A clipboard cell is always one of these (or a SKIP hole).
@@ -41,6 +43,15 @@ export interface ClipboardBlock {
   rows: number;
   cols: number;
   cells: ClipCell[][];
+}
+
+/**
+ * Can a copy or fill-down read the cells of this row? Not a merged row (spec #1773): its stored
+ * rate, BCS cost and remark are dormant values the editor hides, so a gesture never spreads them.
+ * Its cells are SKIP holes, like an amount cell.
+ */
+export function canCopyFrom(row: { merged_into_row?: number | null }): boolean {
+  return !isMergedRow(row);
 }
 
 // ── Selection geometry ──────────────────────────────────────────────────────────────

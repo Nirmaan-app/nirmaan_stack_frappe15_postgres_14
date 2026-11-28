@@ -145,6 +145,7 @@ import {
 } from "./reconcile";
 import {
   classifyPasteTarget,
+  canCopyFrom,
   foldBcsWrites,
   rectDims,
   rowSelectionRange,
@@ -3677,9 +3678,10 @@ const PricingGridRow = memo(function PricingGridRow({
           );
         }
 
-        // ── Spec #1773: a merged row's quantity, rate and amount cells show BLANK (its figures belong
-        //    to its merge's top row). Reached only read-only: isRateEditableRow refused the rate above. ──
-        if (isBlankMergedFigure(row, d)) {
+        // ── Spec #1773: a merged row's rate and amount cells, and a quantity cell its merge covers, show
+        //    BLANK (it is priced on its merge's top row); its own quantity shows read-only (Q2). Reached
+        //    only read-only: isRateEditableRow refused the rate above. ──
+        if (isBlankMergedFigure(row, d, resolveDescriptorValue(row, d))) {
           return (
             <td
               key={d.col}
@@ -4769,10 +4771,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     );
   };
   // Read one cell's copyable value (the optimistic draft when present, else the saved value). Returns
-  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range).
+  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range, any cell of a
+  // merged row).
   const readCellForCopy = (rArr: number, c: number): ClipCell => {
     const row = rows[rArr];
-    if (!row) return null;
+    if (!row || !canCopyFrom(row)) return null;
     if (c === remarksColIndex) return { kind: "remark", value: row.remark ?? "" };
     const b = bcsAt(c);
     if (b) {
@@ -5059,10 +5062,15 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     for (let i = 0; i < block.rows; i++) {
       for (let j = 0; j < block.cols; j++) {
         const cell = block.cells[i][j];
-        if (!cell) continue;
         const r = rect.top + i;
         const c = rect.left + j;
         const row = rows[r];
+        if (!cell) {
+          // A merged row's input cells read as holes (canCopyFrom), but a cut there is a refused
+          // write, so it is counted as skipped, not passed over like an amount cell.
+          if (row && isMergedRow(row) && cellKindAt(c) !== "other") skips.push({ r, c });
+          continue;
+        }
         if (!row) continue;
         if (cell.kind === "remark") {
           if (isMergedRow(row)) {

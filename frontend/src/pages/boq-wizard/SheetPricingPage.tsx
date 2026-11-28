@@ -214,7 +214,7 @@ import { RateHelperPanel, type UseMeta } from "./rate-helper/RateHelperPanel";
 import { buildHelperList, makePreviouslyPricedHelper, type MatchRunData } from "./rate-helper/rateHelperRegistry";
 import type { MatchDetail, PreviousMatch } from "./rate-helper/rateHelperTypes";
 import { canOpenBoqHub } from "./boqAccess";
-import { mergedRowInputLockText } from "./mergedRows";
+import { dropMergedRowEntries, withoutDormantValues } from "./mergedRows";
 import {
   buildExtractionByRow,
   rowUsesPreRunHelper,
@@ -1875,7 +1875,8 @@ const SheetPricingPage = () => {
   const rows = useMemo(
     () => {
       const prior = rowsSourceSigRef.current === rowsSourceSig ? prevRowsRef.current : [];
-      return mergeRowsPreservingIdentity(prior, rawRows);
+      // A merged row's remark and colours are dormant (#1773 review): the editor shows neither.
+      return mergeRowsPreservingIdentity(prior, rawRows.map(withoutDormantValues));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rawRows, rowsSourceSig],
@@ -1884,6 +1885,13 @@ const SheetPricingPage = () => {
     prevRowsRef.current = rows;
     rowsSourceSigRef.current = rowsSourceSig;
   }, [rows, rowsSourceSig]);
+  // The categories the editor SHOWS and filters by: a merged row's category is dormant (#1773
+  // review). The blank count and the category gate keep their own reads (merged rows already
+  // never need a category there).
+  const shownCategoriesByExcelRow = useMemo(
+    () => dropMergedRowEntries(activeCategoriesByExcelRow, rows),
+    [activeCategoriesByExcelRow, rows],
+  );
   const columnDescriptors = activeMessage?.column_descriptors ?? [];
   const columnFormulas = activeMessage?.column_formulas ?? []; // F3: per-column amount formulas
   const dismissals = activeMessage?.dismissals ?? []; // 4b-ACKNOWLEDGE: current dismissals
@@ -2272,8 +2280,9 @@ const SheetPricingPage = () => {
     const m = new Map<number, BcsRowRate>();
     if (!bcsRatesLoad.isUsable) return m;
     for (const r of bcsRatesData?.message?.rows ?? []) m.set(r.excel_row, r);
-    return m;
-  }, [bcsRatesData, bcsRatesLoad]);
+    // A merged row's stored cost is dormant (#1773 review): its box shows blank and nothing counts it.
+    return dropMergedRowEntries(m, rows);
+  }, [bcsRatesData, bcsRatesLoad, rows]);
   // ── BCS-S5: the Summary panel's cost axis ─────────────────────────────────────
   // The SAME four inputs the grid's cost block reads, handed to the rollup so the panel can show
   // BCS Total Amount / Tendered Total Amount / % Margin per BoQ SECTION.
@@ -3414,7 +3423,7 @@ const SheetPricingPage = () => {
     const ids = new Set<string>();
     let anyBlank = false;
     for (const r of rows) {
-      const cat = activeCategoriesByExcelRow.get(r.source_row_number);
+      const cat = shownCategoriesByExcelRow.get(r.source_row_number);
       if (isMasterSetBlank(r, cat)) { anyBlank = true; continue; }
       const id = cat?.effective_category_id ?? "";
       if (id) ids.add(id);
@@ -3423,7 +3432,7 @@ const SheetPricingPage = () => {
       .map((id) => ({ id, label: labelFor(id, categoryLabelById) }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return anyBlank ? [{ id: BLANKS_FILTER_ID, label: BLANKS_FILTER_LABEL }, ...out] : out;
-  }, [rows, activeCategoriesByExcelRow, categoryLabelById]);
+  }, [rows, shownCategoriesByExcelRow, categoryLabelById]);
 
   // U1 -- the Category axis. "(Blanks)" is NOT a new blank test: it is the SHARED isMasterSetBlank
   // predicate (the same one behind the server gate, the amber cell fill, the Check-Category filter
@@ -3432,7 +3441,7 @@ const SheetPricingPage = () => {
   // "blank") belongs to no bucket and is excluded while the filter is active, by construction.
   const passesCategoryFilter = (r: PricedRow) => {
     if (categoryFilter.size === 0) return true;
-    const cat = activeCategoriesByExcelRow.get(r.source_row_number);
+    const cat = shownCategoriesByExcelRow.get(r.source_row_number);
     if (isMasterSetBlank(r, cat)) return categoryFilter.has(BLANKS_FILTER_ID);
     const id = cat?.effective_category_id ?? "";
     return id !== "" && categoryFilter.has(id);
@@ -3446,7 +3455,7 @@ const SheetPricingPage = () => {
     // rows the old isNeedsReviewCategory missed). VIEW-ONLY -- never touches counts / Summary / feed.
     // WBC-S8: reads the DISPLAYED version's map, the SAME one the grid's amber fill now reads --
     // the filter and the fill must never disagree about which version they are describing.
-    (!showNeedsReview || isMasterSetBlank(r, activeCategoriesByExcelRow.get(r.source_row_number))) &&
+    (!showNeedsReview || isMasterSetBlank(r, shownCategoriesByExcelRow.get(r.source_row_number))) &&
     // BCS-S13: the % Margin range is ONE MORE TERM of this predicate, which is the whole point of
     // where it lives -- it ANDs with the others for free ("unpriced AND margin under 10%"), it
     // rides the same single `treeDisplayRows` pass, it composes with collapse, and search inherits
@@ -3513,7 +3522,7 @@ const SheetPricingPage = () => {
       // BCS-S13: the matched set is replaced wholesale on each Apply, so identity IS the change
       // signal -- exactly like `activeCategoriesByExcelRow` above.
       marginRangeSet,
-      activeCategoriesByExcelRow,
+      shownCategoriesByExcelRow,
       columnDescriptors,
       collapsed,
       byRowIndex,
@@ -3691,13 +3700,6 @@ const SheetPricingPage = () => {
   // computes simply isn't in allReviewEntries -- so this counts only LIVE dismissed entries).
   const dismissedCount = allReviewEntries.length - activeReviewEntries.length;
   const reviewEntries = showDismissed ? allReviewEntries : activeReviewEntries;
-  // #1781: a merged row takes no Looks OK (nor Restore); the strip says why instead. Keyed by
-  // Excel row, holding the lock text, for the rows that are merged.
-  const mergedLockByExcelRow = new Map<number, string>();
-  for (const r of rows) {
-    const lock = mergedRowInputLockText(r);
-    if (lock) mergedLockByExcelRow.set(r.source_row_number, lock);
-  }
 
   // Slice 3c: the save-status chip state (pure derive) + force-save flush.
   const saveStatus = deriveSaveStatus({
@@ -5180,7 +5182,6 @@ const SheetPricingPage = () => {
               {reviewEntries.map((e) => {
                 const meta = REVIEW_ENTRY_META[e.kind];
                 const entryDismissed = isEntryDismissed(e, dismissedSet);
-                const mergedLock = mergedLockByExcelRow.get(e.excelRow);
                 return (
                   <li key={`${e.kind}:${e.excelRow}`} className="flex items-stretch">
                     <button
@@ -5216,18 +5217,7 @@ const SheetPricingPage = () => {
                         for a "divergence" entry -- a divergence is resolved by the in-grid
                         chooser (keep/take), NOT by an acknowledge dismiss (its kind is not a
                         dismissal token; the backend would reject it). */}
-                    {!locked && e.kind !== "divergence" && mergedLock && (
-                      <div className="flex shrink-0 items-center pr-2">
-                        <span
-                          className="px-2 text-xs text-muted-foreground"
-                          title={mergedLock}
-                          data-testid="review-entry-merged"
-                        >
-                          Merged row
-                        </span>
-                      </div>
-                    )}
-                    {!locked && e.kind !== "divergence" && !mergedLock && (
+                    {!locked && e.kind !== "divergence" && (
                       <div className="flex shrink-0 items-center pr-2">
                         {entryDismissed ? (
                           <Button
@@ -5451,7 +5441,7 @@ const SheetPricingPage = () => {
             // WBC-S8: the DISPLAY map -- the version being VIEWED, not always the current one.
             // This prop is the Category column, and feeding it the live map was the reported
             // defect: an older version rendered the CURRENT version's verdicts against its rows.
-            categoriesByExcelRow={activeCategoriesByExcelRow}
+            categoriesByExcelRow={shownCategoriesByExcelRow}
             // CL-6: sheet-has-run gate (= at least one category record exists) -- makes eligible
             // BLANK cells clickable + drives the amber "needs a category" fill. Same size>0 truth
             // that gates the Check-Category filter button below. Reads the DISPLAYED version, so

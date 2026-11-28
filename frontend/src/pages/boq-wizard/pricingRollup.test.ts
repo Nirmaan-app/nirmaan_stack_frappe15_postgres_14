@@ -686,6 +686,21 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
     expect(pct).not.toBeCloseTo(92, 0); // their sum
   });
 
+  it("a MERGED row's stored cost is dormant: the Summary's cost side skips it (#1773 review)", () => {
+    // Row 13 is merged into row 12 but kept a Qty of its own; its cost was stored before it was
+    // known to be merged.
+    const rows = [
+      ...skewedRows(),
+      prow({ row_index: 3, source_row_number: 13, effective_parent_index: 0, effective_classification: "note", description: "merged", node_type: "Other", qty_total: 1, merged_into_row: 12 }),
+    ];
+    const res = rollupByParent(
+      rows, BCS_CDS, [], [],
+      bcsInput([{ excel_row: 11, combined_rate: 1 }, { excel_row: 13, combined_rate: 500 }]),
+    );
+    expect(res.bcs!.byRowIndex.get(0)!.cost).toBe(1);
+    expect(res.bcs!.grand.cost).toBe(1);
+  });
+
   it("B3 THE CONSISTENCY RULE: tendered IS the node's own rolled amount total, to the last unit", () => {
     const rows = skewedRows();
     const res = rollupByParent(rows, BCS_CDS, [], [], bcsInput([{ excel_row: 11, combined_rate: 1 }]));

@@ -118,6 +118,7 @@ revision = frappe.db.get_value("BOQs", {"boq_name": REVISION}, "name")
 if not revision:
     original = new_boq(ORIGINAL)
     for name in frappe.get_all("BOQ Nodes", filters={"boq": original, "merged_into_row": [">", 0]}, pluck="name"):
+        # Raw write, no BOQ Nodes hooks: a walk seed unmarking its own fixture's original; nothing derives from the mark.
         frappe.db.set_value("BOQ Nodes", name, "merged_into_row", 0, update_modified=False)
     seed_records(original, 1)
     revision = new_boq(REVISION, origin="revision", source_boq=original)

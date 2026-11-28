@@ -1,9 +1,17 @@
 # BoQ merged rows: the review screen, the pricing editor and the Category column
 
-When a client's BoQ merges a Unit, Qty, Rate or Amount cell down over several rows, each row below the merge's top
-is a merged row (#1774). The parse stores the top's Excel row on it (`merged_into_row`), and the review screen shows
-a grey `Merged into row N` pill at the start of its Description cell and its quantity blank. The top row keeps its
-own quantity, rate and amount.
+When a client's BoQ merges a Unit, Qty, Rate or Amount cell down over several rows, each row below the merge's top is
+a merged row (#1774; under a merge over no Rate or Amount cell, a row with its own Qty or Rate is not, owner
+2026-11-28): the review screen shows it as a Note under its top row with a `Merged into row N` pill and a
+blank quantity, or its own quantity, read-only, from a cell the merge does not cover (#1788; Q2), and the pricing
+editor locks it by every path, rate, BCS cost, remark, colour, category, Looks
+OK and document-vs-formula choice alike (#1775, #1780, #1781), and shows none of the values stored on it before it was
+known to be merged (#1773 review), as does the read-only sheet viewer; the carries land nothing on it (#1783), and the downloads leave its stored values
+out and say how many.
+
+## Sub-features
+
+What each part proves, and where the server side is proven instead of here:
 
 A merged row is a Note under its merge's top row (#1788), whatever its own cells hold. On the review screen it has
 no expand caret (the cell stays, empty), so its detail panel cannot be opened and its type and parent cannot be
@@ -25,18 +33,26 @@ refusal of a category saved on it, the classify run's `merged` skip reason and t
 `api/boq/wizard/test_merged_rows_category.py`, not by this walk.
 
 Nothing else is entered on a merged row either (#1781): no BCS Cost box (hover text `Merged with row N in the client's
-file. Make changes on row N.`), no remark editor (a remark stored before #1781 shows as plain text), no colour picker
-(cell or whole row), no document-vs-formula chooser, and in the review list `Merged row` (same hover text) in place of
-Looks OK and Restore. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
+file. Make changes on row N.`), no remark editor, no colour picker
+(cell or whole row), no document-vs-formula chooser, and no entry in the review list. A paste, cut or fill onto one is skipped and counted `on merged rows`. BCS cost on every other
 row, a qty-less Preamble included, is unchanged. The server refuses all five saves on a merged row, naming its top
 row (`TestMergedRowInputsRefused` in the same test module).
 
-## Sub-features
+Dormant values (#1773 review): a remark, colour, BCS cost or category stored on a merged row before it was known to be merged stays in the DB but shows nowhere in the pricing editor, the Summary panel's cost side skips it, and a merged row has no review-list entry (it gets no flag, and its remark is hidden). Both priced downloads leave its remark and colour out and their result notes say per sheet how many values (and BCS costs) on merged rows were left out; that is proven by `api/boq/wizard/test_export_merged_rows.py` and vitest, not by this walk (see Gotchas).
+
+Copy-forward and the revision carry land nothing on a merged row of the version they write to: no rate, BCS cost,
+category, remark, colour or dismissal. Each such skip is reported under the merged-row reason.
 
 - `merged-pill` each merged row's Description cell starts with `Merged into row N`; its hover text says its figures
   belong to row N. A top row or any other row has no pill. The review screen and the pricing editor share it.
 - `merged-qty-blank` on the review screen, a merged row's quantity cell (Total Quantity, or a per-area Quantity) is
   blank, not 0. The top row shows its real quantity.
+- `merged-own-qty` (owner decision Q2) on the `Merged rows own qty walk` BoQ, Rate and Amount are merged down rows 6-8
+  and each row has its own Qty: merged rows 7 and 8 show 3 and 2 on the review screen and in the pricing editor,
+  read-only (no box), with Rate and Amount blank and no rate box; top row 6 shows 4. The DB's nodes agree. On the review
+  screen rows 7 and 8 raise no flag (no `Check type`, no "rows to check" box): a merged row gets no review flag.
+- `viewer-dormant-hidden` (#1773 review Q9) the read-only sheet viewer (a click on the BoQ's row on a Won project's
+  BoQ tab) shows none of merged row 8's dormant remark, BCS cost, category or colour; top row 7's yellow shows.
 - `merged-db` the BoQ Review Rows and the committed BOQ Nodes hold the same `merged_into_row` (0 = not merged).
 - `merged-note` on the review screen rows 8, 10, 11 and 16 are a Note with parent `↑ N` (their top row) and no
   expand caret; rows 5-7, 9, 12-15 and 17 keep their caret, and row 7's opens its detail panel. The DB's Review Rows
@@ -61,20 +77,29 @@ row (`TestMergedRowInputsRefused` in the same test module).
   (`Wrote 0 cells; skipped 1 on merged rows.`). The right-click menu's Cut is disabled on row 8's cost cell (enabled
   on row 7's), and Ctrl+X there says `Cut 0 cells; skipped 1 (not writable).`. The DB holds no BoQ Row BCS Rate on a
   merged row.
-- `inputs-remark` a merged row has no remark editor; row 8's old note shows as plain text. Row 7 takes a remark through
+- `inputs-remark` a merged row has no remark editor. Row 7 takes a remark through
   its editor; pasting it onto row 8 writes nothing, the menu's Cut is disabled on row 8's remark, and row 8's stored
   remark is unchanged.
 - `inputs-colour` hovering a top row's Amount cell shows the colour picker; a merged row's never does. The whole-row
   apply lives inside that picker, so it is gone with it.
 - `inputs-choice` row 14 (Rate and Amount merged across one row, so not a merged row) shows the document-vs-formula
   chooser in its Amount cell; a merged row's Amount cell has none.
-- `inputs-review-list` row 8's review entry shows `Merged row` with the hover text and no Looks OK; row 7's keeps
-  Looks OK. The DB holds no colour, dismissal or choice on a merged row.
+- `inputs-review-list` merged row 8 has no entry in the review list; row 7's keeps Looks OK. The DB holds no
+  dismissal or choice on a merged row, and no colour or cost beyond the seeded dormant ones.
+- `dormant-hidden` merged row 8's seeded remark, BCS cost, Amount colour and category show nowhere (blank cells, no colour
+  border), while top row 7's yellow border and category show. The DB keeps the seeded records.
+- `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the reason `Merged into row N in the
+  current version -- not copied.` (N its top row: row 11's is 9), and a layer
+  that had a record on a merged row notes its merged-row skips.
+- `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
+  list labels each one `Merged into row N`, and the layers note their merged-row skips.
 
 ## How to get to it (user POV)
 
 As an Estimates Executive: sidebar `Projects` -> search the project -> its `BoQ` tab -> `Edit BoQ` on the BoQ ->
 the sheet's `Review` button (review screen), or the hub's `Tendering` button (pricing editor, committed BoQs only).
+
+The carries: the committed copy-forward BoQ's `Tendering` -> the Version picker -> Version 1 -> `Copy rates forward`, and the revision BoQ's `Tendering` -> `Carry rates from original`. The downloads: the hub's `Export` -> `Download priced tender`, or `Download priced tender with BCS` (admin and estimation only).
 
 ## Driving it with drive.py
 
@@ -83,9 +108,11 @@ Seed once: `devenv.sh script <task> BIN/boq_merged_rows_seed.py` makes the parse
 formula and categories, so the top rows can be priced), and `devenv.sh script <task>
 BIN/boq_merged_rows_category_seed.py` the committed BoQ `Merged rows category walk` (merged rows 8 and 10 retyped to a
 Line Item and a Preamble, every other item row categorised), all from the shared fixture workbook
-(`services/boq_parser/tests/fixtures/synthetic_merged_items.xlsx`). Each prints `BOQ` and `PROJECT`.
+(`services/boq_parser/tests/fixtures/synthetic_merged_items.xlsx`), and `devenv.sh script <task>
+BIN/boq_merged_rows_own_qty_seed.py` the committed BoQ `Merged rows own qty walk` (its own made-up workbook, written to
+the site's private files). Each prints `BOQ` and `PROJECT`.
 Then `BIN/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> --boq <review BOQ> --pricing-boq
-<pricing BOQ> --category-boq <category BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a
+<pricing BOQ> --category-boq <category BOQ> --own-qty-boq <own qty BOQ> --project "<PROJECT>"`. On the review screen it asserts the pill and a
 blank Total and Block A quantity on rows 8, 10, 11 and 16, and the tops' quantities (7: 1, 9: 3, 15: 6). In the
 pricing editor it asserts the lock, hover text, tint, pill, blank figures and no rate box on those rows and no lock,
 tint or pill on every other row from 5 to 17 (each item row with a rate box), then `Price any row` and the refused
@@ -95,7 +122,14 @@ onto row 8, and the review list. The pricing seed turns BCS on and stores row 8'
 screen can no longer save one there). On the category BoQ it asserts `category-locked` on rows 8 and 10 and a
 picker on row 7. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merged_rows_pricing_db.py`
 (`db-pricing.txt`, which also lists the current BCS, remark, colour, dismissal and choice records) and
-`BIN/boq_merged_rows_category_db.py` (`db-category.txt`). It exits 1 on a miss.
+`BIN/boq_merged_rows_category_db.py` (`db-category.txt`). Then `merged-own-qty` (the own-qty seed's `NODES` line,
+`db-own-qty.txt`) and `viewer-dormant-hidden`: on a project not yet Won the row click opens the hub, and the walk
+prints `NOT WALKED viewer`. It exits 1 on a miss.
+
+Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
+Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens
+each dialog through `Tendering` (copy-forward: the Version picker, then Version 1, then `Copy rates forward`; revision:
+`Carry rates from original`) and applies nothing. The writes are proven by `api/boq/wizard/test_merged_rows_carry.py`.
 
 ## Gotchas
 
@@ -113,28 +147,16 @@ picker on row 7. DB reads: `BIN/boq_merged_rows_db.py` (`db.txt`), `BIN/boq_merg
 - Not walked, with the reason:
   - Undo/redo onto a merged row: no write ever lands on one, so no history entry points at one. The replay gate
     (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest.
-  - Restore on a merged row's review entry: Restore shows only on a dismissed entry, and a merged row can no longer
-    be dismissed. The same branch that withholds Looks OK withholds it.
+  - Looks OK and Restore on a merged row: a merged row has no review-list entry (no flag, and its remark
+    is hidden), so neither shows. `priceability.test.ts` proves it gets no flag or divergence entry.
   - The server refusals: the screen never lets a save reach them; `TestMergedRowInputsRefused` proves them.
+  - The downloads' result-note lines (`HVAC BOQ: 2 values on merged rows were left out.`): a priced download
+    fetches the client's workbook from S3, and a seeded BoQ's `source_file_url` is the local fixture, so the
+    export refuses (`Cannot derive S3 key from source_file_url`). The counts are proven by
+    `test_export_merged_rows.py`, the wording by `mergedRows.test.ts` (`mergedRowLeftOutLines`).
 - The clipboard message clears itself after 4 s, and the paste and fill checks expect the same text: the walk closes
   the message before each gesture so a check can never read the previous one.
 - The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
   disabled, so a fixed text would stall a rerun.
 - Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged
   row's read-only cell does not extend the selection.
-
-## The carries (#1783)
-
-Copy-forward and the revision carry land nothing on a merged row of the version they write to: no rate, BCS cost,
-category, remark, colour or dismissal. Each such skip is reported under the merged-row reason.
-
-- `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the reason `Merged into row N in the
-  current version -- not copied.` (N its top row: row 11's is 9), and a layer
-  that had a record on a merged row notes its merged-row skips.
-- `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
-  list labels each one `Merged into row N`, and the layers note their merged-row skips.
-
-Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
-Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens
-each dialog through `Tendering` (copy-forward: the Version picker, then Version 1, then `Copy rates forward`; revision:
-`Carry rates from original`) and applies nothing. The writes are proven by `api/boq/wizard/test_merged_rows_carry.py`.

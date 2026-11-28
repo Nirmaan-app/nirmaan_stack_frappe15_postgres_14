@@ -4,9 +4,10 @@
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_seed.py          # once: prints BOQ and PROJECT
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_pricing_seed.py  # once: prints BOQ (committed)
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_category_seed.py # once: prints BOQ (categorised)
+    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_own_qty_seed.py  # once: prints BOQ (own qty)
     python3 .claude/skills/verify/bin/walk_boq_merged_rows.py --task <task> --user <email> --password <pw> \
         --boq <review BOQ name> --pricing-boq <pricing BOQ name> --category-boq <category BOQ name> \
-        --project "<project_name>"
+        --own-qty-boq <own qty BOQ name> --project "<project_name>"
 
 Review screen: sidebar "Projects" -> search the project -> its BoQ tab -> "Edit BoQ" on "Merged rows walk" -> Review.
 Each merged row of the fixture (8 -> 7, 10 -> 9, 11 -> 9, 16 -> 15) must show "Merged into row N" and a blank
@@ -22,17 +23,30 @@ onto a merged row's rate is refused ("skipped 1 on merged rows"): the cell stays
 any merged row.
 
 The other per-row inputs (#1781): a merged row has no BCS Cost box (its hover text "Merged with row N in the client's
-file. Make changes on row N."), no remark editor (its old note shows as plain text), no colour picker and no
-document-vs-formula chooser, while the Preamble and every item row keep a cost box. Row 7 takes a cost and a remark
-through the screen; pasting each onto row 8, and filling row 7's cost down onto row 8, writes nothing ("skipped 1 on
-merged rows"). The review list shows "Merged row" (with the hover text) in place of Looks OK on row 8's entry, and
-Looks OK on row 7's. The DB then holds no cost, colour, dismissal or choice on a merged row, and row 8's remark is
-still the seeded one.
+file. Make changes on row N."), no remark editor, no colour picker and no document-vs-formula chooser, while the
+Preamble and every item row keep a cost box. Row 7 takes a cost and a remark through the screen; pasting each onto
+row 8, and filling row 7's cost down onto row 8, writes nothing ("skipped 1 on merged rows").
+
+Dormant values (#1773 review): the seed stores a remark, a yellow Amount colour, a BCS cost and a category on merged
+row 8 as plain records. Row 8 shows none of them (blank remark, cost and category cells, no colour border), while
+row 7's yellow border shows; the review list has no entry for row 8 and Looks OK on row 7's. The DB still holds
+exactly the seeded records on merged rows (nothing deleted, nothing added). The downloads' result-note lines are not
+walked: a priced download fetches the client's workbook from S3, and an env's seeded BoQ has only the local fixture
+(see the feature file's Gotchas).
 
 Category column (#1780): "Edit BoQ" on "Merged rows category walk" -> "Tendering". Its merged rows 8 and 10 are a Line
 Item and a Preamble with no category; every other item row has one. No banner says rows still need a category; the
 Category cell of rows 8 and 10 is not amber, and a click on it opens no category picker, while a click on row 7's
 opens one. The DB's category gate and freeze summary count 0 blank rows, and no merged row holds a category.
+
+A merged row's own Qty (owner decision Q2): "Edit BoQ" on "Merged rows own qty walk" -> Review, then -> "Tendering".
+Rate and Amount are merged down rows 6-8, each row with its own Qty. Merged rows 7 and 8 show their own Qty (3 and 2)
+on the review screen and in the pricing editor, read-only (no box), with Rate and Amount blank; top row 6 shows 4.
+On the review screen rows 7 and 8 raise no flag (their Check cells are empty, no "rows to check" box; owner, 2026-11-28).
+
+The read-only sheet viewer (#1773 review Q9): a click on the "Merged rows pricing walk" row of the project's BoQ tab
+opens it when the project is Won; merged row 8 shows none of its dormant remark, colour, cost or category there. On a
+project not yet Won the click opens the hub instead, and the step is reported as not walked.
 
 DB reads are saved beside the screenshots (db.txt, db-pricing.txt, db-category.txt). Exits 1 on any miss.
 """
@@ -50,12 +64,19 @@ from drive import save, session, sidebar
 MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
 TOP_QTY = {7: "1", 9: "3", 15: "6"}
 PRICING_BOQ_TITLE = "Merged rows pricing walk"
+OWN_QTY_BOQ_TITLE = "Merged rows own qty walk"
+# The own-qty seed's merged rows -> (top row, their own Qty), and the top row's Qty.
+OWN_QTY = {7: (6, "3"), 8: (6, "2")}
+OWN_QTY_TOP = (6, "4")
 CATEGORY_BOQ_TITLE = "Merged rows category walk"
 # The category seed retypes these merged rows to item types (the parser makes every merged row of the fixture a note).
 CATEGORY_MERGED_ITEMS = {8: "Line Item", 10: "Preamble"}
 # The paste / fill summary for one cell skipped on a merged row (#1781), and the seed's pre-#1781 note on row 8.
 MERGED_SKIP_MSG = "Wrote 0 cells; skipped 1 on merged rows."
 OLD_NOTE = "Old note from before the merge rule"
+# The pricing seed's other dormant records on merged row 8 (#1773 review), and the colour class it must not show.
+DORMANT_BCS, DORMANT_COLOR = [[8, 777.0]], [[8, "F", "yellow"]]
+YELLOW = "border-l-yellow-400"
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 
 ap = argparse.ArgumentParser()
@@ -65,6 +86,7 @@ ap.add_argument("--password", required=True)
 ap.add_argument("--boq", required=True)
 ap.add_argument("--pricing-boq", required=True)
 ap.add_argument("--category-boq", required=True)
+ap.add_argument("--own-qty-boq", required=True)
 ap.add_argument("--project", required=True)
 a = ap.parse_args()
 
@@ -340,9 +362,19 @@ with session(a.task, a.user, a.password) as (page, out):
         elif row_no == 5 or row_no in item_rows:
             check(cost_boxes == 1, f"bcs: row {row_no} (not merged) keeps its BCS Cost box")
             check(remark_buttons == 1, f"remark: row {row_no} (not merged) keeps its remark editor")
-    row8 = cells_of(8)
-    old_note = row8[remark_ix].inner_text().strip() if row8 else None
-    check(old_note == OLD_NOTE, f"remark: merged row 8 shows its old note as plain text (got {old_note!r})")
+    # Dormant values (#1773 review): row 8's seeded remark, cost, colour and category do not show.
+    row7, row8 = cells_of(7), cells_of(8)
+    cat_ix = grid.col("Category")
+    if row8:
+        check(row8[remark_ix].inner_text().strip() == "", "dormant: merged row 8 shows no remark")
+        check(row8[bcs_ix].inner_text().strip() == "", "dormant: merged row 8's BCS Cost cell is blank")
+        check(YELLOW not in (row8[amount_ix].get_attribute("class") or ""),
+              "dormant: merged row 8's Amount cell shows no colour")
+        check(row8[cat_ix].inner_text().strip() == "", "dormant: merged row 8 shows no category")
+    if row7:
+        check(YELLOW in (row7[amount_ix].get_attribute("class") or ""), "dormant: top row 7's yellow colour shows")
+        check(row7[cat_ix].inner_text().strip() != "", "dormant: top row 7 shows its category")
+    save(page, out, "12b-dormant-hidden")
     # The chooser's positive control: row 14 (Rate and Amount merged ACROSS, so not a merged row) has a document
     # figure that differs from the formula's, so its Amount cell carries the chooser.
     row14 = cells_of(14)
@@ -425,18 +457,12 @@ with session(a.task, a.user, a.password) as (page, out):
     check(gesture_said(MERGED_SKIP_MSG), f"remark: pasting row 7's remark onto row 8 says {MERGED_SKIP_MSG!r}")
     save(page, out, "17-remark-paste-refused")
 
-    # The review list: row 8's entry says "Merged row" in place of Looks OK; row 7's keeps Looks OK.
+    # The review list: no entry for merged row 8 (its remark is dormant, and it gets no flag); row 7's keeps Looks OK.
     page.get_by_role("button", name=re.compile(r"^Review \(\d+\)")).first.click()
     entry7 = page.get_by_role("listitem").filter(has_text="Row 7").filter(has_text=NOTE).first
-    entry8 = page.get_by_role("listitem").filter(has_text="Row 8").first
-    entry8.wait_for(timeout=10_000)
-    label = entry8.get_by_test_id("review-entry-merged")
-    check(label.count() == 1 and label.inner_text().strip() == "Merged row",
-          "review list: row 8's entry shows 'Merged row'")
-    check(label.count() == 1 and label.get_attribute("title") == input_lock_text(7),
-          f"review list: row 8's 'Merged row' hover text is {input_lock_text(7)!r}")
-    check(entry8.get_by_role("button", name=re.compile("Looks OK")).count() == 0,
-          "review list: row 8's entry has no Looks OK")
+    entry7.wait_for(timeout=10_000)
+    check(page.get_by_role("listitem").filter(has_text=re.compile(r"^Row 8\b")).count() == 0,
+          "review list: merged row 8 has no entry")
     check(entry7.get_by_role("button", name=re.compile("Looks OK")).count() == 1,
           "review list: row 7's entry keeps Looks OK")
     save(page, out, "18-review-list")
@@ -445,11 +471,12 @@ with session(a.task, a.user, a.password) as (page, out):
     (out / "db-pricing.txt").write_text(db)
     on_merged = {label: [r for r in json_line(db, label) if r[0] in MERGED]
                  for label in ("BCS", "COLORS", "DISMISSALS", "CHOICES")}
-    check(all(v == [] for v in on_merged.values()),
-          f"DB holds no BCS cost, colour, dismissal or choice on a merged row (got {on_merged})")
+    want = {"BCS": DORMANT_BCS, "COLORS": DORMANT_COLOR, "DISMISSALS": [], "CHOICES": []}
+    check(on_merged == want,
+          f"DB holds only the seeded dormant cost and colour on a merged row, kept (got {on_merged})")
     remarks = {r[0]: r[1] for r in json_line(db, "REMARKS")}
     check(remarks.get(8) == OLD_NOTE and not any(r in remarks for r in (10, 11, 16)),
-          f"DB: merged row 8 keeps only its seeded remark and no other merged row has one (got {remarks})")
+          f"DB: merged row 8 keeps its seeded remark (dormant, kept) and no other merged row has one (got {remarks})")
     check(remarks.get(7) == NOTE, f"DB: top row 7's remark is {NOTE!r} (got {remarks.get(7)!r})")
     bcs7 = [r[1] for r in json_line(db, "BCS") if r[0] == 7]
     check(bcs7 == [float(COST)], f"DB: top row 7's BCS cost is {COST} (got {bcs7})")
@@ -464,8 +491,9 @@ with session(a.task, a.user, a.password) as (page, out):
     save(page, out, "11-pricing-768")
     page.set_viewport_size({"width": 390, "height": 844})
     page.wait_for_timeout(800)
-    page.get_by_test_id("review-entry-merged").first.scroll_into_view_if_needed()
+    page.get_by_role("img", name=re.compile("Merged with row 7")).first.scroll_into_view_if_needed()
     save(page, out, "12-pricing-390")
+
 
     # ── Category column (#1780) ──
     page.set_viewport_size({"width": 1920, "height": 1080})
@@ -527,6 +555,106 @@ with session(a.task, a.user, a.password) as (page, out):
     if cell is not None:
         cell.scroll_into_view_if_needed()
     save(page, out, "15-category-390")
+
+    # ── A merged row's own Qty, read-only (owner decision Q2) ──
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    sidebar(page, "Projects")
+    page.get_by_role("textbox", name="Search by Project Name...").fill(a.project)
+    page.get_by_role("link", name=a.project, exact=True).first.click()
+    page.get_by_role("button", name=re.compile(r"^BoQ")).first.click()
+    own_row = page.get_by_role("row").filter(has_text=OWN_QTY_BOQ_TITLE)
+    own_row.first.wait_for(timeout=30_000)
+    own_row.first.get_by_role("button", name="Edit BoQ").click()
+    page.get_by_text("LIGHTING").first.wait_for(timeout=30_000)
+    review_btn = page.get_by_role("button", name=re.compile(r"^Review", re.I))
+    if review_btn.count():
+        review_btn.first.click()
+        page.get_by_text("Merged into row 6").first.wait_for(timeout=30_000)
+        page.wait_for_timeout(800)
+        save(page, out, "19-own-qty-review-desktop")
+        grid = Grid(page, "Total Quantity")
+        r_ix, q_ix = grid.col("Excel Row"), grid.col("Total Quantity")
+        for row_no, (top, qty) in OWN_QTY.items():
+            cells = grid.row(row_no, r_ix)[1]
+            got = cells[q_ix].inner_text().strip() if cells else None
+            check(got == qty, f"own qty (review): merged row {row_no} shows its own Qty {qty} (got {got!r})")
+            check(bool(cells) and cells[q_ix].get_by_role("textbox").count() == 0,
+                  f"own qty (review): merged row {row_no}'s Qty is read-only")
+            # Owner, 2026-11-28: a merged row gets no review flag, though it holds its own unit and qty.
+            got = cells[grid.col("Check")].inner_text().strip() if cells else None
+            check(got == "", f"own qty (review): merged row {row_no} has no flag in its Check cell (got {got!r})")
+        check(page.get_by_text(re.compile(r"\d+ rows? to check")).count() == 0,
+              "own qty (review): no 'rows to check' box (the merged rows raise no flag)")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(800)
+        save(page, out, "19-own-qty-review-390")
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        page.go_back()
+        page.get_by_text("LIGHTING").first.wait_for(timeout=30_000)
+    else:
+        check(False, "own qty (review): the hub offers Review on the committed own-qty BoQ")
+    page.get_by_role("button", name="Tendering").first.click()
+    page.get_by_text("Recessed LED panel 300x1200").first.wait_for(timeout=60_000)
+    page.wait_for_timeout(1500)
+    save(page, out, "20-own-qty-pricing-desktop")
+    grid = Grid(page, "Rate (Combined)")
+    o_ix = grid.col("Excel")
+    q_ix, r_ix, a_ix = grid.col("Total Qua"), grid.col("Rate (Combined)"), grid.col("Amou")
+    for row_no, (top, qty) in [*OWN_QTY.items(), (OWN_QTY_TOP[0], (None, OWN_QTY_TOP[1]))]:
+        cells = grid.row(row_no, o_ix)[1]
+        check(bool(cells), f"own qty (pricing): row {row_no} is on screen")
+        if not cells:
+            continue
+        got = cells[q_ix].inner_text().strip()
+        check(got == qty, f"own qty (pricing): row {row_no} shows Qty {qty} (got {got!r})")
+        check(cells[q_ix].get_by_role("textbox").count() == 0, f"own qty (pricing): row {row_no}'s Qty is read-only")
+        if top:
+            for name, ix in (("Rate", r_ix), ("Amount", a_ix)):
+                got = cells[ix].inner_text().strip()
+                check(got == "", f"own qty (pricing): merged row {row_no} {name} is blank (got {got!r})")
+            check(cells[r_ix].get_by_role("textbox").count() == 0, f"own qty (pricing): merged row {row_no} has no rate box")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(800)
+    page.get_by_role("img", name=re.compile("Merged with row 6")).first.scroll_into_view_if_needed()
+    save(page, out, "20-own-qty-pricing-390")
+    page.set_viewport_size({"width": 1920, "height": 1080})
+    own_db = db_read("boq_merged_rows_own_qty_seed.py", a.own_qty_boq)
+    (out / "db-own-qty.txt").write_text(own_db)
+    nodes = {r[0]: (r[1], r[2]) for r in json_line(own_db, "NODES")}
+    check(nodes.get(7) == (6, 3.0) and nodes.get(8) == (6, 2.0),
+          f"own qty DB: rows 7 and 8 are merged into 6 and keep their own Qty 3 and 2 (got {nodes})")
+
+    # ── The read-only sheet viewer hides a merged row's dormant values (#1773 review Q9) ──
+    sidebar(page, "Projects")
+    page.get_by_role("textbox", name="Search by Project Name...").fill(a.project)
+    page.get_by_role("link", name=a.project, exact=True).first.click()
+    page.get_by_role("button", name=re.compile(r"^BoQ")).first.click()
+    view_row = page.get_by_role("row").filter(has_text=PRICING_BOQ_TITLE)
+    view_row.first.wait_for(timeout=30_000)
+    view_row.first.get_by_role("cell").first.click()
+    page.wait_for_timeout(3000)
+    if "/view/" in page.url:
+        page.get_by_text("complete with vibration isolators").first.wait_for(timeout=60_000)
+        page.wait_for_timeout(1500)
+        save(page, out, "21-viewer-dormant-hidden")
+        grid = Grid(page, "Rate (Combined)")
+        v_ix = grid.col("Excel")
+        row7, row8 = grid.row(7, v_ix)[1], grid.row(8, v_ix)[1]
+        amount_ix = grid.col("Amou")
+        if row8:
+            for label in ("Remarks", "BCS Cost", "Category"):
+                if any(label in h for h in grid.headers):
+                    got = row8[grid.col(label)].inner_text().strip()
+                    check(got == "", f"viewer: merged row 8 shows no {label} (got {got!r})")
+            check(YELLOW not in (row8[amount_ix].get_attribute("class") or ""),
+                  "viewer: merged row 8's Amount cell shows no colour")
+        else:
+            check(False, "viewer: row 8 is on screen")
+        if row7:
+            check(YELLOW in (row7[amount_ix].get_attribute("class") or ""), "viewer: top row 7's yellow colour shows")
+    else:
+        print(f"NOT WALKED viewer: the row click opened {page.url} (the hub), so the project is not Won")
+        save(page, out, "21-viewer-not-reached")
 
     print(f"evidence: {out}")
 

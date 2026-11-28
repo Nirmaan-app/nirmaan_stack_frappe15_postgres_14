@@ -97,6 +97,15 @@ class TestRowFlagRules(unittest.TestCase):
 
     # -- Check type ---------------------------------------------------------
 
+    def test_a_merged_row_gets_no_flag_at_all(self):
+        # Owner, 2026-11-28 (#1773 review): a merged row's type and parent are set by its merge, so there is nothing to
+        # check. A merged Note holding its own unit and qty, with Claude naming another type and parent, is not flagged.
+        row = _row(1, "note", parent=0, merged_into_row=10, unit="Nos", qty_total=3.0,
+                   **_answer("line_item", "High", parent=7))
+        flags = review_flags.row_flags(row, DONE)
+        self.assertEqual(_open(flags), (False, False, []))
+        self.assertEqual((flags["doubts"], flags["checked"]), ([], False))
+
     def test_claude_naming_another_type_opens_check_type(self):
         row = _row(1, "preamble", **_answer("note", "High"))
         self.assertEqual(_open(review_flags.row_flags(row, DONE)), (True, False, ["type_doubt"]))

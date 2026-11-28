@@ -18,6 +18,8 @@ over the copy by a person, and is kept.
 
 from __future__ import annotations
 
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES
+
 NODE_FIGURES: tuple[str, ...] = (
     "qty", "supply_rate", "install_rate", "combined_rate", "supply_amount", "install_amount", "total_amount",
 )
@@ -27,6 +29,8 @@ _KINDS = ("supply", "install", "combined")
 
 def _feeds(role: str, area: str | None) -> set[tuple[str | None, str]]:
     """The figures a column of this role (and area) can feed, directly or through a derived figure."""
+    if role not in MERGE_ROLE_ROLES:
+        return set()  # a column no merge makes merged rows over feeds no copy
     total = (None, "total_amount")
     if role in ("qty", "qty_total") and area is None:
         return {(None, "qty")}
@@ -43,7 +47,7 @@ def _feeds(role: str, area: str | None) -> set[tuple[str | None, str]]:
         return {total}
     if role in ("amount_supply_by_area", "amount_install_by_area", "amount_total_by_area"):
         return {(area, role.removeprefix("amount_").removesuffix("_by_area") + "_amount"), total}
-    return set()  # unit (a text role: the reader never copied it), and every non-figure role
+    return set()  # unit: a text role, the reader never copied it
 
 
 def copy_candidates(role_map: dict, covered, own) -> set[tuple[str | None, str]]:

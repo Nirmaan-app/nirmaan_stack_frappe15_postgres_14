@@ -88,7 +88,7 @@ def is_test_project(project_name):
     return 'testproject' in (project_name or '').lower().replace(' ', '')
 
 
-def rate_editable(node_type, node_name, qty_bearing, merged=frozenset()):
+def rate_editable(node_type, node_name, qty_bearing, merged):
     """extraction._rate_editable_excel_rows' predicate: a Line Item always; a Preamble with a qty; never a merged row."""
     nt = (node_type or '').strip()
     return node_name not in merged and (nt == 'Line Item' or (nt == 'Preamble' and node_name in qty_bearing))

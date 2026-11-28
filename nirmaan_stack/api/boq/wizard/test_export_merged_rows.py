@@ -17,15 +17,13 @@ import openpyxl
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq.wizard import (
-    commit_pipeline,
     export_bcs_writeback,
     export_merges,
     export_writeback,
+    test_merged_rows,
 )
 from nirmaan_stack.api.boq.wizard.export_bcs_writeback import _generate_internal_workbook
 from nirmaan_stack.api.boq.wizard.export_writeback import _generate_priced_workbook
-from nirmaan_stack.api.boq.wizard.parse_run import _fetch_boq_file_to_tempfile, _run_parse_worker
-from nirmaan_stack.services.boq_fixture_teardown import fixture_boq_name, purge_boq
 from nirmaan_stack.services.boq_parser.tests.fixtures import merged_items as fx
 
 # The fixture's merges, read off merged_items.build(): a priced download keeps every one (#1789).
@@ -33,89 +31,41 @@ _ALL_MERGES = ({"A1:G1", "A2:G2", "A3:G3", "B12:B13", "E14:F14", "G15:G16"}
                | {f"{col}7:{col}8" for col in "CDEF"} | {f"{col}9:{col}11" for col in "CDEF"})
 
 
-class _CommittedFixture(FrappeTestCase):
-    """A BoQ whose one sheet is the fixture's, parsed and committed once per class."""
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        fx.build()
-        proj = frappe.new_doc("Projects")
-        proj.project_name = f"TEST_MERGED_EXPORT_{frappe.generate_hash(length=6)}"
-        proj.project_start_date = frappe.utils.now()[:19]
-        proj.project_end_date = frappe.utils.add_to_date(frappe.utils.now()[:19], years=1)[:19]
-        proj.project_scopes = {"scopes": []}
-        proj.insert(ignore_permissions=True)
-        cls.project = proj.name
-        boq = frappe.new_doc("BOQs")
-        boq.project = cls.project
-        boq.boq_name = f"Merged Export {frappe.generate_hash(length=6)}"
-        boq.tax_treatment = "Pre-tax"
-        boq.source_file_url = str(fx.FIXTURE_PATH)
-        boq.append("sheet_drafts", {
-            "sheet_name": fx.SHEET_NAME, "sheet_order": 1,
-            "wizard_status": "Config Done", "sheet_config": json.dumps(fx.SHEET_CONFIG),
-        })
-        cls.boq_name = None
-        try:
-            boq.insert(set_name=fixture_boq_name("MERGED_EXPORT"), ignore_permissions=True)
-            cls.boq_name = boq.name
-            frappe.db.commit()
-            cls._parse_and_commit()
-        except Exception:
-            cls._purge()  # tearDownClass does not run when setUpClass fails
-            raise
-
-    @classmethod
-    def _parse_and_commit(cls):
-        _run_parse_worker(cls.boq_name)
-        draft = frappe.get_all("BoQ Sheet Draft", filters={"parent": cls.boq_name}, pluck="name")[0]
-        frappe.db.set_value("BoQ Sheet Draft", draft, "wizard_status", "Finalized")
-        frappe.db.commit()
-        # The commit's fetch reads S3 only, so it is swapped for the parse's local-path copy.
-        with patch.object(commit_pipeline, "_fetch_boq_file_to_tempfile",
-                          side_effect=_fetch_boq_file_to_tempfile):
-            result = commit_pipeline.commit_boq(cls.boq_name, [fx.SHEET_NAME])
-        if result["failed"]:
-            raise AssertionError(f"the fixture did not commit: {result['failed']}")
-        cls.cv = frappe.db.get_value(
-            "BoQ Sheet", {"boq": cls.boq_name, "sheet_name": fx.SHEET_NAME, "is_current": 1},
-            "commit_version")
-        cls.node_by_row = {
-            n.source_row_number: n.name
-            for n in frappe.get_all("BOQ Nodes", filters={"boq": cls.boq_name, "is_current": 1},
-                                    fields=["name", "source_row_number"])
-        }
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._purge()
-        super().tearDownClass()
-
-    @classmethod
-    def _purge(cls):
-        # CODING_STANDARDS § Writing tests: roll back first, then each scope on its own, committed,
-        # with any failure reported rather than swallowed. purge_boq takes every row naming the BoQ.
-        frappe.db.rollback()
-        failures = []
-        scopes = (
-            ("boq", lambda: purge_boq(cls.boq_name)),
-            ("project", lambda: frappe.delete_doc("Projects", cls.project, force=True,
-                                                  ignore_permissions=True)),
-        )
-        for label, purge in scopes:
-            try:
-                purge()
-                frappe.db.commit()
-            except Exception as exc:  # noqa: BLE001 -- reported below, never swallowed
-                frappe.db.rollback()
-                failures.append(f"{label}: {exc!r}")
-        if failures:
-            raise AssertionError(f"clean-up of {cls.boq_name} left records: {failures}")
+class _CommittedFixture(test_merged_rows._CommittedFixture):
+    """The shared committed fixture (test_merged_rows), its rates cleared per test."""
 
     def setUp(self):
-        frappe.db.delete("BoQ Cell Pricing", {"boq": self.boq_name})
+        for doctype in ("BoQ Cell Pricing", "BoQ Cell Remark", "BoQ Cell Color"):
+            frappe.db.delete(doctype, {"boq": self.boq_name})
         frappe.db.commit()
+
+    def _add_remark_and_color(self, excel_row, remark):
+        """A remark and a yellow fill on Unit (D) of `excel_row`, stored as a person did before the row was
+        known to be merged (the editor refuses both on a merged row now)."""
+        common = {"boq": self.boq_name, "sheet_name": fx.SHEET_NAME, "excel_row": excel_row,
+                  "committed_version": self.cv, "is_current": 1}
+        frappe.get_doc({"doctype": "BoQ Cell Remark", **common, "remark": remark, "remark_version": 1,
+                        "remarked_at": frappe.utils.now()}).insert(ignore_permissions=True)
+        frappe.get_doc({"doctype": "BoQ Cell Color", **common, "col_letter": "D", "color": "yellow",
+                        "color_version": 1, "colored_at": frappe.utils.now()}).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    @staticmethod
+    def _remark_column(ws):
+        for cell in ws[fx.HEADER_ROW]:
+            if cell.value == "Nirmaan Remarks":
+                return cell.column_letter
+        raise AssertionError("no Nirmaan Remarks column on the header row")
+
+    def _assert_merged_row_annotations_left_out(self, res, ws):
+        col = self._remark_column(ws)
+        self.assertEqual(ws[f"{col}7"].value, "top row remark")
+        self.assertIsNone(ws[f"{col}16"].value, "a merged row's remark is never written")
+        self.assertEqual(ws["D7"].fill.fgColor.rgb[-6:], "FFEB9C", "the top row's colour is applied")
+        self.assertNotEqual((ws["D16"].fill.fgColor.rgb or "")[-6:], "FFEB9C",
+                            "a merged row's colour is never applied")
+        # Row 16's remark and colour, left out and counted with the values on merged rows.
+        self.assertEqual(res["merged_row_values_skipped"], {fx.SHEET_NAME: 2})
 
     _OWN_NODE = object()
 
@@ -190,6 +140,13 @@ class TestPricedWorkbookOnMergedItems(_CommittedFixture):
                          [102000, 100000, None, 75000, None, None, 15000, 4800, None, 5400,
                           None, 2000])
         self.assertEqual(res["merged_row_values_skipped"], {})
+
+    def test_a_remark_and_colour_on_a_merged_row_are_left_out_and_counted(self):
+        # #1773 review: a dormant value never reaches a download.
+        self._add_remark_and_color(7, "top row remark")
+        self._add_remark_and_color(16, "merged row remark")
+        res, ws = self._export()
+        self._assert_merged_row_annotations_left_out(res, ws)
 
     def test_a_sheet_not_being_downloaded_keeps_its_merges(self):
         def add_other_sheet(ws):
@@ -276,6 +233,12 @@ class TestInternalWorkbookOnMergedItems(_CommittedFixtureWithCosts):
                 self.assertIsNotNone(ws[f"{col}9"].value)
                 self.assertEqual([ws[f"{col}{r}"].value for r in (8, 10, 11)], [None] * 3)
         self.assertEqual(ws[f"{self._column_under(ws, 'BCS Cost')}9"].value, 20000.0)
+
+    def test_a_remark_and_colour_on_a_merged_row_are_left_out_and_counted(self):
+        self._add_remark_and_color(7, "top row remark")
+        self._add_remark_and_color(16, "merged row remark")
+        res, ws = self._export_internal()
+        self._assert_merged_row_annotations_left_out(res, ws)
 
     def test_a_stale_bcs_cost_on_a_merged_row_is_not_written_and_is_counted(self):
         self._add_cost(7, 90000.0)

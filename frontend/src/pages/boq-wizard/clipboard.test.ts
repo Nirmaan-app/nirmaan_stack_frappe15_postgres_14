@@ -9,6 +9,7 @@ import {
   shapesMatch,
   classifyPasteTarget,
   foldBcsWrites,
+  canCopyFrom,
 } from "./clipboard";
 
 describe("selectionRect", () => {
@@ -232,5 +233,15 @@ describe("foldBcsWrites -- N cost cells become ONE whole-row save per row", () =
   it("omits an absent description rather than sending an empty one", () => {
     const writes = foldBcsWrites([{ excelRow: 7, field: "supply_rate", value: 1 }], base);
     expect(writes[0].args.description).toBeUndefined();
+  });
+});
+
+describe("canCopyFrom (#1773 review)", () => {
+  it("a copy or fill-down reads nothing from a merged row: its stored rate, cost and remark stay hidden", () => {
+    expect(canCopyFrom({ merged_into_row: 7 })).toBe(false);
+  });
+  it("any other row is copied as before", () => {
+    expect(canCopyFrom({ merged_into_row: 0 })).toBe(true);
+    expect(canCopyFrom({})).toBe(true);
   });
 });
