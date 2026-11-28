@@ -584,6 +584,22 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
                 self.assertEqual(len(found), 1, found)
                 self.assertIn("sample_row.py:3", found[0])
 
+    def test_a_counting_call_under_another_name_or_through_a_module_alias_is_refused(self):
+        for imports, line in (
+                ("from frappe.model.naming import make_autoname as mk", 'self.name = mk("SR-.#####")'),
+                ("from frappe.model.naming import getseries as next_number", 'self.name = next_number("SR", 3)'),
+                ("import frappe.model.naming as nm", 'self.name = nm.getseries("SR", 3)'),
+                ("from frappe.model import naming as nm", 'self.name = nm.make_autoname("SR-.#####")'),
+                ("from frappe.model import naming", 'self.name = getattr(naming, "getseries")("SR", 3)'),
+                ("from frappe.model.naming import NamingSeries", 'self.name = NamingSeries("SR-.###").generate_next_name(self)'),
+                ("import frappe", 'mk = frappe.model.naming.make_autoname')):
+            with self.subTest(line=line):
+                self.doctype("Sample Row", autoname="",
+                             controller=f"{imports}\nclass X(Document):\n    def autoname(self):\n        {line}\n")
+                found = self.findings(["Sample Row"])
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("sample_row.py:4", found[0])
+
     def test_hash_and_names_that_take_no_number_pass(self):
         controller = (
             "# getseries( in a comment\n"
@@ -675,6 +691,46 @@ class RawEnqueues(unittest.TestCase):
                'is_job_enqueued(job_id)\n'
                'jobs.enqueue("x")\n')
         self.assertEqual(raw_enqueue_lines(src), [])
+
+    def test_a_queue_kept_in_a_variable_or_built_by_rq_is_found(self):
+        src = ("import frappe, rq\n"
+               "from frappe.utils.background_jobs import get_queue as gq\n"
+               "from rq import Queue\n"
+               "q = frappe.utils.background_jobs.get_queue('long')\n"
+               "q.enqueue('m.f')\n"
+               "rq.Queue('long', connection=c).enqueue('m.f')\n"
+               "r = Queue('long')\n"
+               "r.enqueue('m.f')\n"
+               "def f():\n"
+               "    s = gq('long')\n"
+               "    s.enqueue_call('m.f')\n"
+               "    getattr(s, 'enqueue')('m.f')\n"
+               "    hand_over(s)\n")
+        self.assertEqual(raw_enqueue_lines(src), [5, 6, 8, 11, 12, 13])
+
+    def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
+        src = ("from frappe.utils.background_jobs import get_queue\n"
+               "from rq.job import Job, JobStatus\n"
+               "def live(name):\n"
+               "    queue = get_queue(name)\n"
+               "    ids = list(queue.job_ids) + list(queue.started_job_registry.get_job_ids())\n"
+               "    ids += list(queue.deferred_job_registry.get_job_ids())\n"
+               "    jobs = Job.fetch_many(ids, connection=queue.connection)\n"
+               "    return [j for j in jobs if j.get_status() == JobStatus.QUEUED], queue.count\n")
+        self.assertEqual(raw_enqueue_lines(src), [])
+
+    def test_anything_else_from_rq_or_background_jobs_counts(self):
+        src = ("import frappe, rq\n"
+               "from frappe.utils import background_jobs as bj\n"
+               "from rq.job import Job\n"
+               "run_later = frappe.enqueue\n"
+               "Job.create('m.f', connection=c)\n"
+               "bj.enqueue_doc('ToDo', 'x', 'f')\n"
+               "get_queue = bj\n"
+               "rq.Queue.from_queue_key('rq:queue:long')\n"
+               "queue.failed_job_registry.requeue(job_id)\n"
+               "doc.queue_action('submit')\n")
+        self.assertEqual(raw_enqueue_lines(src), [4, 5, 6, 7, 8, 9, 10])
 
     def frozen(self, **entries):
         return {path.replace("__", "/") + ".py": {"no-raw-enqueue": {"count": n, "reason": "a cron job"}}

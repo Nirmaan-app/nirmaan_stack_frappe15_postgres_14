@@ -596,6 +596,95 @@ def socket_listeners_unfrozen() -> list[str]:
     return socket_listener_drift(found, read_frozen(SOCKET_LISTENER_SUPPRESSIONS))
 
 
+# --- Shared by N1 and Q1: what a name in Python source refers to ----------------------------------------------------
+# Both rules ask "does this code reach a function of module M?", which a bare-name match misses as soon as the code
+# imports it under another name or through a module alias. A reference is resolved to the dotted path it names,
+# through the file's imports (`from m import f as g`, `import m.n as x`, `getattr(x, "f")`); the rules then name the
+# paths that are safe and count every other reference into the guarded module.
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)
+_DYNAMIC_ACCESS = {"frappe.get_attr", "importlib.import_module", "__import__", "frappe.call"}
+
+
+class _Refs:
+    """A parsed source: its parent links, the dotted path each imported name stands for, and its outermost
+    references (a Name, an Attribute chain, or a `getattr(x, "const")` chain that no larger chain contains)."""
+
+    def __init__(self, src: str):
+        self.tree = ast.parse(src)
+        self.parent: dict[ast.AST, ast.AST] = {}
+        self.paths: dict[str, str] = {"frappe": "frappe", "getattr": "getattr", "__import__": "__import__"}
+        for n in ast.walk(self.tree):
+            for child in ast.iter_child_nodes(n):
+                self.parent[child] = n
+            if isinstance(n, ast.Import):
+                for a in n.names:
+                    self.paths[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
+            elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                for a in n.names:
+                    if a.name != "*":
+                        self.paths[a.asname or a.name] = f"{n.module}.{a.name}"
+
+    @staticmethod
+    def const_getattr(node: ast.AST) -> bool:
+        return (isinstance(node, ast.Call) and getattr(node.func, "id", None) == "getattr" and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str))
+
+    def is_chain_link(self, node: ast.AST) -> bool:
+        """Is `node` the inner part of a larger chain (`node.x` or `getattr(node, "x")`)?"""
+        up = self.parent.get(node)
+        return (isinstance(up, ast.Attribute) and up.value is node) or (self.const_getattr(up) and up.args[0] is node)
+
+    def outermost(self):
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load):
+                continue
+            if isinstance(n, (ast.Name, ast.Attribute)) or self.const_getattr(n):
+                if not self.is_chain_link(n):
+                    yield n
+
+    def chain(self, node: ast.AST) -> tuple[ast.AST, list[str]]:
+        """(the chain's base, its attribute names in order)."""
+        attrs = []
+        while True:
+            if isinstance(node, ast.Attribute):
+                attrs.append(node.attr)
+                node = node.value
+            elif self.const_getattr(node):
+                attrs.append(node.args[1].value)
+                node = node.args[0]
+            else:
+                return node, attrs[::-1]
+
+    def dotted(self, node: ast.AST, anchors: tuple[str, ...] = ()) -> str | None:
+        """The dotted path a reference names, through the imports; None when its base is no imported name. A chain
+        through an unresolved base that passes an `anchors` module's last segment (`x.background_jobs.f`) names
+        that module."""
+        base, attrs = self.chain(node)
+        if isinstance(base, ast.Name) and base.id in self.paths:
+            return ".".join([self.paths[base.id], *attrs])
+        for anchor in anchors:
+            last = anchor.rsplit(".", 1)[-1]
+            if last in attrs:
+                return ".".join([anchor, *attrs[attrs.index(last) + 1:]])
+        return None
+
+    def scope(self, node: ast.AST) -> ast.AST:
+        while not isinstance(node, _SCOPES):
+            node = self.parent[node]
+        return node
+
+    def dynamic_names(self) -> list[tuple[int, str]]:
+        """(line, string) of each constant string handed to getattr-by-string, frappe.get_attr, frappe.call,
+        importlib.import_module or __import__ -- a path a static reading cannot follow otherwise."""
+        found = []
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Call) and self.dotted(n.func) in _DYNAMIC_ACCESS:
+                found.extend((n.lineno, a.value) for a in n.args
+                             if isinstance(a, ast.Constant) and isinstance(a.value, str))
+        return found
+
+
 # --- Rule N1: no counted names on doctypes background operations write (ADR-0048, #1661) ------------------
 # A counted name takes the next number from one `tabSeries` row under SELECT ... FOR UPDATE; two overlapping
 # transactions that take one fail with SerializationFailure (REPEATABLE READ). These doctypes are written by
@@ -612,9 +701,6 @@ BACKGROUND_WRITTEN_DOCTYPES = [
 # switched fails until it leaves this list, and a new entry is a review question.
 COUNTED_NAME_WAITING: dict[str, str] = {}
 
-_COUNTING_CALLS = {"getseries", "make_autoname"}
-
-
 def autoname_counts(autoname: str) -> bool:
     """Does a doctype's `autoname` take a number from tabSeries? Frappe's `set_name_from_naming_options`:
     `naming_series:` always counts, and `format:` or a plain pattern counts when it holds `#`. Everything else
@@ -625,20 +711,31 @@ def autoname_counts(autoname: str) -> bool:
     return "#" in lowered and not lowered.startswith(("field:", "prompt"))
 
 
+_COUNTING_CALLS = {"getseries", "make_autoname"}
+NAMING_MODULE = "frappe.model.naming"
+
+
 def counting_call_lines(src: str) -> list[int]:
-    """1-based lines of a controller's code that call `getseries` or `make_autoname` with anything but the
-    literal "hash" (comments and docstrings are not code). Either call takes a number from tabSeries."""
-    lines = []
-    for n in ast.walk(ast.parse(src)):
-        if not isinstance(n, ast.Call):
+    """1-based lines of a controller's code that reach a counting name: an allowed list of none. Every reference into
+    frappe.model.naming (getseries, make_autoname, NamingSeries, the module itself), under any alias, counts, and
+    so does a bare `getseries` / `make_autoname` of unknown origin; the one thing allowed is a call of
+    `make_autoname("hash")`, which takes no number. A string naming the module handed to getattr / frappe.get_attr /
+    import_module counts too. Comments and docstrings are not code."""
+    refs = _Refs(src)
+    lines = set()
+    for n in refs.outermost():
+        path = refs.dotted(n) or ""
+        base, attrs = refs.chain(n)
+        last = attrs[-1] if attrs else getattr(base, "id", None)
+        if not (path == NAMING_MODULE or path.startswith(NAMING_MODULE + ".") or last in _COUNTING_CALLS):
             continue
-        name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", None)
-        if name not in _COUNTING_CALLS:
+        call = refs.parent.get(n)
+        if (last == "make_autoname" and isinstance(call, ast.Call) and call.func is n and call.args
+                and isinstance(call.args[0], ast.Constant) and call.args[0].value == "hash"):
             continue
-        first = n.args[0] if n.args else None
-        if name == "make_autoname" and isinstance(first, ast.Constant) and first.value == "hash":
-            continue
-        lines.append(n.lineno)
+        lines.add(n.lineno)
+    lines.update(line for line, name in refs.dynamic_names()
+                 if NAMING_MODULE in name or name in _COUNTING_CALLS or name == "naming")
     return sorted(lines)
 
 
@@ -683,50 +780,106 @@ def counted_names() -> list[str]:
 RAW_ENQUEUE_HOME = "nirmaan_stack/services/background_ops.py"
 RAW_ENQUEUE_SUPPRESSIONS = "scripts/raw-enqueue-suppressions.json"
 RAW_ENQUEUE_RULE = "no-raw-enqueue"
-_ENQUEUE_CALLS = {"enqueue", "enqueue_doc"}
-_ENQUEUE_MODULES = {"frappe", "frappe.utils.background_jobs"}
+BACKGROUND_JOBS = "frappe.utils.background_jobs"
+# The allowed list. Every reference into rq or frappe.utils.background_jobs (under any alias), and every frappe.enqueue
+# / enqueue_doc, is a raw enqueue unless it names one of these read-only paths (or a constant of one, `JobStatus.X`).
+RQ_READS = {
+    "rq.job.Job.fetch", "rq.job.Job.fetch_many", "rq.job.JobStatus", "rq.utils.utcnow",
+    "rq.timeouts.JobTimeoutException", "rq.exceptions.NoSuchJobError", "rq.get_current_job",
+    f"{BACKGROUND_JOBS}.get_job", f"{BACKGROUND_JOBS}.get_job_status", f"{BACKGROUND_JOBS}.create_job_id", f"{BACKGROUND_JOBS}.is_job_enqueued",
+}
+RQ_CONSTANTS = {"rq.job.JobStatus"}                         # a class whose attributes are constants to compare with
+# A queue handle comes from one of these; a handle may only be read (QUEUE_READS, a registry's job ids, or its
+# connection handed to Job.fetch / fetch_many or pinged). Any other use of it -- an enqueue, an attribute not listed, passing
+# it on, keeping it anywhere but a plain name -- counts.
+QUEUE_MAKERS = {f"{BACKGROUND_JOBS}.get_queue", "rq.Queue", "rq.queue.Queue"}
+QUEUE_READS = {"job_ids", "count", "name", "is_empty", "get_job_ids"}
+QUEUE_REGISTRIES = {"started_job_registry", "deferred_job_registry", "failed_job_registry",
+                    "finished_job_registry", "scheduled_job_registry", "canceled_job_registry"}
+REGISTRY_READS = {"get_job_ids", "count"}
+# RQ methods that queue a job whatever object they are called on.
+RQ_QUEUEING_METHODS = {"enqueue_call", "enqueue_job", "enqueue_at", "enqueue_in", "enqueue_many", "push_job_id",
+                       "requeue", "queue_action"}
+_ENQUEUE_PATHS = ("frappe.enqueue", "frappe.enqueue_doc")
 
 
-def _names_background_jobs(node: ast.AST, aliases: set[str]) -> bool:
-    """`frappe`, `frappe.utils.background_jobs`, or a name bound to that module."""
-    if isinstance(node, ast.Name):
-        return node.id == "frappe" or node.id in aliases
-    return isinstance(node, ast.Attribute) and node.attr == "background_jobs"
+def _guarded(path: str) -> bool:
+    """Does `path` reach rq, frappe.utils.background_jobs or frappe.enqueue / enqueue_doc?"""
+    return any(path == root or path.startswith(root + ".") for root in ("rq", BACKGROUND_JOBS, *_ENQUEUE_PATHS))
 
 
-def _is_get_queue(node: ast.AST) -> bool:
-    """`get_queue(...)` or `<module>.get_queue(...)`: RQ's queue, whose own `enqueue` queues an RQ job."""
-    if not isinstance(node, ast.Call):
+def _allowed_read(path: str) -> bool:
+    return path in RQ_READS or any(path.startswith(c + ".") for c in RQ_CONSTANTS)
+
+
+def _queue_maker(refs: _Refs, node: ast.AST) -> bool:
+    path = refs.dotted(node, (BACKGROUND_JOBS,))
+    if path is not None:
+        return path in QUEUE_MAKERS
+    base, attrs = refs.chain(node)
+    return (attrs[-1] if attrs else getattr(base, "id", None)) == "get_queue"
+
+
+def _handle_read(refs: _Refs, handle: ast.AST) -> bool:
+    """Is this use of a queue handle one of the allowed reads?"""
+    up = refs.parent.get(handle)
+    if not (isinstance(up, ast.Attribute) and up.value is handle):
         return False
-    return getattr(node.func, "id", None) == "get_queue" or getattr(node.func, "attr", None) == "get_queue"
+    if up.attr in QUEUE_READS:
+        return True
+    if up.attr in QUEUE_REGISTRIES:
+        reg = refs.parent.get(up)
+        return isinstance(reg, ast.Attribute) and reg.attr in REGISTRY_READS
+    if up.attr == "connection":
+        kw = refs.parent.get(up)
+        if isinstance(kw, ast.Attribute) and kw.attr == "ping":
+            return True                                     # is Redis up?
+        call = refs.parent.get(kw)
+        return (isinstance(kw, ast.keyword) and kw.arg == "connection" and isinstance(call, ast.Call)
+                and refs.dotted(call.func) in ("rq.job.Job.fetch", "rq.job.Job.fetch_many"))
+    return False
 
 
 def raw_enqueue_lines(src: str) -> list[int]:
-    """1-based lines of a Python source that queue an RQ job: `frappe.enqueue` / `enqueue_doc`, the same names imported
-    from frappe or frappe.utils.background_jobs (under any alias), and RQ's own `enqueue_call`, or `enqueue` on a
-    `get_queue(...)`."""
-    tree = ast.parse(src)
-    imported, modules = set(), set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.ImportFrom) and n.module in _ENQUEUE_MODULES:
-            imported.update(a.asname or a.name for a in n.names if a.name in _ENQUEUE_CALLS)
-        if isinstance(n, ast.ImportFrom) and n.module == "frappe.utils":
-            modules.update(a.asname or a.name for a in n.names if a.name == "background_jobs")
-        if isinstance(n, ast.Import):
-            modules.update(a.asname for a in n.names if a.name == "frappe.utils.background_jobs" and a.asname)
+    """1-based lines of a Python source that may queue an RQ job, as an allowed list: every reference into rq,
+    frappe.utils.background_jobs or frappe.enqueue / enqueue_doc (through any import alias or getattr by name)
+    counts unless it is an RQ_READS path; a queue handle (QUEUE_MAKERS, inline or kept in a plain name) counts at each
+    use that is not an allowed read; an RQ_QUEUEING_METHODS call counts on any object; and so does a guarded path
+    handed as a string to getattr / frappe.get_attr / frappe.call / import_module."""
+    refs = _Refs(src)
+    handles: set[tuple[ast.AST, str]] = set()
+    for n in ast.walk(refs.tree):
+        if (isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                and isinstance(n.value, ast.Call) and _queue_maker(refs, n.value.func)):
+            handles.add((refs.scope(n), n.targets[0].id))
     lines = set()
-    for n in ast.walk(tree):
-        if not isinstance(n, ast.Call):
+    for n in refs.outermost():
+        base, attrs = refs.chain(n)
+        if isinstance(base, ast.Name) and (refs.scope(base), base.id) in handles:
+            if not _handle_read(refs, base):
+                lines.add(n.lineno)
             continue
-        func = n.func
-        if isinstance(func, ast.Name) and func.id in imported:
+        if _queue_maker(refs, n):
+            call = refs.parent.get(n)
+            if not (isinstance(call, ast.Call) and call.func is n):
+                lines.add(n.lineno)                         # the maker itself handed on, or one of its attributes
+            elif not (_handle_read(refs, call) or _bound_to_a_name(refs, call)):
+                lines.add(n.lineno)
+            continue
+        path = refs.dotted(n, (BACKGROUND_JOBS,))
+        if path is not None and _guarded(path) and not _allowed_read(path):
             lines.add(n.lineno)
-        elif isinstance(func, ast.Attribute) and (
-                func.attr == "enqueue_call"
-                or (func.attr in _ENQUEUE_CALLS and _names_background_jobs(func.value, modules))
-                or (func.attr == "enqueue" and _is_get_queue(func.value))):
+        elif (attrs and attrs[-1] in RQ_QUEUEING_METHODS) or (not attrs and getattr(base, "id", None) in
+                                                              RQ_QUEUEING_METHODS):
             lines.add(n.lineno)
+    lines.update(line for line, name in refs.dynamic_names() if _guarded(name) or name in RQ_QUEUEING_METHODS
+                 or name in ("enqueue", "enqueue_doc", "get_queue", "Queue"))
     return sorted(lines)
+
+
+def _bound_to_a_name(refs: _Refs, call: ast.Call) -> bool:
+    up = refs.parent.get(call)
+    return isinstance(up, ast.Assign) and up.value is call and len(up.targets) == 1 and isinstance(up.targets[0], ast.Name)
 
 
 def raw_enqueues_found() -> dict[str, int]:
