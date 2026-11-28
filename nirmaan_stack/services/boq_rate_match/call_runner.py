@@ -13,8 +13,9 @@ EXACTLY:
   failures (every failed attempt counts) fall within `burst_window_s` seconds.
 * Any other HTTP error fails that one call (counted toward the burst) and the run goes on.
 * STOP when the site-wide slots (below) cannot be taken because their Redis fails.
-* STOP means: nothing more is sent; calls already in flight finish and are recorded; every request never sent
-  is named in `not_sent`.
+* STOP means: nothing more is sent, not even a request that was waiting for a site-wide slot or had not made its
+  first attempt yet (#1795); calls already in flight finish and are recorded; every request never sent is named in
+  `not_sent`.
 
 THE SIZE GUARD (DEV2-B3; chat-Claude's DEV2-B1 review: the judge model bills a request over 100k input tokens at a
 higher rate on everything). Before a request is sent its input is estimated as request chars / 2 tokens (B1's
@@ -188,6 +189,7 @@ class _Run:
         self.http_in_flight = 0     # attempts on the wire
         self.failures = []          # clock() of every failed attempt
         self.landed_seq = 0         # bumped on every successful reply
+        self.unsent = set()         # names never sent because the run stopped
         self.out = RunResult()
 
     # --- shared state, always under self.cv -------------------------------------------------------------------
@@ -206,8 +208,11 @@ class _Run:
         try:
             while True:
                 with self.cv:
-                    if res.attempts and self.out.stop_reason is not None:
-                        res.error = res.error or "not retried: the run stopped"
+                    if self.out.stop_reason is not None:
+                        if res.attempts:
+                            res.error = res.error or "not retried: the run stopped"
+                        else:
+                            self.unsent.add(req.name)       # stopped before its first attempt: never sent
                         return
                     self.http_in_flight += 1
                     seq_at_send = self.landed_seq
@@ -295,7 +300,8 @@ class _Run:
             # the run's bookkeeping first, so a Redis error below can never lose the result or hang the dispatcher
             with self.cv:
                 self.held.discard(token)
-                self.out.results[req.name] = res
+                if res.attempts:
+                    self.out.results[req.name] = res
                 self.in_flight -= 1
                 self.cv.notify_all()
             if token is not None:
@@ -314,12 +320,19 @@ class _Run:
         while True:
             token = self.slots.try_take()
             with self.cv:
-                if token is not None:
+                stopped = self.out.stop_reason is not None
+                if token is not None and not stopped:
                     self.held.add(token)
                     return True, token
-                if self.out.stop_reason is not None:
-                    return False, None
-                self.cv.wait(site_ai_slots.WAIT_POLL_S)
+                if not stopped:
+                    self.cv.wait(site_ai_slots.WAIT_POLL_S)
+                    continue
+            if token is not None:               # the slot came after the stop: give it back unused
+                try:
+                    self.slots.give_back(token)
+                except Exception:  # noqa: BLE001 -- a missed give-back only leaves the slot until its lease runs out
+                    pass
+            return False, None
 
     def _renew_held(self):
         while not self.done.wait(site_ai_slots.RENEW_EVERY_S):
@@ -354,7 +367,7 @@ class _Run:
                 while self.in_flight >= self.limits.calls_at_once and self.out.stop_reason is None:
                     self.cv.wait()
                 if self.out.stop_reason is not None:
-                    self.out.not_sent = [r.name for r in self.requests[i:]]
+                    self.unsent.update(r.name for r in self.requests[i:])
                     break
                 self.in_flight += 1
             try:
@@ -367,7 +380,7 @@ class _Run:
             with self.cv:
                 if not took:
                     self.in_flight -= 1
-                    self.out.not_sent = [r.name for r in self.requests[i:]]
+                    self.unsent.update(r.name for r in self.requests[i:])
                     break
                 self.out.max_in_flight = max(self.out.max_in_flight, self.in_flight)
             t = threading.Thread(target=self._send, args=(req, token), daemon=True)
@@ -375,6 +388,7 @@ class _Run:
             t.start()
         for t in threads:
             t.join()
+        self.out.not_sent = [r.name for r in self.requests if r.name in self.unsent]
         self.out.spent_usd = round(self.out.spent_usd, 10)
         return self.out
 
