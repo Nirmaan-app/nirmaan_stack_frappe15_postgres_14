@@ -606,6 +606,11 @@ _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.Module)
 _DYNAMIC_ACCESS = {"frappe.get_attr", "importlib.import_module", "__import__", "frappe.call"}
 
 
+def _reaches(path: str, roots) -> bool:
+    """Is `path` one of `roots`, inside one, or a module one of them sits in (`frappe` holds `frappe.enqueue`)?"""
+    return any(path == r or path.startswith(r + ".") or r.startswith(path + ".") for r in roots)
+
+
 class _Refs:
     """What each name in one Python source refers to: the dotted path every imported name stands for, the parent of
     every node, and the source's outermost references (a Name, an Attribute chain, or a `getattr(x, "const")` chain
@@ -614,7 +619,9 @@ class _Refs:
     def __init__(self, src: str):
         self.tree = ast.parse(src)
         self.parent: dict[ast.AST, ast.AST] = {}
-        self.paths: dict[str, str] = {"frappe": "frappe", "getattr": "getattr", "__import__": "__import__"}
+        self.paths: dict[str, str] = {"frappe": "frappe", "getattr": "getattr", "__import__": "__import__",
+                                      "vars": "vars"}
+        self.star_imports: list[tuple[int, str]] = []      # (line, module) of each `from module import *`
         for n in ast.walk(self.tree):
             for child in ast.iter_child_nodes(n):
                 self.parent[child] = n
@@ -623,7 +630,9 @@ class _Refs:
                     self.paths[a.asname or a.name.split(".")[0]] = a.name if a.asname else a.name.split(".")[0]
             elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
                 for a in n.names:
-                    if a.name != "*":
+                    if a.name == "*":
+                        self.star_imports.append((n.lineno, n.module))
+                    else:
                         self.paths[a.asname or a.name] = f"{n.module}.{a.name}"
 
     @staticmethod
@@ -705,6 +714,18 @@ class _Refs:
         """Does `scope` declare `name` global or nonlocal (so a binding there outlives the call)?"""
         return any(isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names for n in ast.walk(scope))
 
+    def opaque_access(self) -> list[tuple[int, ast.AST]]:
+        """(line, object) of each reach into an object by a name no reading can follow: `getattr(x, <not a constant>)`,
+        `vars(x)`, `x.__dict__`."""
+        found = []
+        for n in ast.walk(self.tree):
+            if isinstance(n, ast.Call) and n.args and self.dotted(n.func) in ("getattr", "vars"):
+                if self.dotted(n.func) == "vars" or not self.const_getattr(n):
+                    found.append((n.lineno, n.args[0]))
+            elif isinstance(n, ast.Attribute) and n.attr == "__dict__":
+                found.append((n.lineno, n.value))
+        return found
+
     def dynamic_names(self) -> list[tuple[int, str]]:
         """(line, string) of each constant string handed to getattr-by-string, frappe.get_attr, frappe.call,
         importlib.import_module or __import__ -- a path a static reading cannot follow otherwise."""
@@ -743,34 +764,101 @@ def autoname_counts(autoname: str) -> bool:
     return "#" in lowered and not lowered.startswith(("field:", "prompt"))
 
 
-_COUNTING_CALLS = {"getseries", "make_autoname"}
 NAMING_MODULE = "frappe.model.naming"
+# frappe.model.naming's functions that take (or give back) a number from tabSeries. Their names count from any module
+# (another frappe module re-exports them) and of unknown origin.
+_COUNTING_CALLS = {"getseries", "make_autoname", "NamingSeries", "set_name_by_naming_series", "parse_naming_series",
+                   "set_new_name", "set_name_from_naming_options", "revert_series_if_last"}
 
 
 def counting_call_lines(src: str) -> list[int]:
-    """1-based lines of a controller's code that reach a counting name: an allowed list of none. Every reference into
-    frappe.model.naming (getseries, make_autoname, NamingSeries, the module itself), under any alias, counts, and
-    so does a bare `getseries` / `make_autoname` of unknown origin; the one thing allowed is a call of
-    `make_autoname("hash")`, which takes no number. A string naming the module or a counting call, handed to getattr /
-    frappe.get_attr / import_module, counts too. Comments and docstrings are not code."""
+    """1-based lines of Python code that reach a counting name: an allowed list of none. Every reference into
+    frappe.model.naming under any alias, and every `_COUNTING_CALLS` name from any module or of unknown origin, counts;
+    the one thing allowed is a call of `make_autoname("hash")`, which takes no number. So do a star import from frappe
+    (it brings those names in unseen), the `tabSeries` table named in a string, the module (or a module holding it)
+    or a counting name handed as a string to getattr / frappe.get_attr / import_module, and a reach into one of those
+    modules by a name no reading can follow. Comments and docstrings are not code."""
     refs = _Refs(src)
-    lines = set()
+    lines = {line for line, module in refs.star_imports if _reaches(module, ("frappe",))}
     for n in refs.outermost():
         path = refs.dotted(n) or ""
-        last = refs.last_name(n)
-        if not (path == NAMING_MODULE or path.startswith(NAMING_MODULE + ".") or last in _COUNTING_CALLS):
+        names = {refs.last_name(n), path.rsplit(".", 1)[-1]}     # the name as written, and as imported
+        if not (_reaches(path, (NAMING_MODULE,)) and path != "frappe" or names & _COUNTING_CALLS):
             continue
         call = refs.calls(n)
-        if (last == "make_autoname" and call is not None and call.args
+        if ("make_autoname" in names and call is not None and call.args
                 and isinstance(call.args[0], ast.Constant) and call.args[0].value == "hash"):
             continue
         lines.add(n.lineno)
-    lines.update(line for line, name in refs.dynamic_names() if NAMING_MODULE in name or name in _COUNTING_CALLS)
+    for n in ast.walk(refs.tree):
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and (
+                "tabseries" in n.value.lower() or n.value == "Series"):
+            lines.add(n.lineno)
+    lines.update(line for line, name in refs.dynamic_names() if _reaches(name, (NAMING_MODULE,)) or name in _COUNTING_CALLS)
+    lines.update(line for line, obj in refs.opaque_access() if _reaches(refs.dotted(obj) or "", (NAMING_MODULE,)))
     return sorted(lines)
 
 
+def _app_modules_reached(src: str, app_root: Path) -> set[Path]:
+    """The files of the app modules (`nirmaan_stack.*`) a source imports or names as a dotted string."""
+    names = set()
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names.add(n.module)
+            names.update(f"{n.module}.{a.name}" for a in n.names)
+        elif isinstance(n, ast.Import):
+            names.update(a.name for a in n.names)
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str):
+            names.add(n.value)
+    files = set()
+    for name in names:
+        parts = name.split(".")
+        if parts[0] != "nirmaan_stack" or not all(part.isidentifier() for part in parts):
+            continue
+        while parts:                                    # `pkg.module.func` -> pkg/module.py
+            for f in (app_root.joinpath(*parts).with_suffix(".py"), app_root.joinpath(*parts, "__init__.py")):
+                if f.is_file():
+                    files.add(f)
+            parts = parts[:-1]
+    return files
+
+
+def _hook_handlers(doctype: str, app_root: Path) -> str:
+    """The dotted handler strings hooks.py's doc_events names for `doctype` and for every doctype ("*"), as source
+    text whose app modules `_app_modules_reached` follows."""
+    hooks = app_root / "nirmaan_stack" / "hooks.py"
+    if not hooks.is_file():
+        return ""
+    for n in ast.parse(read(hooks)).body:
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", None) == "doc_events" and isinstance(n.value, ast.Dict):
+            return "\n".join(repr(c.value) for k, v in zip(n.value.keys, n.value.values)
+                             if isinstance(k, ast.Constant) and k.value in (doctype, "*")
+                             for c in ast.walk(v) if isinstance(c, ast.Constant) and isinstance(c.value, str))
+    return ""
+
+
+def counting_lines_reached(controller: Path, doctype: str, app_root: Path) -> list[tuple[Path, int]]:
+    """(file, line) of every counting call in the controller and in every app module it reaches, transitively: its
+    imports and dotted strings, and the doctype's doc_events handlers in hooks.py."""
+    found, seen = [], set()
+    todo = [controller] if controller.exists() else []
+    todo.extend(_app_modules_reached(_hook_handlers(doctype, app_root) or "pass", app_root))
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        src = read(f)
+        try:
+            found.extend((f, n) for n in counting_call_lines(src))
+            todo.extend(_app_modules_reached(src, app_root) - seen)
+        except SyntaxError:
+            found.append((f, 0))
+    return sorted(found, key=lambda x: (x[0] != controller, str(x[0]), x[1]))
+
+
 def counted_names_on_background_doctypes(doctype_dir: Path, doctypes: list[str],
-                                         waiting: dict[str, str]) -> list[str]:
+                                         waiting: dict[str, str], app_root: Path = REPO_ROOT) -> list[str]:
     """Each listed doctype that takes a counted name (its JSON `autoname`, or its controller `<scrub>.py`), one
     line each, skipping the ones in ``waiting``; and each ``waiting`` doctype that no longer counts (it must
     leave the waiting list). A listed doctype with no folder is a finding too (renamed: update the list)."""
@@ -785,8 +873,12 @@ def counted_names_on_background_doctypes(doctype_dir: Path, doctypes: list[str],
         autoname = json.loads(read(spec)).get("autoname") or ""
         if autoname_counts(autoname):
             where.append(f"{doctype}: autoname {autoname!r} in {scrub}/{scrub}.json")
-        if controller.exists():
-            where.extend(f"{doctype}: counted name at {scrub}/{scrub}.py:{n}" for n in counting_call_lines(read(controller)))
+        for f, n in counting_lines_reached(controller, doctype, app_root):
+            if f == controller:
+                where.append(f"{doctype}: counted name at {scrub}/{scrub}.py:{n}")
+            else:
+                where.append(f"{doctype}: counted name at {f.relative_to(app_root).as_posix()}:{n} "
+                             f"(reached from {scrub}/{scrub}.py)")
         if doctype in waiting:
             if not where:
                 found.append(f"{doctype}: no longer counted, remove it from COUNTED_NAME_WAITING ({waiting[doctype]})")
@@ -797,7 +889,8 @@ def counted_names_on_background_doctypes(doctype_dir: Path, doctypes: list[str],
 
 def counted_names() -> list[str]:
     """N1's findings for this repo: BACKGROUND_WRITTEN_DOCTYPES read from the doctype folders, less
-    COUNTED_NAME_WAITING. It reads only the JSON and the controller file, not the DB or hooks."""
+    COUNTED_NAME_WAITING. It reads the JSON, the controller, every app module the controller reaches, and the
+    doctype's doc_events handlers in hooks.py; not the DB."""
     return counted_names_on_background_doctypes(DOCTYPE_DIR, BACKGROUND_WRITTEN_DOCTYPES, COUNTED_NAME_WAITING)
 
 
@@ -828,15 +921,24 @@ QUEUE_READS = {"job_ids", "count", "name", "is_empty", "get_job_ids"}
 QUEUE_REGISTRIES = {"started_job_registry", "deferred_job_registry", "failed_job_registry",
                     "finished_job_registry", "scheduled_job_registry", "canceled_job_registry"}
 REGISTRY_READS = {"get_job_ids", "count"}
-# RQ methods that queue a job whatever object they are called on.
-RQ_QUEUEING_METHODS = {"enqueue_call", "enqueue_job", "enqueue_at", "enqueue_in", "enqueue_many", "push_job_id",
-                       "requeue", "queue_action"}
+# Names that queue a job whatever object they are reached on (a queue, a Scheduled Job Type, a module got at run time).
+RQ_QUEUEING_METHODS = {"enqueue", "enqueue_doc", "enqueue_call", "enqueue_job", "enqueue_at", "enqueue_in",
+                       "enqueue_many", "push_job_id", "requeue", "queue_action"}
+# Frappe functions that queue a job inside (a partial list: a static reading cannot see into Frappe). Their names count
+# from any frappe module, as do frappe's own enqueue names re-exported by another frappe module.
+FRAPPE_QUEUEING_NAMES = {"enqueue", "enqueue_doc", "delete_items", "savedocs", "enqueue_events"}
 _ENQUEUE_PATHS = ("frappe.enqueue", "frappe.enqueue_doc")
 
 
+_GUARDED_ROOTS = ("rq", BACKGROUND_JOBS, *_ENQUEUE_PATHS)
+
+
 def _guarded(path: str) -> bool:
-    """Does `path` reach rq, frappe.utils.background_jobs or frappe.enqueue / enqueue_doc?"""
-    return any(path == root or path.startswith(root + ".") for root in ("rq", BACKGROUND_JOBS, *_ENQUEUE_PATHS))
+    """Does `path` reach rq, frappe.utils.background_jobs, frappe.enqueue / enqueue_doc, or a frappe function that
+    queues a job (FRAPPE_QUEUEING_NAMES, from any frappe module)?"""
+    if any(path == root or path.startswith(root + ".") for root in _GUARDED_ROOTS):
+        return True
+    return path.startswith("frappe.") and path.rsplit(".", 1)[-1] in FRAPPE_QUEUEING_NAMES
 
 
 def _allowed_read(path: str) -> bool:
@@ -844,8 +946,11 @@ def _allowed_read(path: str) -> bool:
 
 
 def _queue_maker(refs: _Refs, node: ast.AST) -> bool:
+    """`get_queue` / `rq.Queue` under any alias, re-exported by any frappe module, or a bare `get_queue`."""
     path = refs.dotted(node, BACKGROUND_JOBS)
-    return path in QUEUE_MAKERS if path is not None else refs.last_name(node) == "get_queue"
+    if path is None:
+        return refs.last_name(node) == "get_queue"
+    return path in QUEUE_MAKERS or (path.startswith("frappe.") and path.rsplit(".", 1)[-1] == "get_queue")
 
 
 def _handle_read(refs: _Refs, handle: ast.AST) -> bool:
@@ -888,8 +993,10 @@ def raw_enqueue_lines(src: str) -> list[int]:
       any other path into rq, frappe.utils.background_jobs, frappe.enqueue*   counts unless an RQ_READS path
       an RQ_QUEUEING_METHODS name, on any object                              counts
 
-    plus a guarded path or queueing name handed as a string to getattr / frappe.get_attr / frappe.call /
-    import_module. An allowed read: QUEUE_READS, a registry's job ids, the connection pinged or handed to
+    plus a star import from frappe or rq (it brings those names in unseen); a guarded path, a module holding one, or a
+    queueing name handed as a string to getattr / frappe.get_attr / frappe.call / import_module; and a reach into
+    such a module (or a queue) by a name no reading can follow (`getattr(frappe, name)`, `vars(frappe)`,
+    `frappe.__dict__`). An allowed read: QUEUE_READS, a registry's job ids, the connection pinged or handed to
     Job.fetch / fetch_many."""
     refs = _Refs(src)
     handles = set()
@@ -913,8 +1020,14 @@ def raw_enqueue_lines(src: str) -> list[int]:
         path = refs.dotted(n, BACKGROUND_JOBS)
         if (path is not None and _guarded(path) and not _allowed_read(path)) or refs.last_name(n) in RQ_QUEUEING_METHODS:
             lines.add(n.lineno)
-    lines.update(line for line, name in refs.dynamic_names() if _guarded(name) or name in RQ_QUEUEING_METHODS
-                 or name in ("enqueue", "enqueue_doc", "get_queue", "Queue"))
+    lines.update(line for line, module in refs.star_imports if _reaches(module, ("frappe", "rq")))
+    lines.update(line for line, name in refs.dynamic_names() if _guarded(name) or _reaches(name, _GUARDED_ROOTS)
+                 or name in RQ_QUEUEING_METHODS or name in ("get_queue", "Queue"))
+    for line, obj in refs.opaque_access():
+        path = refs.dotted(obj, BACKGROUND_JOBS) or ""
+        if _reaches(path, _GUARDED_ROOTS) or (isinstance(obj, ast.Name) and any(
+                (s, obj.id) in handles for s in refs.enclosing_scopes(obj))):
+            lines.add(line)
     return sorted(lines)
 
 
