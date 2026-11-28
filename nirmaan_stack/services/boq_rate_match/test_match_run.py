@@ -110,7 +110,7 @@ class _Harness:
     """Patches every seam of run_match; records the writes."""
 
     def __init__(self, test, *, enabled=True, suggest=None, prev=None, stop=None, same_text=False, no_pool=False,
-                 editable=(10, 11, 12, 13)):
+                 editable=(10, 11, 12, 13), current_version=3):
         self.writes, self.cards_asked, self.judged, self.clients = [], [], [], []
         self.t = test
         run = {"boq": "T", "sheet_name": "S", "commit_version": None, "suggest_run": "BRSR-1"}
@@ -124,6 +124,8 @@ class _Harness:
                 return run
             if dt == MR.SUGGEST_DOCTYPE:
                 return srun
+            if dt == "BoQ Sheet":  # the sheet's current committed version
+                return current_version
             return real_get_value(dt, *a, **k)
 
         def get_all(dt, *a, filters=None, fields=None, order_by=None, limit=None, pluck=None, **k):
@@ -274,6 +276,15 @@ class TestRunMatch(FrappeTestCase):
     def test_switch_off_refuses_before_the_pool_is_read(self):
         with _Harness(self, enabled=False) as h, patch.object(MR, "job_pool") as ep:
             with self.assertRaises(MR.MatchRefused):
+                MR.run_match("BRMR-1")
+            ep.assert_not_called()
+        self.assertEqual(h.writes, [])
+
+    def test_a_sheet_recommitted_since_the_suggest_run_refuses(self):
+        # #1773 review Q5: a re-commit leaves the Suggest run active, at the old version. Its rows are not "no longer
+        # rate-editable"; the match refuses, saying why, before anything is written or read.
+        with _Harness(self, current_version=4) as h, patch.object(MR, "job_pool") as ep:
+            with self.assertRaisesRegex(MR.MatchRefused, "re-committed"):
                 MR.run_match("BRMR-1")
             ep.assert_not_called()
         self.assertEqual(h.writes, [])

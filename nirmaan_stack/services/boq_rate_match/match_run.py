@@ -241,6 +241,9 @@ def run_match(run_name, *, only_rows=None, resume=False, client=None, card_clien
     if not srun or srun["status"] != "complete" or not srun["active"] or (srun["boq"], srun["sheet_name"]) != (boq, sheet):
         raise MatchRefused("The Suggest run this match follows is no longer the sheet's active complete run.")
     cv = srun["committed_version"]
+    # A re-commit leaves the Suggest run active at its old version; its rows name another version's rows (#1773 Q5).
+    if frappe.db.get_value("BoQ Sheet", {"boq": boq, "sheet_name": sheet, "is_current": 1}, "commit_version") != cv:
+        raise MatchRefused("The sheet was re-committed since the Suggest run this match follows; run Suggest again.")
     frappe.db.set_value(MATCH_DOCTYPE, run_name, {"status": "running", "commit_version": cv})
     frappe.db.commit()
 
