@@ -680,6 +680,37 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
                                                      app_root=app)
         self.assertEqual([f.split(":")[0] for f in found], ["Subscript Row", "Named Row", "Relative Row"], found)
 
+    def test_every_hook_shape_and_import_the_fourth_bypass_hunt_found_is_followed(self):
+        # #1795 bypass hunt, pass 4: hooks.py shapes, an explicit import_module package, a relative __import__, and a
+        # reversed table name.
+        app = self.doctype_dir / "app"
+        doctype_dir = app / "nirmaan_stack" / "nirmaan_stack" / "doctype"
+        (app / "nirmaan_stack" / "services").mkdir(parents=True)
+        (app / "nirmaan_stack" / "services" / "namer.py").write_text(
+            "from frappe.model.naming import make_autoname\ndef name_row(doc, method=None):\n"
+            "    doc.name = make_autoname('SR-.#')\n")
+        (app / "nirmaan_stack" / "hooks.py").write_text(
+            "NAME_ROW = 'nirmaan_stack.services.namer.name_row'\n"
+            "_BG = ['Comp Row']\n"
+            "doc_events = {'Nested Row': {}}\n"
+            "doc_events['Nested Row']['before_insert'] = 'nirmaan_stack.services.namer.name_row'\n"
+            "doc_events.setdefault('Default Row', {})['before_insert'] = 'nirmaan_stack.services.namer.name_row'\n"
+            "more = {'Named Value Row': {'before_insert': NAME_ROW}}\n"
+            "comp = {dt: {'before_insert': NAME_ROW} for dt in _BG}\n")
+        rows = {"Nested Row": "pass\n", "Default Row": "pass\n", "Named Value Row": "pass\n", "Comp Row": "pass\n",
+                "Package Row": "import importlib\nimportlib.import_module('.namer', 'nirmaan_stack.services')\n",
+                "Dunder Row": "__import__('sibling', globals(), None, ['name_it'], 1)\n",
+                "Reversed Row": "import frappe\nfrappe.db.sql(f\"update `{'seireSbat'[::-1]}` set current = 1\")\n"}
+        for name, controller in rows.items():
+            folder = doctype_dir / name.lower().replace(" ", "_")
+            folder.mkdir(parents=True)
+            (folder / f"{folder.name}.json").write_text(json.dumps({"name": name, "autoname": "hash"}))
+            (folder / f"{folder.name}.py").write_text(controller)
+        (doctype_dir / "dunder_row" / "sibling.py").write_text(
+            "from frappe.model.naming import getseries\ndef name_it(doc):\n    doc.name = getseries('DR', 3)\n")
+        found = counted_names_on_background_doctypes(doctype_dir, list(rows), {}, app_root=app)
+        self.assertEqual(sorted({f.split(":")[0] for f in found}), sorted(rows), found)
+
     def test_a_relative_import_and_every_hook_naming_the_doctype_are_followed(self):
         app = self.doctype_dir / "app"
         pkg = app / "nirmaan_stack" / "nirmaan_stack" / "utils"
@@ -883,6 +914,20 @@ class RawEnqueues(unittest.TestCase):
                "patch.object(frappe, 'enqueue', side_effect=print)\n"
                "boq_doc.origin = 'upload'\n")
         self.assertEqual(raw_enqueue_lines(src), [5, 6, 8, 12, 13])
+
+    def test_every_route_the_fourth_bypass_hunt_found_counts(self):
+        # #1795 bypass hunt, pass 4: each counted line has a method the caller names queued (now or by the scheduler).
+        src = ("import frappe\n"
+               "from frappe.core.doctype.scheduled_job_type import scheduled_job_type as sjt\n"
+               "from frappe.utils.safe_exec import safe_exec\n"
+               "sjt.insert_single_event('Daily', 'm.f')\n"
+               "frappe.get_doc({'doctype': 'Server Script', 'script_type': 'Scheduler Event'}).insert()\n"
+               "frappe.db.sql('update \"tabScheduled Job Type\" set method = %s', 'm.f')\n"
+               "safe_exec(\"frappe.enqueue(method, queue='long')\", None, {'method': 'm.f'})\n"
+               "def submit_later(doc, kind='action'):\n"
+               "    getattr(doc, '_'.join(('queue', kind)))('submit')\n"
+               "    getattr(doc, fieldname)\n")
+        self.assertEqual(raw_enqueue_lines(src), [4, 5, 6, 7, 9])
 
     def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
         src = ("from frappe.utils.background_jobs import get_queue\n"
