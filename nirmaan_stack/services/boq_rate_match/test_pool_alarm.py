@@ -29,14 +29,17 @@ class TestPoolAlarm(FrappeTestCase):
         self.dir = tempfile.mkdtemp(prefix="pool_alarm_test_")
         self.path = os.path.join(self.dir, "boq_rate_match", f"match_pool_v{P.POOL_FORMAT}.pkl")
         os.makedirs(os.path.dirname(self.path))
-        self.started = frappe.utils.now_datetime()
+        self.now = frappe.utils.now_datetime()     # Frappe's clock, stopped here for every check
+        clock = patch.object(frappe.utils, "now_datetime", return_value=self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def tearDown(self):
         frappe.db.rollback()
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def _mark(self, minutes_ago, migrating=True):
-        at = frappe.utils.now_datetime() - timedelta(minutes=minutes_ago)
+        at = self.now - timedelta(minutes=minutes_ago)
         mark = {"migrating": True} if migrating else {"oid": 1}
         with open(os.path.join(os.path.dirname(self.path), "migrated.json"), "w", encoding="utf-8") as f:
             json.dump({**mark, "at": str(at)}, f)
@@ -47,7 +50,7 @@ class TestPoolAlarm(FrappeTestCase):
             return A.check_pool_alarms()
 
     def _rows(self):
-        return frappe.get_all("Error Log", filters={"creation": [">=", self.started], "method": ["like", "Match pool%"]},
+        return frappe.get_all("Error Log", filters={"creation": [">=", self.now],"method": ["like", "Match pool%"]},
                               fields=["method", "error"], order_by="creation asc")
 
     def test_a_migrate_holding_the_gate_past_60_minutes_writes_one_row_naming_since_when(self):

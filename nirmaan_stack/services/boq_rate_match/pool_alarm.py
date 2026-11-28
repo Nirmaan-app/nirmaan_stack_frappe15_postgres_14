@@ -10,6 +10,17 @@ Error Log row (no notification) per EPISODE of:
 
   the gate held     the migrate mark says "migrating" with an `at` more than 60 minutes ago (a migrate that died, or
                     one still running): the title names the cause and the mark's `at`.
+  a stale pool      the pool file's mtime (the age pool.is_fresh already trusts) is more than POOL_MAX_AGE_SEC (1 day)
+                    old: the title names that build time. A missing file is the auto-build check's case, not this one.
+
+ONE ROW PER EPISODE, with nothing written but that row: the episode is in the title (the mark's `at`, which
+before_migrate stamps anew on every migrate; the file's mtime, which every build changes), and a row with that title
+already in Error Log means no new one. So the gate opening and closing again past 60 minutes, or a new build going
+stale, is a new title and a new row. (Log Settings' Error Log clean-up, 30 days by default, lets a longer episode
+write again once its row is cleared.)
+
+Never on a dev site (`nirmaan_env == "dev"`, which never builds a pool). Each alarm is guarded on its own: one that
+fails is logged to the `boq_rate_match` log and the other still runs; the call never raises.
 """
 import datetime
 import json
@@ -22,6 +33,7 @@ GATE_ALARM_AFTER_SEC = 3600
 
 
 def check_pool_alarms():
+    """Write the Error Log row of each alarm whose episode has none yet (above). -> the titles written. Never raises."""
     if frappe.conf.get("nirmaan_env") == "dev":
         return []
     written = []
