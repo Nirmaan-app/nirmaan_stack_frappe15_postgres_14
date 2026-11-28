@@ -88,6 +88,46 @@ class TestLineIdentity(FrappeTestCase):
             self._stored_identity(self._match_on(self._line("A", "Cashfree"), line_identity="CHOSEN"))
         )
 
+    def test_a_passbook_row_on_a_line_that_cannot_be_read_is_refused(self):
+        """With no identity it would be held by its Txn Id alone, and an identity-keyed row of the same bank
+        payment would not meet it in the index."""
+        match = frappe.new_doc(MATCH_DOCTYPE)
+        match.update(
+            {
+                "import_row": f"TESTGONE-{self.token}",
+                "import_batch": stage_batch(),
+                "transfer_id": f"TESTS{self.token}",
+                "source": ICICI,
+                "target_doctype": "Project Payments",
+                "target_name": f"TEST-PAY-{frappe.generate_hash(length=10)}",
+                "target_amount": 4250.0,
+                "match_kind": "Settled",
+                "match_basis": "Manual",
+            }
+        )
+        match.flags.ignore_links = True
+
+        with self.assertRaisesRegex(frappe.ValidationError, f"TESTGONE-{self.token}"):
+            match.insert(ignore_permissions=True)
+
+    def test_a_line_whose_txn_id_is_held_by_a_row_with_no_identity_is_held_by_its_txn_id_too(self):
+        line = self._line("A")
+        frappe.db.sql(
+            """INSERT INTO "tabOutflow Row Match"
+               (name, import_row, transfer_id, line_identity, target_doctype, target_name, match_kind,
+                created_by_import, source, creation, modified)
+               VALUES (%s, %s, %s, NULL, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
+            (
+                frappe.generate_hash(length=12),
+                f"TESTGONE-{self.token}",
+                f"TESTS{self.token}",
+                f"TESTNPE-{frappe.generate_hash(length=10)}",
+                ICICI,
+            ),
+        )
+
+        self.assertFalse(self._stored_identity(self._match_on(line)))
+
     def test_it_is_frozen_after_insert(self):
         match = self._match_on(self._line("A"))
 
