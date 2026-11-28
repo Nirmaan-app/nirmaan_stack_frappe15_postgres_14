@@ -8,6 +8,7 @@ a refusal is a different OUTCOME from a warning, not a louder one. A caller that
 "show a message" would import a batch with nothing new in it.
 """
 
+import hashlib
 import unittest
 from datetime import date
 from decimal import Decimal
@@ -21,6 +22,7 @@ from nirmaan_stack.services.outflow_import.duplicates import (
     WIDE_IDENTITY_SOURCES,
     find_prior_sighting,
     find_prior_sightings,
+    identity_key,
     index_prior_sightings,
     match_repeat,
     row_identity,
@@ -666,6 +668,66 @@ class TestSourceAwareIdentity(unittest.TestCase):
         """`None` and `""` must not be two different identities for the same absent fact."""
         row = _Row("TXN-1", Decimal("5.00"), self.DATE, direction=None, remarks=None)
         self.assertEqual(row_identity_of(row, "ICICI Bank Statement"), ("TXN-1", Decimal("5.00"), self.DATE, "", ""))
+
+
+class TestIdentityKey(unittest.TestCase):
+    """`identity_key`: one text per identity, for the one-Expense index's key on a bank passbook."""
+
+    DATE = date(2026, 3, 18)
+
+    def _key(self, transfer_id="TXN-1", amount="1000.00", on=DATE, direction="Debit", remarks="Made-up narration"):
+        return identity_key(
+            row_identity(
+                transfer_id,
+                Decimal(amount),
+                on,
+                source="ICICI Bank Statement",
+                direction=direction,
+                remarks=remarks,
+            )
+        )
+
+    def test_one_bank_line_read_twice_has_one_key(self):
+        self.assertEqual(self._key(), self._key())
+
+    def test_each_field_of_the_identity_changes_the_key(self):
+        for other in (
+            {"transfer_id": "TXN-2"},
+            {"amount": "1000.01"},
+            {"on": date(2026, 3, 19)},
+            {"direction": "Credit"},
+            {"remarks": "Made-up narration 2"},
+        ):
+            with self.subTest(other):
+                self.assertNotEqual(self._key(**other), self._key())
+
+    def test_the_amounts_scale_does_not_split_one_line_in_two(self):
+        """A Currency column reads back 1000.0 where the sheet wrote 1000: one amount, so one key."""
+        for amount in ("1000", "1000.0", "1000.000000000"):
+            with self.subTest(amount):
+                self.assertEqual(self._key(amount=amount), self._key())
+        self.assertEqual(self._key(amount="0.00"), self._key(amount="-0"))
+
+    def test_text_in_one_field_never_reads_as_the_next(self):
+        self.assertNotEqual(
+            self._key(direction="Debit", remarks="X narration"),
+            self._key(direction="DebitX", remarks=" narration"),
+        )
+
+    def test_a_line_whose_date_could_not_be_read_still_has_a_key_of_its_own(self):
+        self.assertEqual(self._key(on=None), self._key(on=None))
+        self.assertNotEqual(self._key(on=None), self._key())
+
+    def test_it_fits_a_data_field_however_long_the_narration(self):
+        self.assertLessEqual(len(self._key(remarks="N" * 5000)), 140)
+
+    def test_the_key_of_a_stored_line_never_changes(self):
+        """A match row keeps the key it was written with, and the index compares new keys with stored
+        ones. A change to this value needs a patch that rewrites every stored key."""
+        self.assertEqual(
+            self._key(on=date(2026, 8, 1)),
+            hashlib.sha256(b'["TXN-1","1000","2026-08-01","Debit","Made-up narration"]').hexdigest(),
+        )
 
 
 class TestSourceVocabulary(unittest.TestCase):
