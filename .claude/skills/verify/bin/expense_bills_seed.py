@@ -28,7 +28,7 @@ def line_and_match(source: str, doctype: str, expense: str, amount: float, **row
     line = frappe.get_doc({"doctype": "Outflow Import Row", "import_batch": batch, "transfer_id": transfer_id,
                            "amount": amount, "row_status": "Settled", "direction": "Debit", **row}
                           ).insert(ignore_permissions=True).name
-    frappe.get_doc({"doctype": "Outflow Row Match", "import_row": line, "import_batch": batch,
+    frappe.get_doc({"doctype": "Outflow Row Match", "import_row": line, "import_batch": batch, "source": source,
                     "transfer_id": transfer_id, "target_doctype": doctype, "target_name": expense,
                     "target_amount": amount, "match_kind": "Settled",
                     "match_basis": "card statement" if source.endswith("Card Statement") else "cashbook remark",

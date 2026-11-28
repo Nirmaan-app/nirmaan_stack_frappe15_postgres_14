@@ -7,8 +7,8 @@ its `source`.
     DEVENV test --module nirmaan_stack.nirmaan_stack.doctype.outflow_row_match.test_outflow_row_match
 
 The one-Expense index keys a bank passbook line on `line_identity`, so no writer of a match record may leave it
-out or choose it, and it picks that key by `source`. The record's other rules (the one-way Reversed stamp, the freeze) are pinned in
-`api/outflow_import/test_match_record`.
+out or choose it, and it picks that key by `source`. The record's other rules (the one-way Reversed stamp, the
+freeze) are pinned in `api/outflow_import/test_match_record`.
 
 Every line and match record is written inside the test's transaction and rolled back.
 """
@@ -110,24 +110,6 @@ class TestLineIdentity(FrappeTestCase):
 
         with self.assertRaisesRegex(frappe.ValidationError, f"TESTGONE-{self.token}"):
             match.insert(ignore_permissions=True)
-
-    def test_a_line_whose_txn_id_is_held_by_a_row_with_no_identity_is_held_by_its_txn_id_too(self):
-        line = self._line("A")
-        frappe.db.sql(
-            """INSERT INTO "tabOutflow Row Match"
-               (name, import_row, transfer_id, line_identity, target_doctype, target_name, match_kind,
-                created_by_import, source, creation, modified)
-               VALUES (%s, %s, %s, NULL, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
-            (
-                frappe.generate_hash(length=12),
-                f"TESTGONE-{self.token}",
-                f"TESTS{self.token}",
-                f"TESTNPE-{frappe.generate_hash(length=10)}",
-                ICICI,
-            ),
-        )
-
-        self.assertFalse(self._stored_identity(self._match_on(line)))
 
     def test_a_record_that_created_its_target_must_name_its_source(self):
         """The one-Expense index picks a record's key by its source. With none, a passbook line's record would

@@ -220,42 +220,6 @@ class TestOneBankLineInTwoBatchesGetsOneExpense(OneLineInTwoBatchesCase):
         self.assertEqual(self._settled_to(self.second), [])
 
 
-class TestAPaymentHeldByARowWithNoLineIdentityTakesNoSecondExpense(PassbookLinesCase):
-    """A created-Expense row of a bank passbook with no `line_identity` -- its line was gone when the patch filled
-    them -- is held by its Txn Id, the rule before line identities: a line of that Txn Id staged again by a later
-    statement may be the same bank payment, so it takes no Expense of its own."""
-
-    def setUp(self):
-        super().setUp()
-        self.held_by = self._non_project_expense(amount=4250.0, status="Paid")
-        frappe.db.sql(
-            """INSERT INTO "tabOutflow Row Match"
-               (name, import_batch, import_row, transfer_id, line_identity, target_doctype, target_name,
-                match_kind, created_by_import, source, creation, modified)
-               VALUES (%s, %s, %s, %s, NULL, %s, %s, 'Settled', 1, %s, NOW(), NOW())""",
-            (
-                frappe.generate_hash(length=12),
-                self._batch(),
-                f"TESTGONE-{self.token}",
-                f"TESTS{self.token}",
-                NON_PROJECT_EXPENSE,
-                self.held_by,
-                ICICI,
-            ),
-        )
-        frappe.db.commit()
-
-    def test_a_create_on_a_line_of_its_txn_id_is_refused_and_names_its_expense(self):
-        line = self._line_in(self._batch(), self._remarks("1"))
-
-        with self.assertRaises(AlreadyImportedError) as refused:
-            self._create(line, confirm_mismatch=True)
-
-        self.assertIn(self.held_by, str(refused.exception))
-        self.assertEqual(self._settled_to(line), [])
-        self.assertEqual(self._expenses_of(line), [])
-
-
 class RawMatchRowsCase(FrappeTestCase):
     """Raw created-Expense match rows inside this test's transaction: the rollback removes them and the lines
     staged for them, and puts back an index the test dropped."""

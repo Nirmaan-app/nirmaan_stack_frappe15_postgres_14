@@ -47,7 +47,7 @@ from nirmaan_stack.services.outflow_import.import_created_expense import (  # no
     IMPORT_CREATED_EXPENSE_INDEX,
     IMPORT_CREATED_EXPENSE_KEY,
     IMPORT_CREATED_EXPENSE_PREDICATE,
-    line_identity_to_store,
+    line_identity_of,
     transfers_with_two_import_created_expenses,
 )
 # #1606: a hand Link recognises this index's refusal by this name.
@@ -67,16 +67,19 @@ class OutflowRowMatch(Document):
         if not (self.target_doctype or "").strip() or not (self.target_name or "").strip():
             frappe.throw("target_doctype and target_name are required for an outflow row match.")
         if self.is_new():
+            # The one-Expense index picks a created Expense's key by `source` (`IMPORT_CREATED_EXPENSE_KEY`).
+            if self.created_by_import and not (self.source or "").strip():
+                frappe.throw("source is required for an outflow row match that created its target.")
             self._snapshot_line_identity()
         self._assert_kind_is_legal()
 
     def _snapshot_line_identity(self):
         """`line_identity`'s one writer: what the bank printed on this row's line, for a bank passbook;
-        blank on every other source, and on a line whose Txn Id a row with no identity already holds
-        (`import_created_expense.line_identity_to_store`, which refuses a passbook line it cannot read).
-        Set here, on every insert, so that no writer of a match record can leave it out or pass its own:
-        the one-Expense index keys a passbook line on it. Frozen after insert with the other fields."""
-        self.line_identity = line_identity_to_store(self.source, self.import_row, self.transfer_id)
+        blank on every other source (`import_created_expense.line_identity_of`, which refuses a passbook
+        line it cannot read). Set here, on every insert, so that no writer of a match record can leave it
+        out or pass its own: the one-Expense index keys a passbook line on it. Frozen after insert with the
+        other fields."""
+        self.line_identity = line_identity_of(self.source, self.import_row)
 
     def _assert_kind_is_legal(self):
         """The one-way stamp, and the freeze around it (ADR-0020 D3)."""
@@ -187,9 +190,9 @@ def ensure_one_import_created_expense_per_transfer():
       (`duplicates.WIDE_IDENTITY_SOURCES`), so each line takes its own created Expense. One bank line still
       takes only one. A hand Create does not lock its line, so this index is what refuses the second of two
       Creates that started together; and two statements that overlap stage one bank line twice, so the key is
-      what the bank printed, never the staged row (`import_row`), or each copy would take an Expense. A row
-      with no `line_identity` is held by its Txn Id, and so is every later line of that Txn Id
-      (`import_created_expense.line_identity_to_store`). The key's text is
+      what the bank printed, never the staged row (`import_row`), or each copy would take an Expense. Every
+      row the index covers has its `source`, and every such row of a bank passbook its `line_identity`:
+      `validate` refuses to insert one without. So the index is the whole rule. The key's text is
       `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`.
 
     ⚠️ `IF NOT EXISTS` MATCHES BY NAME, so on a database that has an earlier shape of the index this is a no-op
