@@ -808,3 +808,10 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   which fields drive a price, gets what is left of it minus a reserve for the steps after; when that is too little the
   step is skipped and the match pool is saved without those fields, and the build says so. *Avoid*: job clock (a job is
   a construction project here), timer. (#1741.)
+
+- **Pool alarm** — the warning, written to the error log, that users may be matching against an old match pool: a
+  migrate has kept the migrate mark at "migrating" for over an hour (it died, or is stuck), or the match pool was last
+  built more than a day ago. Each is said once per **episode**: from the moment it becomes true until it stops (a
+  migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
+  one and builds nothing. Never on a dev site, which never builds a match pool. *Avoid*: pool notification, stale-pool
+  error. (#1794, owner 2026-11-28.)
