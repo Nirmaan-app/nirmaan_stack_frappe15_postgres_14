@@ -62,17 +62,18 @@ IS KEPT ...", and § The Suggest run store.
 Before CAT: **DU-3**, the fix slice from the DU-2 review of the Ducting rows (the last `## Slice DU-3`
 section of `boq-upload-plan.md`).
 
-**BCS lane (branch `feature/boq-bcs`, dev2):** slice **BCS-FX**, the lane's final fix slice, took main in (SRS-1 + SRS-2;
-dev2 migrated for SRS-1's three DocTypes; no rate file; Electrical v75, HVAC v91) and fixed the index manifest's miss of the
-BCS-4 / BCS-5 indexes (`services/index_manifest.py`: the next migrate builds `BoQ_Row_Helper_Edit_boq_idx`). Built (rules:
-`.claude/context/domain/boq-pricing-editor.md` § "The final fix slice - BCS-FX"; the store: `boq-rate-master.md` § The Suggest
-run store): the AI Suggest Records' suggested BCS supply at the run; note point 5 (BoQ supply but no BCS supply) with the
-margins' "*"; a cleared BCS cost box saved as "not entered" (every box cleared = the row's cost removed, kept in history); the
-BCS-RV1 row-review display fixes (Indian numbers, the "BoQ amount" column, "RO" quantities, the merged block cell, "On summary",
-the Calculator's folded BCS line, Pricing Inputs out of its picker) and six wordings. Next: the BCS merge into main and the
-deploy (pre-pack, runbook). Open: a per-box blank beside a filled box needs a schema change (owner's call); the Admin reprice
-of an old Suggest record fills its BCS supply (owner to confirm); a typed 0 beside a box the user then clears goes with it
-(decided while the owner was away; owner to confirm); point 4's quantity-0 rows such as BOQ-26-00012 row 48 (N9).
+**BCS lane (branch `feature/boq-bcs`, dev2):** slice **BCS-M1**, the lane's merge slice, took main's CAT-3 tip in (HVAC
+v92 loaded on dev2, `item_notes` migrated, Electrical v75 kept) so the owner can fast-forward `feature/boq-pricing-helper` to this
+branch with one push. Two fixes came with it: CAT-3's `item_values` no longer shows a no-cost user the BCS-withheld Pricing Input
+(`rate_master.py`), and CAT-3's `catalogueLabels.test.ts` reads its file through `parseJson` (oxlint). Rules: BCS-FX's
+(`.claude/context/domain/boq-pricing-editor.md` § "The final fix slice - BCS-FX"; the store: `boq-rate-master.md` § The Suggest
+run store). Next: the owner's push, then the main lane updates main dev (the BCS DocTypes, the next migrate's
+`BoQ_Row_Helper_Edit_boq_idx`, Electrical v75), then the deploy (pre-pack, runbook). Open: a per-box blank beside a filled box
+needs a schema change (owner's call); the Admin reprice of an old Suggest record fills its BCS supply (owner to confirm); a typed
+0 beside a box the user then clears goes with it (decided while the owner was away; owner to confirm); point 4's quantity-0 rows
+such as BOQ-26-00012 row 48 (N9); a no-cost user may meet the withheld row's values for up to a minute after an Admin
+deactivates it (the served cache), and each no-cost Electrical config read re-reads the items; CAT-3's `catalogueLabels.json`
+fixture still names Electrical v72 (this branch has v75).
 
 The session that starts the next slice replaces this section with: the slice's name, what it must
 deliver, and what is left.
