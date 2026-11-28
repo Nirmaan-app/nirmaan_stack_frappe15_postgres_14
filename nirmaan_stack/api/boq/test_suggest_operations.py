@@ -191,6 +191,25 @@ class TestSuggestAndMatchAsBackgroundOperations(FrappeTestCase):
         self.assertIn("stopped unexpectedly", status["error"])
         self.assertEqual(get_status(op_id=self._press())["state"], "queued")
 
+    def test_a_suggest_past_its_time_limit_ends_in_the_operations_time_limit_words_and_keeps_its_checkpoints(self):
+        """#1795: as classify and parse do. The batch checkpointed before the limit stays on the failed run."""
+        from rq.timeouts import JobTimeoutException
+
+        def one_batch_then_the_limit(boq, sheet_name, checkpoint_cb=None, **kwargs):
+            checkpoint_cb([{"excel_row": 2, "description": "d", "attributes": {"tag": {"value": "r2"}}}], [2])
+            frappe.db.commit()                      # what extraction's checkpoint does after each batch
+            raise JobTimeoutException("Task exceeded maximum timeout value")
+
+        op_id = self._press()
+        status = self._work(op_id, extract=one_batch_then_the_limit)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["error"], "This operation took longer than its time limit and was stopped.")
+        run = frappe.get_all(_RUN, filters={"boq": self.boq, "sheet_name": self.sheet},
+                             fields=["status", "attempted_rows"], order_by="creation desc", limit=1)[0]
+        self.assertEqual(run.status, "failed")
+        self.assertEqual(frappe.parse_json(run.attempted_rows), [2])
+        self.assertEqual(get_status(op_id=self._press())["state"], "queued")
+
     def test_a_complete_suggest_queues_its_match_as_its_own_operation_shown_queued(self):
         op_id = self._press()
         status = self._work(op_id, match_enabled=True)
