@@ -631,6 +631,40 @@ class CountedNamesOnBackgroundDoctypes(unittest.TestCase):
         self.assertIn("Sample Row", found[0])
         self.assertIn("Hooked Row", found[1])
 
+    def test_every_route_the_second_bypass_hunt_found_is_refused(self):
+        # #1795 bypass hunt, pass 2, in the controller itself.
+        for imports, line in (
+                ("import frappe", 'frappe.get_attr("frappe.model.naming.make_" + "autoname")("SR-.#")'),
+                ("import frappe", 'frappe.db.sql("update `tabSer" + "ies` set current = current + 1")'),
+                ("import frappe", 'frappe.get_doc("Document Naming Settings").update_series_start()'),
+                ("import frappe", 'self.meta.autoname = "SR-.#####"')):
+            with self.subTest(line=line):
+                self.doctype("Sample Row", autoname="",
+                             controller=f"{imports}\nclass X(Document):\n    def autoname(self):\n        {line}\n")
+                self.assertEqual(len(self.findings(["Sample Row"])), 1, self.findings(["Sample Row"]))
+
+    def test_a_relative_import_and_every_hook_naming_the_doctype_are_followed(self):
+        app = self.doctype_dir / "app"
+        pkg = app / "nirmaan_stack" / "nirmaan_stack" / "utils"
+        pkg.mkdir(parents=True)
+        (pkg / "namer.py").write_text("from frappe.model.naming import make_autoname\n"
+                                      "def next_name():\n    return make_autoname('SR-.#')\n")
+        (app / "nirmaan_stack" / "hooks.py").write_text(
+            "doc_events: dict = {}\n"
+            "override_doctype_class = {'Hooked Row': 'nirmaan_stack.nirmaan_stack.utils.namer.Counted'}\n"
+            "doc_events.update({'Updated Row': {'before_insert': 'nirmaan_stack.nirmaan_stack.utils.namer.x'}})\n")
+        doctype_dir = app / "nirmaan_stack" / "nirmaan_stack" / "doctype"
+        for name, controller in (("Sample Row", "from ...utils.namer import next_name\n"), ("Hooked Row", "pass\n"),
+                                 ("Updated Row", "pass\n")):
+            folder = doctype_dir / name.lower().replace(" ", "_")
+            folder.mkdir(parents=True)
+            (folder / f"{folder.name}.json").write_text(json.dumps({"name": name, "autoname": "hash"}))
+            (folder / f"{folder.name}.py").write_text(controller)
+        found = counted_names_on_background_doctypes(doctype_dir, ["Sample Row", "Hooked Row", "Updated Row"], {},
+                                                     app_root=app)
+        self.assertEqual([f.split(":")[0] for f in found], ["Sample Row", "Hooked Row", "Updated Row"], found)
+        self.assertTrue(all("utils/namer.py:3" in f for f in found), found)
+
     def test_hash_and_names_that_take_no_number_pass(self):
         controller = (
             "# getseries( in a comment\n"
@@ -759,17 +793,40 @@ class RawEnqueues(unittest.TestCase):
                "from frappe import *\n"
                "from frappe.twofactor import enqueue as later\n"
                "from frappe.core.doctype.prepared_report import prepared_report as pr\n"
-               "from frappe.desk.reportview import delete_items\n"
+               "from frappe.utils.safe_exec import safe_enqueue\n"
                "later('m.f')\n"
                "pr.enqueue('m.f')\n"
                "frappe.get_doc('Scheduled Job Type', 'm').enqueue(force=True)\n"
-               "delete_items()\n"
+               "safe_enqueue('m.f')\n"
                "importlib.import_module('frappe').enqueue('m.f')\n"
                "__import__('frappe').enqueue_doc('ToDo', 'x', 'f')\n"
                "getattr(frappe, 'en' + 'queue')('m.f')\n"
                "vars(frappe)['enqueue']('m.f')\n"
                "frappe.__dict__['enqueue']('m.f')\n")
         self.assertEqual(raw_enqueue_lines(src), [2, 6, 7, 8, 9, 10, 11, 12, 13, 14])
+
+    def test_every_route_the_second_bypass_hunt_found_counts(self):
+        # #1795 bypass hunt, pass 2: each counted line queues an RQ job inside the app.
+        src = ("import frappe, operator\n"
+               "from frappe.utils.background_jobs import enqueue as start\n"
+               "from frappe.core.doctype.rq_job.rq_job import Job, get_queues\n"
+               "def reads():\n"
+               "    from frappe.utils.background_jobs import get_job as start\n"
+               "    return start('x')\n"
+               "start('m.f')\n"
+               "RUNNER = 'frappe.enqueue'\n"
+               "frappe.get_attr(RUNNER)('m.f')\n"
+               "frappe.get_job('p').cancel(enqueue_dependents=True)\n"
+               "get_queues()[0]._enqueue_job(Job.create('m.f'))\n"
+               "operator.methodcaller('enqueue', 'm.f')(frappe)\n"
+               "frappe.get_attr(f\"frappe.{'enqueue'}\")('m.f')\n"
+               "exec(\"import frappe; frappe.enqueue('m.f')\")\n"
+               "exec(code_from_somewhere)\n"
+               "class Runner:\n"
+               "    from frappe import enqueue as run\n"
+               "eval(formula, {'__builtins__': {}})\n"
+               "eval('1 + 1')\n")
+        self.assertEqual(raw_enqueue_lines(src), [7, 8, 9, 10, 11, 12, 13, 14, 15, 17])
 
     def test_a_queue_only_read_for_its_jobs_is_no_enqueue(self):
         src = ("from frappe.utils.background_jobs import get_queue\n"
