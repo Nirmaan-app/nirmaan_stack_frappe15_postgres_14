@@ -949,12 +949,21 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
   pointer moves only the inline style changes (no React render); the end box is set once on pointer-up; the content is the
   `children` element, so the window's own render never re-renders it. A position or size in `SheetPricingPage` state would
   re-render the whole page on every pointer move.
+- **Where a window opens (owner, 29 Nov 23:14):** never over the action row. `FloatingWindow` measures the element matching
+  `anchorSelector` (`TENDERING_ACTION_ROW`, the row's `data-floating-anchor="tendering-action-row"` attribute) once, at open,
+  and `tenderingTools.placeBelowAnchor` puts the window's top 8 px below the row's bottom edge, height cut to the room left:
+  the BoQ summary against the right edge, the Calculator at the row's left edge and 24 px lower, so both title bars show.
+  No row on screen (toolbars collapsed) = centred, as before. Dragging stays free; nothing remembers a position (the box
+  lives in the window and goes when it closes). ⚠️ Keep the attribute on the row: without it both windows open centred,
+  over the row, again (`tenderingButtons.test.ts` pins it). Both windows close by the one shared X in the top bar
+  (`aria-label` "Close <title>", hover "Close (Esc)"); focus goes back to the button that opened it.
 - **The BoQ summary window** (`BoqSummaryWindow.tsx`) mounts `BoqSummaryBlock` with `live` (the current sheet's figures from
   `liveSheetFigures` over the page's OWN `get_priced_rows` / `get_bcs_state` / `get_sheet_bcs_rates` messages - no second load;
   the block skips its read of that sheet) and `refreshToken` ("Refresh" re-reads the other sheets and the summary inputs). It
   is mounted only while open, `memo`'d on the page's per-fetch objects + a `useCallback` closer, and computes from
   `useDeferredValue` copies, so a page render that changes none of them never reaches it. It closes on a sheet switch (its
-  live line is per-sheet). The hub calls the block with `boqId` only - unchanged.
+  live line is per-sheet). The hub calls the block with `boqId` only - unchanged. The window passes `foldable={false}`: no
+  Fold / Open button there and the body always shows (owner 29 Nov 23:55); the hub keeps Fold (the default).
 - **The Calculator window** (`CalculatorWindow.tsx`) mounts `PricingCalculator` UNCHANGED with `discipline` only (`key` =
   the package, so a switch starts blank). ⚠️ Never pass it `onUse`, saved edits or any save callback on the BoQ page: its
   sentinel row numbers can match a real row. The package switch is `calculatorPackages(CALCULATOR_WORKBOOKS)` (a new package =

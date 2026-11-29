@@ -13,10 +13,11 @@ page's floating tools (TB-1)".
 - **TB-1, built, awaiting review (not pushed):** the action row reads "Sheet summary" (renamed only), then "BoQ summary" and
   "Calculator" (Admin + Estimates); compact buttons, "Fast render" a switch, Full screen / Lock / Freeze columns / Save now as
   icons with their names on hover - one line at 1366 and 1280 px (normal and Full screen). The BoQ summary window shows the
-  hub's block (same controls and save) with the current sheet's line live from the page's own reads and the other sheets read
-  on open + Refresh; the Calculator window mounts the Calculator pages' component unchanged with a package switch built from
-  `CALCULATOR_WORKBOOKS`. Both move, resize, keep on screen and close by X / Esc; no package, no server change, no new grid
-  prop. The before / after speed check (keyboard moves, typing in a cell, scroll, the search box, a saved rate) shows no change
+  hub's block (same controls and save, but no Fold button: the hub keeps it) with the current sheet's line live from the
+  page's own reads and the other sheets read on open + Refresh; the Calculator window mounts the Calculator pages' component
+  unchanged with a package switch built from `CALCULATOR_WORKBOOKS`. Both open below the action row (the BoQ summary on the
+  right, the Calculator at the row's left, lower), move, resize, keep on screen and close by their X / Esc; no package, no
+  server change, no new grid prop. The before / after speed check (keyboard moves, typing in a cell, scroll, the search box, a saved rate) shows no change
   with the windows closed or open. Speed-check edits on BOQ-26-00143 "BOQ" rows 169 / 171 / 174 (column J) were typed back
   to their figures; their save trail stays in `BoQ Cell Pricing`.
 - **Next:** the deploy (frontend only: the build; no migrate, no rate file, no hooks.py).
