@@ -26,6 +26,7 @@ import { bcsAmountColumns, bcsLiveRateKinds, bcsMarginPercent, formatBcsMargin }
 import type { BcsSectionTotals } from "./bcsRollup";
 import { bcsFigureText } from "./rate-helper/bcsSide";
 import { NOT_FINAL_LINE, NOT_FINAL_MARK, point5Rows } from "./bcsPoint5";
+import { mergeLiveFigures, sheetsToRead, type LiveSheet } from "./boqSummaryLive";
 import type { BcsRowRate, BcsSource, ColumnDescriptor, ColumnFormula, GetBcsStateResponse, GetPricedRowsResponse,
   GetSheetBcsRatesResponse, PricedRow, ReconciliationChoiceRef } from "./boqTypes";
 
@@ -187,19 +188,20 @@ export function useBoqSummary(boqId: string | undefined) {
   return { allowed, summary: allowed ? (res.data?.message ?? null) : null, mutate: res.mutate, error: res.error };
 }
 
-/** The listed sheets' three reads, fetched one sheet after another (never N parallel calls), then their figures. */
-export function useSheetFigures(boqId: string | undefined, sheets: { sheet_name: string; committed_version: number }[]) {
+/** The sheets' three reads, one sheet after another (never N parallel calls), then their figures. TB-1 `opts`: boqSummaryLive.ts. */
+export function useSheetFigures(boqId: string | undefined, sheets: { sheet_name: string; committed_version: number }[], opts?: { skip?: string; refreshToken?: number }) {
   const { call } = useContext(FrappeContext) as FrappeConfig;
   const [figs, setFigs] = useState<Map<string, SheetFigures>>(new Map());
   const [failed, setFailed] = useState<string[]>([]);
-  const key = JSON.stringify(sheets.map((s) => [s.sheet_name, s.committed_version]));
+  const skip = opts?.skip, refreshToken = opts?.refreshToken ?? 0; // TB-1: the live sheet is never read; a new token reads again
+  const { toRead, key } = useMemo(() => sheetsToRead(sheets, skip), [sheets, skip]);
   useEffect(() => {
-    if (!boqId || sheets.length === 0) return;
+    if (!boqId || toRead.length === 0) return;
     let cancelled = false;
     void (async () => {
       const out = new Map<string, SheetFigures>();
       const bad: string[] = [];
-      for (const s of sheets) {
+      for (const s of toRead) {
         try {
           const args = { boq_name: boqId, sheet_name: s.sheet_name }; // VERBATIM (#152)
           const priced = ((await call.get("nirmaan_stack.api.boq.wizard.pricing.get_priced_rows", args))?.message ?? {}) as GetPricedRowsResponse;
@@ -219,8 +221,8 @@ export function useSheetFigures(boqId: string | undefined, sheets: { sheet_name:
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is the sheets' identity
-  }, [boqId, key, call]);
-  return { figs, failed, loading: sheets.length > 0 && figs.size + failed.length === 0 };
+  }, [boqId, key, call, refreshToken]);
+  return { figs, failed, loading: toRead.length > 0 && figs.size + failed.length === 0 };
 }
 
 // ── display ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -282,16 +284,17 @@ function PartControls({ changed, onSave }: { changed: boolean; onSave: (v: strin
   );
 }
 
-export function BoqSummaryBlock({ boqId }: { boqId: string | undefined }) {
+export function BoqSummaryBlock({ boqId, live, refreshToken }: { boqId: string | undefined; live?: LiveSheet; refreshToken?: number }) {
   const { allowed, summary, mutate } = useBoqSummary(boqId);
   if (!allowed) return null; // everyone else sees the page exactly as before; no cost read fired
-  return <BoqSummaryBody boqId={boqId} summary={summary} mutate={mutate} />;
+  return <BoqSummaryBody boqId={boqId} summary={summary} mutate={mutate} live={live} refreshToken={refreshToken} />;
 }
 
-function BoqSummaryBody({ boqId, summary, mutate }: { boqId: string | undefined; summary: BoqSummaryResponse | null;
-  mutate: (d?: { message: BoqSummaryResponse }, revalidate?: boolean) => unknown }) {
+function BoqSummaryBody({ boqId, summary, mutate, live, refreshToken }: { boqId: string | undefined; summary: BoqSummaryResponse | null;
+  mutate: (d?: { message: BoqSummaryResponse }, revalidate?: boolean) => unknown; live?: LiveSheet; refreshToken?: number }) {
   const sheets = useMemo(() => summary?.sheets ?? [], [summary]);
-  const { figs, failed, loading } = useSheetFigures(boqId, sheets);
+  const { figs: readFigs, failed, loading } = useSheetFigures(boqId, sheets, live ? { skip: live.sheet, refreshToken } : undefined);
+  const figs = useMemo(() => mergeLiveFigures(readFigs, live), [readFigs, live]); // TB-1; the hub: the read map itself
   const { call: save } = useFrappePostCall<{ message: BoqSummaryResponse }>(SAVE);
   const [open, setOpen] = useState<boolean | null>(null);
   const [showRows, setShowRows] = useState(false);
