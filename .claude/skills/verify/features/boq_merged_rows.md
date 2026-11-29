@@ -98,7 +98,7 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
   unmarked with the reader's values, and rows 1-3 (title merges) are no data rows. The Review Rows agree.
 - `spec-counts` (S15) on the spec BoQ the count reads `7 of 8 priceable lines priced`, `Unpriced only` lists row 17 and
   no merged row, the review list flags row 17 `Needs rate` and has no merged-row entry, and the Summary's grand total
-  is 304,200 (the workbook's item amounts, row 17 at 0).
+  is 304,200 (the workbook's item amounts, row 17 at 0), though merged row 8 keeps a qty of 1 and an amount of 100,000.
 - `spec-suggest` (S16) a merged row has no tick box; `Suggest rates` asks about the whole sheet's 8 rows (cancelled);
   the suggestion population and the matching cards hold no merged row.
 - `spec-refusals` (S13) each per-row save (rate, with and without Price any row; BCS cost; remark; colour; Looks OK;
@@ -108,8 +108,9 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
   (it holds a dormant one); top row 7 is stamped. Unfreeze follows.
 - `spec-rate-gestures` (S9) the menu's Cut is disabled on merged row 8's rate (enabled on row 7's), Ctrl+X there cuts
   nothing, and filling row 7's rate down onto it says `Wrote 0 cells; skipped 1 on merged rows.`.
-- `spec-revision` (S34) the revision BoQ's own parse marks rows 8, 10, 11 and 16 (its original's are cleared), and
-  its pricing editor locks exactly those.
+- `spec-revision` (S34) `Merged rows spec walk revision`, a revised upload of the spec BoQ from a workbook with C:F
+  unmerged on rows 7-8 and merged down rows 12-13, marks rows 10, 11, 13 and 16 by its own parse (its original keeps
+  8, 10, 11 and 16), and its pricing editor locks exactly those.
 - `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
   list labels each one `Merged into row N`, and the layers note their merged-row skips.
 
@@ -155,10 +156,11 @@ onto the same empty version. BCS cost, category and dismissal carries are proven
 `api/boq/wizard/test_merged_rows_carry.py`.
 
 The spec's other stories: seed `devenv.sh script <task> BIN/boq_merged_rows_spec_seed.py` (the committed BoQ `Merged
-rows spec walk`: merged rows 8 and 10 retyped to a Line Item and a Preamble, a dormant category on row 8, row 17's rate
-and amount 0, BCS on), plus the review and carry seeds above. Walk: `BIN/walk_boq_merged_rows_spec.py --task <task>
---user <email> --password <pw> --review-boq <Merged rows walk> --spec-boq <Merged rows spec walk> --revision-boq
-<carry walk revision> --project "<PROJECT>"`. Each check names its user story (`S1` .. `S34`). It reads
+rows spec walk`: merged rows 8 and 10 retyped to a Line Item and a Preamble, a dormant category and a kept qty, rate and
+amount on row 8, row 17's rate and amount 0, BCS on; and its revision `Merged rows spec walk revision` from its own
+workbook in the site's private files; prints `BOQ` and `REVISION_BOQ`), plus the review seed above. Walk:
+`BIN/walk_boq_merged_rows_spec.py --task <task> --user <email> --password <pw> --review-boq <Merged rows walk>
+--spec-boq <BOQ> --revision-boq <REVISION_BOQ> --project "<PROJECT>"`. Each check names its user story (`S1` .. `S34`). It reads
 `BIN/boq_merged_rows_spec_db.py` (`db-review.txt`, `db-spec-*.txt`, `db-revision.txt`) and saves the refusals'
 messages as `refusals.json`. It freezes the spec BoQ's classification and unfreezes it again, so a rerun starts
 unfrozen (the snapshot batch each freeze banks is kept by design).
@@ -198,6 +200,8 @@ unfrozen (the snapshot batch each freeze banks is kept by design).
   disabled, so a fixed text would stall a rerun.
 - A review-list entry's text runs its row number into its badge (`Row 17NEEDS RATE`), so `\b` after the number
   never matches: match `^Row 8(?!\d)`.
+- A BoQ list row filtered by `has_text="Merged rows spec walk"` also matches `Merged rows spec walk revision`; the
+  spec walk matches the title with `(?! revision)` after it.
 - The carry dialogs' Remarks and Cell colours layers start unticked; an apply without ticking them carries rates only.
 - Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged
   row's read-only cell does not extend the selection.

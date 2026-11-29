@@ -2,10 +2,9 @@
 """Spec #1773 (merged rows): the user stories the feature walks above it do not reach, as an Estimates Executive.
 
     devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_seed.py       # "Merged rows walk" (parsed)
-    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_carry_seed.py # the revision BoQ
-    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_spec_seed.py  # "Merged rows spec walk"
+    devenv.sh script <task> .claude/skills/verify/bin/boq_merged_rows_spec_seed.py  # BOQ and REVISION_BOQ
     python3 .claude/skills/verify/bin/walk_boq_merged_rows_spec.py --task <task> --user <email> --password <pw> \
-        --review-boq <Merged rows walk> --spec-boq <Merged rows spec walk> --revision-boq <carry walk revision> \
+        --review-boq <Merged rows walk> --spec-boq <BOQ> --revision-boq <REVISION_BOQ> \
         --project "<project_name>"
 
 Each check is tagged with the spec's user story it proves (`S1` .. `S34`). Expected values are read off the fixture
@@ -25,8 +24,11 @@ suggestion and matching populations hold no merged row; S13 each per-row save ca
 is refused with a message naming row 7, and nothing is stored; S18 Freeze Classification stamps no category on a
 merged row (row 8 holds a dormant one) and banks no snapshot row for one, then Unfreeze restores editing.
 
-Revision ("Merged rows carry walk revision" -> Tendering): S34 the revision's own parse marks rows 8, 10, 11 and 16
-(its original's marks are cleared by its seed), and the pricing editor locks them.
+Revision ("Merged rows spec walk revision" -> Tendering): S34 the revision, uploaded from its own workbook (C:F
+unmerged on rows 7-8, merged down rows 12-13), marks rows 10, 11, 13 and 16 by its own parse, not its original's 8,
+10, 11 and 16, and the pricing editor locks exactly those. S15's Summary check discriminates: merged row 8 keeps a
+qty of 1 and an amount of 100,000 (a typed-over copy the merged-rows job keeps), which a Summary that counted it
+would add.
 
 DB reads (`boq_merged_rows_spec_db.py`) are saved beside the screenshots. Exits 1 on any miss.
 """
@@ -41,8 +43,11 @@ from pathlib import Path
 from drive import save, session, sidebar
 
 MERGED = {8: 7, 10: 9, 11: 9, 16: 15}
-# The fixture's rows as the reader gives them: Excel row -> (unit, qty, rate, amount). Row 14's amount is the
-# reader's copy of E14 into F14 (a merge across, unchanged by #1774).
+# The spec seed's revision workbook: C:F unmerged on rows 7-8 and merged down rows 12-13.
+REVISION_MERGED = {10: 9, 11: 9, 13: 12, 16: 15}
+# The fixture's rows: Excel row -> (unit, qty, rate, amount). Row 14's amount is the one value not in the workbook:
+# F14 is empty under the merge across E14:F14, and the reader copies E14's 2000 into it, as it did before #1774. S6
+# ("change nothing ... behave as today") expects exactly that reading.
 WORKBOOK = {6: ("sqm", 120, 850, 102000), 7: ("nos", 1, 100000, 100000), 9: ("nos", 3, 25000, 75000),
             12: ("nos", 10, 1500, 15000), 13: ("nos", 4, 1200, 4800), 14: ("nos", 8, 2000, 2000),
             15: ("nos", 6, 900, 5400), 17: ("nos", 5, 400, 2000)}
@@ -85,7 +90,8 @@ def open_hub(page, title: str) -> None:
     page.get_by_role("textbox", name="Search by Project Name...").fill(a.project)
     page.get_by_role("link", name=a.project, exact=True).first.click()
     page.get_by_role("button", name=re.compile(r"^BoQ")).first.click()
-    row = page.get_by_role("row").filter(has_text=title)
+    # The title must end the name: "Merged rows spec walk" is also the start of "Merged rows spec walk revision".
+    row = page.get_by_role("row").filter(has_text=re.compile(re.escape(title) + r"(?! revision)"))
     row.first.wait_for(timeout=30_000)
     row.first.get_by_role("button", name="Edit BoQ").click()
     page.get_by_text(SHEET).first.wait_for(timeout=30_000)
@@ -207,6 +213,9 @@ with session(a.task, a.user, a.password) as (page, out):
         got = [r[1], r[3], r[4], r[5], r[6], r[7]] if r else None
         check(got == want, f"S2/S6 review DB: row {row_no} is unmarked with {want[1:]} (got {got})")
     check(not set(review) & {1, 2, 3, 4}, "S6 review DB: no review row for the title or header rows")
+    marked = {r[0]: r[1] for r in db["REVIEW"] if r[1]}
+    check(marked == MERGED, f"S6 review DB: only the C:F and per-area merges mark rows; the title, Description-only "
+                            f"and across merges mark none (got {marked})")
 
     # ── Pricing editor on the spec BoQ ──
     page.set_viewport_size({"width": 1920, "height": 1080})
@@ -375,19 +384,21 @@ with session(a.task, a.user, a.password) as (page, out):
     save(page, out, "12-unfrozen")
 
     # ── Revision: S34 ──
-    open_pricing(page, "Merged rows carry walk revision")
+    marks = {r[0]: r[1] for r in frozen["NODES"] if r[1]}
+    check(marks == MERGED, f"S34 original DB: the spec BoQ's own nodes are marked {MERGED} (got {marks})")
+    open_pricing(page, "Merged rows spec walk revision")
     save(page, out, "13-revision-pricing")
     grid = Grid(page, "Rate (Combined)")
     for row_no in range(5, 18):
         tr = grid.row(row_no)[0]
         locks = tr.get_by_role("img", name=re.compile("^Merged with row")).count() if tr is not None else None
-        want = 1 if row_no in MERGED else 0
+        want = 1 if row_no in REVISION_MERGED else 0
         check(locks == want, f"S34 revision pricing: row {row_no} shows {want} lock(s) (got {locks})")
     rev = db_read(a.revision_boq, out, "db-revision.txt")
     marks = {r[0]: r[1] for r in rev["NODES"] if r[1]}
-    check(marks == MERGED, f"S34 revision DB: its committed nodes are marked {MERGED} (got {marks})")
+    check(marks == REVISION_MERGED, f"S34 revision DB: its committed nodes are marked {REVISION_MERGED} (got {marks})")
     marks = {r[0]: r[1] for r in rev["REVIEW"] if r[1]}
-    check(marks == MERGED, f"S34 revision DB: its own parse marked {MERGED} (got {marks})")
+    check(marks == REVISION_MERGED, f"S34 revision DB: its own parse marked {REVISION_MERGED} (got {marks})")
 
     print(f"evidence: {out}")
 

@@ -128,6 +128,8 @@ release(revision)
 
 # The walk applies both carries; clear what an earlier run carried onto the two destination versions (this seed's own
 # BoQs only), so every run applies onto the same empty version. Version 1 of the copy BoQ and the original keep theirs.
+# A raw delete: none of these doctypes has doc_events or on_trash, and nothing is derived from the records, so no
+# recompute follows.
 CARRIED = ("BoQ Cell Pricing", "BoQ Row BCS Rate", "BoQ Row Category", "BoQ Cell Remark", "BoQ Cell Color",
            "BoQ Cell Dismissal", "BoQ Cell Reconciliation Choice")
 for destination in (copy_boq, revision):
