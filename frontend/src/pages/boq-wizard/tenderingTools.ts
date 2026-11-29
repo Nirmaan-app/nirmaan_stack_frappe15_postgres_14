@@ -67,6 +67,33 @@ export function initialSize(want: WinSize, view: WinSize, min: WinSize = MIN_WIN
   };
 }
 
+/** The selector of the tendering page's action row (SheetPricingPage marks the row with this attribute): the windows open below it. */
+export const TENDERING_ACTION_ROW = '[data-floating-anchor="tendering-action-row"]';
+
+/** The gap, in px, between the action row's bottom edge and a window opened below it. */
+export const BELOW_ROW_GAP = 8;
+
+/**
+ * PURE (TB-1, owner 23:14 "point1 needs fixing"). Where a window OPENS so it never covers the page's action row: its top at
+ * least `BELOW_ROW_GAP` below `anchorBottom` (the row's measured bottom edge, in viewport px; null = no row on screen, e.g.
+ * toolbars collapsed); a wanted position above that line is moved down. `side` puts it against the right edge ("right"), at the
+ * row's left edge ("left", `anchorLeft`) or keeps the wanted left; then it is clamped to the screen. Its height is cut to the
+ * room left below the row (never below `min`); only on a screen too short for even `min` below the row does it rise as little
+ * as needed. `drop` = extra px below the row (the second window's title bar clear of the first's).
+ */
+export function placeBelowAnchor(want: { pos: DragPos; size: WinSize }, view: WinSize, anchor: { bottom: number; left: number } | null,
+  side: "right" | "left" | "keep" = "keep", drop = 0, min: WinSize = MIN_WINDOW, margin = 16): { pos: DragPos; size: WinSize } {
+  const width = Math.max(min.width, Math.min(want.size.width, view.width - 2 * margin));
+  const floor = anchor ? Math.max(0, Math.round(anchor.bottom)) + BELOW_ROW_GAP + Math.max(0, drop) : 0;
+  let top = Math.max(floor, want.pos.top);
+  let height = Math.max(min.height, Math.min(want.size.height, view.height - top - margin));
+  if (top + height > view.height) top = Math.max(0, view.height - height); // only when even `min` does not fit below the row
+  const leftWanted = side === "right" ? view.width - width - margin : side === "left" && anchor ? anchor.left : want.pos.left;
+  const left = Math.round(Math.min(Math.max(0, leftWanted), Math.max(0, view.width - width)));
+  height = Math.round(height);
+  return { pos: { left, top: Math.round(top) }, size: { width: Math.round(width), height } };
+}
+
 /** PURE. Where a newly opened window stands: centred, nudged by `offset` px so two windows opened together do not cover each
  *  other exactly; never above or left of the screen. */
 export function initialPos(size: WinSize, view: WinSize, offset = 0): DragPos {

@@ -4135,7 +4135,8 @@ const SheetPricingPage = () => {
             the editing toolbar (Lock, Freeze, Summary, Review, Price any row, Save now) is !isGridOnly. */}
         {/* TB-1 R4 step 1 (owner 20:00 / 20:02: one line at laptop width): compact buttons -- 8 px side padding, 4 px icon
             and button gaps; the text stays 14 px. */}
-        <div className="flex flex-wrap items-center gap-1">
+        {/* TB-1 (owner 23:14): the two floating windows open BELOW this row (FloatingWindow measures it by this attribute). */}
+        <div className="flex flex-wrap items-center gap-1" data-floating-anchor="tendering-action-row">
           {/* Slice 4c: full-screen toggle -- ALWAYS rendered, reachable on a read-only / grid-only
               sheet too (full-screen is orthogonal to editability). */}
           <Button

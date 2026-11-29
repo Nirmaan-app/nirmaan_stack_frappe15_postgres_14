@@ -17,6 +17,7 @@
 import { memo, useCallback, useDeferredValue, useMemo, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { FloatingWindow } from "./FloatingWindow";
+import { TENDERING_ACTION_ROW } from "./tenderingTools";
 import { BoqSummaryBlock, sheetFigures, useBoqSummary, type SheetFigures } from "./BoqSummaryBlock";
 import type { GetBcsStateResponse, GetPricedRowsResponse, GetSheetBcsRatesResponse } from "./boqTypes";
 
@@ -70,9 +71,9 @@ function BoqSummaryWindowImpl({ boqId, sheetName, priced, bcsState, bcsRates, on
   ), [refresh]);
   return (
     <FloatingWindow title={BOQ_SUMMARY_WINDOW_TITLE} onClose={onClose} size={{ width: 920, height: 640 }} offset={-24} bar={bar}
-      testId="boq-summary-window">
+      anchorSelector={TENDERING_ACTION_ROW} side="right" testId="boq-summary-window">
       <div className="p-2">
-        <BoqSummaryBlock boqId={boqId} live={live} refreshToken={refreshToken} />
+        <BoqSummaryBlock boqId={boqId} live={live} refreshToken={refreshToken} foldable={false} />
       </div>
     </FloatingWindow>
   );

@@ -23,7 +23,7 @@ import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerE
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { clampDrag, type DragPos } from "./rate-helper/PreviouslyPricedMatches";
-import { clampResize, initialPos, initialSize, type WinSize } from "./tenderingTools";
+import { clampResize, initialPos, initialSize, placeBelowAnchor, type WinSize } from "./tenderingTools";
 
 export interface FloatingWindowProps {
   /** The window's title, shown in its top bar; also its accessible name. */
@@ -34,6 +34,11 @@ export interface FloatingWindowProps {
   size: WinSize;
   /** px nudge of the opening position, so two windows opened together do not sit exactly on each other. */
   offset?: number;
+  /** TB-1 (owner 23:14): a CSS selector for the element the window must never cover when it OPENS (the page's action row). It is
+   *  measured at open; the window opens below its bottom edge (`placeBelowAnchor`). Not found / not displayed = centred. */
+  anchorSelector?: string;
+  /** With an anchor: against the screen's right edge ("right") or at the anchor's left edge ("left"). */
+  side?: "right" | "left";
   /** Controls placed in the top bar before the X (a Refresh button, a package switch). */
   bar?: ReactNode;
   /** A stable test / cert hook for the window's root. */
@@ -43,13 +48,23 @@ export interface FloatingWindowProps {
 
 const view = (): WinSize => ({ width: window.innerWidth, height: window.innerHeight });
 
-export function FloatingWindow({ title, onClose, size, offset = 0, bar, testId, children }: FloatingWindowProps) {
+/** The anchor's bottom / left edge in viewport px, or null when it is missing or not displayed (a zero-size box). */
+function measureAnchor(selector: string | undefined): { bottom: number; left: number } | null {
+  if (!selector) return null;
+  const r = document.querySelector(selector)?.getBoundingClientRect();
+  return r && (r.width > 0 || r.height > 0) ? { bottom: r.bottom, left: r.left } : null;
+}
+
+export function FloatingWindow({ title, onClose, size, offset = 0, anchorSelector, side, bar, testId, children }: FloatingWindowProps) {
   // ONE portal node per window, kept for the window's life; it is appended to <body> on mount and moved to its end to come
   // to the front.
   const [host] = useState(() => document.createElement("div"));
   const [box, setBox] = useState(() => {
     const s = initialSize(size, view());
-    return { pos: initialPos(s, view(), offset), size: s };
+    const centred = { pos: initialPos(s, view(), offset), size: s };
+    // TB-1 (owner 23:14): never open over the action row - measured at open; the user may drag it anywhere afterwards.
+    const anchor = measureAnchor(anchorSelector);
+    return anchor ? placeBelowAnchor(centred, view(), anchor, side ?? "keep", Math.max(0, offset)) : centred;
   });
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);

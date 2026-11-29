@@ -9,6 +9,7 @@
 //   (+) the block's only write is still save_boq_summary_inputs (a tick saves through it, nothing else is posted)
 //   (-) a non-cost user: nothing renders in the window and no cost read fires
 //   (+) the hub's block (no `live`) still reads every sheet itself, as before
+//   K3 (owner 23:55): (+) the window shows no Fold / Open button and the body; (-) the hub keeps Fold and it still folds
 //   liveSheetFigures (pure): = sheetFigures over the same reads; (-) null until the reads it needs have landed
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -70,8 +71,8 @@ function summary(): BoqSummaryResponse {
 let root: Root | null = null;
 let host: HTMLDivElement | null = null;
 const tick = async () => { for (let k = 0; k < 20; k++) await act(() => new Promise((r) => setTimeout(r, 5))); };
-async function mount(el: JSX.Element) {
-  h.summary = summary();
+async function mount(el: JSX.Element, s: BoqSummaryResponse = summary()) {
+  h.summary = s;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -159,6 +160,40 @@ describe("TB-1 the BoQ summary window", () => {
   it("(+) the hub's block (no `live`) still reads every sheet itself", async () => {
     await mount(<BoqSummaryBlock boqId="BOQ-X" />);
     expect(sheetReads().filter((s) => s.startsWith("get_priced_rows"))).toEqual(["get_priced_rows:A", "get_priced_rows:B", "get_priced_rows:C"]);
+  });
+
+  // TB-1 K3 (owner 23:55, verbatim "remove fold button from modal but keep it on th ehub").
+  const foldButtons = () => [...document.body.querySelectorAll("section[aria-label='BoQ summary'] button")]
+    .filter((b) => ["Fold", "Open"].includes(b.textContent?.trim() ?? ""));
+  it("(+) the window: NO Fold / Open button, and the block's body is shown", async () => {
+    await mount(<Win />);
+    expect(document.body.querySelector("section[aria-label='BoQ summary']")).not.toBeNull();
+    expect(foldButtons()).toEqual([]);
+    expect(document.body.querySelector("input[aria-label='Area in sq ft']")).not.toBeNull();
+    expect(cellsOf("A")[1]).toBe("1,200");
+    act(() => root?.unmount()); host?.remove(); document.body.innerHTML = "";
+    // no committed sheet: the hub opens folded by default, the window never folds (a fresh mount: the window is memo'd)
+    await mount(<Win />, { ...summary(), sheets: [] });
+    expect(document.body.querySelector("section[aria-label='BoQ summary']")).not.toBeNull();
+    expect(foldButtons()).toEqual([]);
+    expect(document.body.querySelector("input[aria-label='Area in sq ft']")).not.toBeNull();
+  });
+
+  it("(-) the hub with no committed sheet still opens folded (today's default)", async () => {
+    await mount(<BoqSummaryBlock boqId="BOQ-X" />, { ...summary(), sheets: [] });
+    expect(document.body.querySelector("section[aria-label='BoQ summary']")).not.toBeNull();
+    expect(foldButtons().map((b) => b.textContent?.trim())).toEqual(["Open"]);
+    expect(document.body.querySelector("input[aria-label='Area in sq ft']")).toBeNull();
+  });
+
+  it("(-) the hub keeps its Fold button, and it still folds and opens the body", async () => {
+    await mount(<BoqSummaryBlock boqId="BOQ-X" />);
+    expect(foldButtons().map((b) => b.textContent?.trim())).toEqual(["Fold"]);
+    await act(async () => { (foldButtons()[0] as HTMLButtonElement).click(); });
+    expect(document.body.querySelector("input[aria-label='Area in sq ft']")).toBeNull();
+    expect(foldButtons().map((b) => b.textContent?.trim())).toEqual(["Open"]);
+    await act(async () => { (foldButtons()[0] as HTMLButtonElement).click(); });
+    expect(document.body.querySelector("input[aria-label='Area in sq ft']")).not.toBeNull();
   });
 });
 

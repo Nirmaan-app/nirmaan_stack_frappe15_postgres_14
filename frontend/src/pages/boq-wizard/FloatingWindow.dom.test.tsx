@@ -182,3 +182,75 @@ describe("TB-1 FloatingWindow", () => {
     expect(document.body.lastElementChild).toBe(hostOf("one"));
   });
 });
+
+// TB-1 K3 (owner 23:14: "both calculator and Boq summary should have a x icon to close them ... point1 needs fixing").
+describe("TB-1 K3 - the X close, and opening below the action row", () => {
+  const ROW = '[data-floating-anchor="tendering-action-row"]';
+  const setView = (w: number, h: number) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: w });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: h });
+  };
+  /** A stand-in action row with the box the page measured (jsdom does no layout). */
+  const addRow = (box: { top: number; left: number; height: number; width: number }) => {
+    const row = document.createElement("div");
+    row.setAttribute("data-floating-anchor", "tendering-action-row");
+    row.getBoundingClientRect = () => ({ top: box.top, left: box.left, bottom: box.top + box.height, right: box.left + box.width,
+      width: box.width, height: box.height, x: box.left, y: box.top, toJSON: () => ({}) }) as DOMRect;
+    document.body.appendChild(row);
+    return row;
+  };
+  afterEach(() => setView(1024, 768));
+
+  for (const [w, h] of [[1366, 633], [1280, 633]]) {
+    it(`(+) ${w} x ${h}: a right-side window and a left-side window both OPEN below the row, inside the screen`, () => {
+      setView(w, h);
+      addRow({ top: 213, left: 296, height: 36, width: 912 });
+      mount(<>
+        <FloatingWindow title="BoQ summary" testId="b" size={{ width: 920, height: 640 }} offset={-24} anchorSelector={ROW} side="right" onClose={() => {}}><p>b</p></FloatingWindow>
+        <FloatingWindow title="Calculator" testId="c" size={{ width: 880, height: 620 }} offset={24} anchorSelector={ROW} side="left" onClose={() => {}}><p>c</p></FloatingWindow>
+      </>);
+      const box = (id: string) => { const s = q(`[data-testid="${id}"]`)!.style; return [parseFloat(s.left), parseFloat(s.top), parseFloat(s.width), parseFloat(s.height)]; };
+      const [bl, bt, bw, bh] = box("b");
+      const [cl, ct, cw, ch] = box("c");
+      expect(bt).toBeGreaterThanOrEqual(249);
+      expect(ct).toBeGreaterThan(bt); // the second title bar sits below the first
+      expect(bl + bw).toBe(w - 16);
+      expect(cl).toBe(296);
+      expect(bt + bh).toBeLessThanOrEqual(h);
+      expect(ct + ch).toBeLessThanOrEqual(h);
+      expect(cl + cw).toBeLessThanOrEqual(w);
+    });
+  }
+
+  it("(-) with no row on the page the window opens centred, exactly as before", () => {
+    mount(<FloatingWindow title="T" testId="w" size={{ width: 600, height: 400 }} anchorSelector={ROW} side="right" onClose={() => {}}><p>x</p></FloatingWindow>);
+    expect(where()).toEqual([212, 184, 600, 400]);
+  });
+
+  it("(-) a row that is not displayed (zero box, toolbars collapsed) does not move the window", () => {
+    addRow({ top: 0, left: 0, height: 0, width: 0 });
+    mount(<FloatingWindow title="T" testId="w" size={{ width: 600, height: 400 }} anchorSelector={ROW} side="right" onClose={() => {}}><p>x</p></FloatingWindow>);
+    expect(where()).toEqual([212, 184, 600, 400]);
+  });
+
+  it("(+) the X is in the top bar, named and titled 'Close'; a click closes the window and gives focus back", async () => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      return (<>
+        <button type="button" id="opener" onClick={() => setOpen(true)}>open</button>
+        {open && <FloatingWindow title="Calculator" testId="w" size={{ width: 600, height: 400 }} onClose={() => setOpen(false)}><p>x</p></FloatingWindow>}
+      </>);
+    }
+    mount(<Page />);
+    const opener = q("#opener")!;
+    opener.focus();
+    await act(async () => { opener.click(); });
+    const x = q('[data-testid="w-bar"] [aria-label="Close Calculator"]') as HTMLButtonElement;
+    expect(x).not.toBeNull();
+    expect(x.title).toMatch(/^Close/);
+    expect(x.querySelector("svg")).not.toBeNull(); // the X icon
+    await act(async () => { x.click(); });
+    expect(q('[data-testid="w"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+});

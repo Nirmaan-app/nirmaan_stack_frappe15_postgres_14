@@ -87,7 +87,7 @@ describe("TB-1 the action row", () => {
   });
 
   it("(+) compact buttons (step 1): px-2 / gap-1 on the row and its buttons; text size not reduced", () => {
-    expect(row).toContain('<div className="flex flex-wrap items-center gap-1">');
+    expect(row).toContain('<div className="flex flex-wrap items-center gap-1" data-floating-anchor="tendering-action-row">');
     expect((row.match(/className="gap-1 px-2"/g) ?? []).length).toBe(6);
     expect((row.match(/"gap-1 px-2",\n/g) ?? []).length).toBe(4);
     expect(row).not.toMatch(/text-xs|text-\[1[0-3]px\]/);

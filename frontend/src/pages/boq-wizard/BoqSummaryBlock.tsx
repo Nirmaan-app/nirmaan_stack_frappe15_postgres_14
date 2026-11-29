@@ -284,14 +284,14 @@ function PartControls({ changed, onSave }: { changed: boolean; onSave: (v: strin
   );
 }
 
-export function BoqSummaryBlock({ boqId, live, refreshToken }: { boqId: string | undefined; live?: LiveSheet; refreshToken?: number }) {
+export function BoqSummaryBlock({ boqId, live, refreshToken, foldable = true }: { boqId: string | undefined; live?: LiveSheet; refreshToken?: number; foldable?: boolean }) {
   const { allowed, summary, mutate } = useBoqSummary(boqId);
   if (!allowed) return null; // everyone else sees the page exactly as before; no cost read fired
-  return <BoqSummaryBody boqId={boqId} summary={summary} mutate={mutate} live={live} refreshToken={refreshToken} />;
+  return <BoqSummaryBody boqId={boqId} summary={summary} mutate={mutate} live={live} refreshToken={refreshToken} foldable={foldable} />;
 }
 
-function BoqSummaryBody({ boqId, summary, mutate, live, refreshToken }: { boqId: string | undefined; summary: BoqSummaryResponse | null;
-  mutate: (d?: { message: BoqSummaryResponse }, revalidate?: boolean) => unknown; live?: LiveSheet; refreshToken?: number }) {
+function BoqSummaryBody({ boqId, summary, mutate, live, refreshToken, foldable }: { boqId: string | undefined; summary: BoqSummaryResponse | null;
+  mutate: (d?: { message: BoqSummaryResponse }, revalidate?: boolean) => unknown; live?: LiveSheet; refreshToken?: number; foldable: boolean }) {
   const sheets = useMemo(() => summary?.sheets ?? [], [summary]);
   const { figs: readFigs, failed, loading } = useSheetFigures(boqId, sheets, live ? { skip: live.sheet, refreshToken } : undefined);
   const figs = useMemo(() => mergeLiveFigures(readFigs, live), [readFigs, live]); // TB-1; the hub: the read map itself
@@ -312,7 +312,7 @@ function BoqSummaryBody({ boqId, summary, mutate, live, refreshToken }: { boqId:
   };
   const table = useMemo(() => summaryTable(sheets, figs, summary?.installation.total ?? null), [sheets, figs, summary]);
   if (!summary) return null;
-  const isOpen = open ?? sheets.length > 0; // open by default once any sheet is committed
+  const isOpen = !foldable || (open ?? sheets.length > 0); // open by default once any sheet is committed; TB-1 window: always open
   const inst = summary.installation;
   const r = summary.rates;
   const fl = summary.floor;
@@ -335,9 +335,9 @@ function BoqSummaryBody({ boqId, summary, mutate, live, refreshToken }: { boqId:
     <section aria-label="BoQ summary" className="rounded-lg border border-border bg-background">
       <div className="flex items-center justify-between px-4 py-2 border-b border-border">
         <h2 className="text-sm font-semibold text-foreground">BoQ summary &middot; our cost and margin</h2>
-        <button type="button" className="text-xs px-2 py-1 rounded-md border border-border" onClick={() => setOpen(!isOpen)}>
+        {foldable && <button type="button" className="text-xs px-2 py-1 rounded-md border border-border" onClick={() => setOpen(!isOpen)}>
           {isOpen ? "Fold" : "Open"}
-        </button>
+        </button>}{/* TB-1 (owner 23:55): no Fold in the floating window; the hub keeps it */}
       </div>
       {isOpen && (
         <div className="space-y-3 p-4 text-sm">

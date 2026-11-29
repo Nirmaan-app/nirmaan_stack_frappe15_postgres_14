@@ -18,7 +18,7 @@
 import { memo, useMemo, useState } from "react";
 import { FloatingWindow } from "./FloatingWindow";
 import { CALCULATOR_WORKBOOKS, PricingCalculator } from "@/pages/pricing/PricingCalculator";
-import { calculatorPackages, defaultCalculatorPackage } from "./tenderingTools";
+import { TENDERING_ACTION_ROW, calculatorPackages, defaultCalculatorPackage } from "./tenderingTools";
 import { cn } from "@/lib/utils";
 
 /** The window's title (and the button's words on the page). */
@@ -49,7 +49,7 @@ function CalculatorWindowImpl({ workPackages, onClose, workbooks = CALCULATOR_WO
   );
   return (
     <FloatingWindow title={CALCULATOR_WINDOW_TITLE} onClose={onClose} size={{ width: 880, height: 620 }} offset={24} bar={bar}
-      testId="calculator-window">
+      anchorSelector={TENDERING_ACTION_ROW} side="left" testId="calculator-window">
       <div className="flex h-full min-h-0 flex-col">
         {pkg ? <PricingCalculator key={pkg} discipline={pkg} /> : (
           <p className="p-4 text-sm text-muted-foreground">No Calculator package is set up.</p>
