@@ -214,6 +214,11 @@ _KNOWN_CONFIG_KEYS = {
     # the category's supply margin is READ from (never a number); `summary_inputs` = [input id] -- inputs only the BoQ summary
     # reads (the Rs 42 per sq ft). Shape: `_validate_bcs_keys`; the inputs themselves: `bcs_problems`.
     "bcs_default_margin", "summary_inputs",
+    # CAT-3b (QR-BUSBAR (a), chat-Claude 2026-11-29 12:40; owner R1 26 Nov 01:16): an ATTRIBUTE-mode config's code targets --
+    # CAT-2's `list_spec.code_targets` shape one level up ({role: {attr, value | values}}), for a config with no list_spec
+    # (the earthing rules-page "Bus bar" target). Pass-through here; the reference gate checks its shape and that a SKU of
+    # the config carries each value (STRICT, `catalogue_gate.code_target_refs`).
+    "code_targets",
     # SLICE 12d-2 (owner S1, 2026-10-07): `calculator_only` is RETIRED. It was the 12c FINISH / FA7
     # temporary calculator admission (one category, one slice), with a declared removal condition --
     # "the slice that makes the category fully eligible REMOVES this key in the same change, so there
@@ -1649,6 +1654,22 @@ def _validate_code_targets(ct, spec):
     stubs = {s.get("category_id"): {"category_id": s.get("category_id")}
              for s in (spec.get("sections") or []) if isinstance(s, dict) and s.get("category_id")}
     for path, _a, _v, _s, prob in code_target_refs({"list_spec": {**spec, "pricing": {}, "code_targets": ct}}, stubs):
+        if prob:
+            _vthrow(f"{path}: {prob}.")
+
+
+def _validate_top_code_targets(cfg):
+    """CAT-3b (QR-BUSBAR (a), chat-Claude 2026-11-29 12:40) -- a TOP-LEVEL `code_targets` (an attribute-mode config: no list_spec):
+    the same shape as `list_spec.code_targets` without `section`. The SHAPE only; each value is the gate's (STRICT)."""
+    if "code_targets" not in cfg:
+        return
+    from nirmaan_stack.services.boq_rate_master.catalogue_gate import code_target_refs
+    ct = cfg["code_targets"]
+    if isinstance(cfg.get("list_spec"), dict):
+        _vthrow("code_targets: an item-list config names its code targets under list_spec.")
+    if not isinstance(ct, dict) or not ct or not all(isinstance(r, str) and re.fullmatch(r"[a-z][a-z0-9_]*", r) for r in ct):
+        _vthrow("code_targets must map snake_case roles to targets.")
+    for path, _a, _v, _s, prob in code_target_refs({"code_targets": ct}, {}):
         if prob:
             _vthrow(f"{path}: {prob}.")
 
@@ -5522,6 +5543,7 @@ def _validate_config(cfg):
     _validate_impact_examples(cfg)    # ELR-3a: the impact panel's worked examples; a no-op without the key
     _validate_catalogue_declarations(cfg)   # CAT-1: unstocked_answers / catalogue_excludes shape; a no-op without the keys
     _validate_bcs_keys(cfg)           # BCS-2: the cost-margin reference and the BoQ-summary inputs; a no-op without the keys
+    _validate_top_code_targets(cfg)   # CAT-3b: an attribute-mode config's code_targets shape; a no-op without the key
 
     # attribute_definitions ------------------------------------------------------------------
     defs = cfg.get("attribute_definitions")

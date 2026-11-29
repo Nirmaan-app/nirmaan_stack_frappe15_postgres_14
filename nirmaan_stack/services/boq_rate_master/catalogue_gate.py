@@ -41,9 +41,12 @@ REFERENCE_KEYS = (
     "unstocked_answers.<attr> (must NOT be stocked)",
     "catalogue_excludes.<attr> (must be carried)",
     "<any>.input / <any>.*_input (a Pricing Input id)",
+    "<any>.ref.item where ref.kind is a *_pricing_input kind (a Pricing Input id: rate_ref steps, bcs_default_margin entries)",
+    "summary_inputs[] (a Pricing Input id)",
     "<any string> {{cat:...}} / {{item:...}} placeholders",
     "goldens / impact_examples (LISTED as INFO, never refused - owner 2026-11-26 00:53, QR-SCOPE-2)",
-    "list_spec.code_targets.<role>.value / .values[] (STRICT; .section -> that delegated section's category)",
+    "list_spec.code_targets.<role>.value / .values[] (STRICT; .section -> that delegated section's category); on an attribute-mode "
+    "config (no list_spec) code_targets.<role> at the top level (CAT-3b: the earthing Bus bar)",
     "list_spec.pricing.paint_row.family (STRICT; the paint_row section's category, its family attribute)",
 )
 
@@ -64,6 +67,13 @@ def code_target_refs(cfg, configs_by_id):
     secs = {s.get("id"): configs_by_id.get(s.get("category_id")) for s in (ls.get("sections") or []) if isinstance(s, dict)}
     base = f"list_spec.{CODE_TARGETS_KEY}"
     ct = ls.get(CODE_TARGETS_KEY)
+    if CODE_TARGETS_KEY in cfg:
+        # CAT-3b (QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): an ATTRIBUTE-mode config (no list_spec: every Electrical config) names
+        # its code targets at the top level, in the same shape; the scope is the config itself (no delegated section there)
+        if isinstance(cfg.get("list_spec"), dict):
+            yield CODE_TARGETS_KEY, None, None, None, "an item-list config names its code targets under list_spec, not at the top level"
+        else:
+            base, ct, secs = CODE_TARGETS_KEY, cfg[CODE_TARGETS_KEY], {}
     if ct is not None and not isinstance(ct, dict):
         yield base, None, None, None, "must be an object of roles"
         ct = {}
@@ -147,6 +157,28 @@ def _walk_inputs(node, path):
     elif isinstance(node, list):
         for i, v in enumerate(node):
             yield from _walk_inputs(v, f"{path}[{i}]")
+
+
+def _walk_input_refs(node, path):
+    """(path, kind, id) for every Pricing Input named by a `ref` -- `{"kind": "<x>_pricing_input", "item": "<id>"}` (pipeline
+    `rate_ref` steps, `bcs_default_margin.entries[]`) -- and every `summary_inputs[]` entry (kind None: any Pricing Input kind).
+    CAT-3b (owner 2026-11-26 00:10 R2, CAT-D1 E10): the BCS lane's 139 Electrical references are all of these two forms, which
+    `_walk_inputs` (keys named `input` / `*_input`) never saw."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            p = f"{path}.{k}" if path else str(k)
+            if k == "labels":
+                continue
+            if k == "ref" and isinstance(v, dict) and str(v.get("kind") or "").endswith("_pricing_input") and "item" in v:
+                yield f"{p}.item", v["kind"], v["item"]
+            elif k == "summary_inputs" and isinstance(v, list):
+                for i, x in enumerate(v):
+                    yield f"{p}[{i}]", None, x
+            else:
+                yield from _walk_input_refs(v, p)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _walk_input_refs(v, f"{path}[{i}]")
 
 
 def _walk_conditions(node, path):
@@ -276,8 +308,11 @@ def reference_problems(configs, items, discipline=None, linked=None):
     by_kind = index_items(items)
     by_id = {c.get("category_id"): c for c in configs if isinstance(c, dict)}
     built = build(items, configs)
-    pi_ids = {(i.get("attributes") or {}).get("item") for i in items
-              if i.get("active", 1) and str(i.get("kind") or "").endswith("_pricing_input")}
+    pi_kinds = {}   # Pricing Input id -> the kinds an ACTIVE row of that id has (CAT-3b: a ref names its kind too)
+    for i in items:
+        if i.get("active", 1) and str(i.get("kind") or "").endswith("_pricing_input"):
+            pi_kinds.setdefault((i.get("attributes") or {}).get("item"), set()).add(i.get("kind"))
+    pi_ids = set(pi_kinds)
     out = []
 
     def add(sev, cfg, path, msg):
@@ -360,6 +395,13 @@ def reference_problems(configs, items, discipline=None, linked=None):
                 continue
             if pid not in pi_ids:
                 add(REFUSE, cfg, path, f"names Pricing Input '{pid}' - no active Pricing Input has that id")
+        # -- G-REF: Pricing Input ids named by a `ref` or in `summary_inputs` (CAT-3b) --
+        for path, kind, pid in _walk_input_refs({k: v for k, v in cfg.items() if k not in ("goldens", "impact_examples")}, ""):
+            if not isinstance(pid, str) or pid not in pi_ids:
+                add(REFUSE, cfg, path, f"names Pricing Input '{pid}' - no active Pricing Input has that id")
+            elif kind is not None and kind not in pi_kinds[pid]:
+                add(REFUSE, cfg, path, f"names Pricing Input '{pid}' of kind {kind} - the active Pricing Input with that id is "
+                                       f"{'/'.join(sorted(pi_kinds[pid]))}")
         # -- G-REF: placeholders --
         for path, s in _walk_strings(cfg, ""):
             if "{{" in s:

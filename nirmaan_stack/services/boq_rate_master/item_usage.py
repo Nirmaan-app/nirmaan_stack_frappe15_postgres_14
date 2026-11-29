@@ -95,6 +95,8 @@ def describe(cfg, path, fill=None):
         return "%s: a sheet share part that points at this row" % name
     if "code_targets" in path:
         return "%s: a rule that picks this value by name" % name
+    if path.endswith(".ref.item") or path.startswith("summary_inputs["):   # CAT-3b: a Pricing Input reference
+        return "%s: a price step or summary that reads this Pricing Input" % name
     if path.startswith("extraction_defaults") or path.startswith("synonyms"):
         return "%s: what the AI is told to answer" % name
     return "%s: a setting that names it" % name

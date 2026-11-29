@@ -118,3 +118,67 @@ class TestCodeTargets(FrappeTestCase):
             c["list_spec"]["code_targets"] = b
             with self.assertRaises(frappe.ValidationError, msg=repr(b)):
                 config_validation._validate_config(c)
+
+
+class TestCat3bTopLevelCodeTargets(FrappeTestCase):
+    """CAT-3b B2 (owner 2026-11-26 01:16 R1; QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): an ATTRIBUTE-mode config (no list_spec; every
+    Electrical config) names a code target at the TOP level in CAT-2's shape -- the earthing rules page's "Bus bar". The gate checks it
+    STRICT (the config's own SKUs must carry the value on that attribute); the editor's save checks its shape; the Deactivate list names it."""
+
+    TARGET = {"busbar": {"attr": "type", "value": "Bus bar"}}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.e = _asset("rate_master_electrical_all_v75.json")
+
+    def _with(self, target):
+        a = copy.deepcopy(self.e)
+        next(c for c in a["category_configs"] if c["category_id"] == "earthing")["code_targets"] = target
+        return a
+
+    def _ref(self, a):
+        return [p for p in CG.reference_problems(a["category_configs"], a["items"], "Electrical") if p["severity"] == CG.REFUSE]
+
+    def test_b2_01_the_earthing_target_resolves_and_picks_the_one_bus_bar_sku(self):
+        a = self._with(self.TARGET)
+        self.assertEqual(self._ref(a), [])
+        earthing = next(c for c in a["category_configs"] if c["category_id"] == "earthing")
+        self.assertEqual([(p, at, v) for p, at, v, _s, prob in CG.code_target_refs(earthing, {}) if not prob],
+                         [("code_targets.busbar.value", "type", "Bus bar")])
+        # the SKU set the config's own Bus bar step picks is the same one SKU the target names (before = after)
+        self.assertEqual([i["item_uid"] for i in a["items"] if i["kind"] == "earthing_item" and i["attributes"].get("type") == "Bus bar"],
+                         ["rmi-de6a3d73225c"])
+        config_validation._validate_config(earthing)   # `code_targets` is a known top-level key; its shape passes
+
+    def test_b2_02_a_target_naming_a_missing_value_or_attribute_is_refused_with_the_place(self):
+        r = self._ref(self._with({"busbar": {"attr": "type", "value": "Bus bars"}}))
+        self.assertEqual([CG.format_problem(p) for p in r],
+                         ["REFUSE: earthing > code_targets.busbar.value names type = 'Bus bars' - no active SKU carries it"])
+        r = self._ref(self._with({"busbar": {"attr": "colour", "value": "Bus bar"}}))   # STRICT: an attribute its SKUs do not carry
+        self.assertEqual([(p["config"], p["path"]) for p in r], [("earthing", "code_targets.busbar.value")])
+
+    def test_b2_03_bad_shapes_and_the_wrong_place_are_refused(self):
+        for bad in ({"busbar": {"attr": "type"}}, {"busbar": {"attr": "type", "value": "Bus bar", "values": ["Bus bar"]}},
+                    {"Bus Bar": {"attr": "type", "value": "Bus bar"}}, {"busbar": {"attr": "type", "value": "Bus bar", "section": "x"}}, []):
+            c = copy.deepcopy(next(x for x in self.e["category_configs"] if x["category_id"] == "earthing"))
+            c["code_targets"] = bad
+            with self.assertRaises(frappe.ValidationError, msg=repr(bad)):
+                config_validation._validate_config(c)
+        piping = copy.deepcopy(next(c for c in _asset("rate_master_hvac_all_v92.json")["category_configs"] if c["category_id"] == "hvac_piping"))
+        piping["code_targets"] = {"cpvc": {"attr": "pipe_type", "value": "CPVC"}}   # an item-list config: list_spec only
+        with self.assertRaises(frappe.ValidationError):
+            config_validation._validate_config(piping)
+        self.assertTrue(any(p == "code_targets" and prob for p, _a, _v, _s, prob in CG.code_target_refs(piping, {})))
+
+    def test_b2_04_deactivating_the_bus_bar_sku_lists_the_target(self):
+        from nirmaan_stack.services.boq_rate_master import item_usage
+        a = self._with(self.TARGET)
+        row = next(i for i in a["items"] if i["item_uid"] == "rmi-de6a3d73225c")
+        stop = item_usage.usage(a["category_configs"], a["items"], row, discipline="Electrical")["will_stop"]
+        hit = [s for s in stop if s["path"] == "code_targets.busbar.value"]
+        self.assertEqual(len(hit), 1, stop)
+        self.assertIn("a rule that picks this value by name", hit[0]["line"])
+        # negative: without the target, no such line
+        stop0 = item_usage.usage(self.e["category_configs"], self.e["items"], row, discipline="Electrical")["will_stop"]
+        self.assertEqual([s for s in stop0 if "code_targets" in s["path"]], [])

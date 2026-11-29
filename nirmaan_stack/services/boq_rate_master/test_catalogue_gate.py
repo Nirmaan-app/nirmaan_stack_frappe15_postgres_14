@@ -336,8 +336,93 @@ class TestDeclarationShape(FrappeTestCase):
 
 class TestRegistry(FrappeTestCase):
     def test_reg_the_declared_reference_keys(self):
-        self.assertEqual(len(CG.REFERENCE_KEYS), 24)   # CAT-2 PIN P-REG91: + code_targets, + paint_row.family (was 22)
+        # CAT-3b PIN P-REG76: + ref.item of a *_pricing_input kind, + summary_inputs[] (was 24; CAT-2 P-REG91 made it 24 from 22)
+        self.assertEqual(len(CG.REFERENCE_KEYS), 26)
         for k in ("defaults", "value_map", "derive_when_none", "override_when", "family_when_none", "companion_items", "sections",
                   "text_notes", "read_notes", "conditions", "extraction_defaults", "synonyms", "sheet_shares", "Pricing Input",
-                  "placeholders", "goldens", "code_targets", "paint_row"):
+                  "placeholders", "goldens", "code_targets", "paint_row", "ref.item", "summary_inputs"):
             self.assertTrue(any(k in r for r in CG.REFERENCE_KEYS), k)
+
+
+def _newest(prefix):
+    import re
+    fs = [f for f in os.listdir(DATA) if re.fullmatch(re.escape(prefix) + r"\d+\.json", f)]
+    return _asset(max(fs, key=lambda x: int(re.search(r"_v(\d+)\.json$", x).group(1))))
+
+
+class TestCat3bPricingInputRefs(FrappeTestCase):
+    """CAT-3b B1 (owner 2026-11-26 00:10 R2, 00:14 R5; CAT-D1 E10): every Pricing Input a config names by a `ref`
+    ({kind: <x>_pricing_input, item: <id>} -- rate_ref steps and the BCS lane's bcs_default_margin) or in `summary_inputs` is checked
+    at load like an item_uid. Before CAT-3b the gate saw only keys named `input` / `*_input`: 0 of Electrical v75's 139 references."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.E = _newest("rate_master_electrical_all_v")
+        cls.H = _newest("rate_master_hvac_all_v")
+
+    def _refs(self, a):
+        return [r for c in a["category_configs"] for r in CG._walk_input_refs({k: v for k, v in c.items()
+                                                                                if k not in ("goldens", "impact_examples")}, "")]
+
+    def _without(self, pid, inactive=False):
+        a = copy.deepcopy(self.E)
+        if inactive:
+            for i in a["items"]:
+                if str(i["kind"]).endswith("_pricing_input") and i["attributes"]["item"] == pid:
+                    i["active"] = 0
+        else:
+            a["items"] = [i for i in a["items"] if not (str(i["kind"]).endswith("_pricing_input") and i["attributes"]["item"] == pid)]
+        return a
+
+    def test_b1_01_green_on_the_newest_files_and_every_reference_seen(self):
+        self.assertEqual(_refusals(self.E), [])
+        self.assertEqual(_refusals(self.H), [])
+        self.assertEqual(_refusals(_asset(E72)), [])
+        refs = self._refs(self.E)
+        self.assertGreaterEqual(len(refs), 139)   # v75: 138 ref + 1 summary_inputs (P1 c)
+        self.assertIn(("summary_inputs[0]", None, "elec_bcs_install_per_sqft"), refs)
+        self.assertTrue(any(p.startswith("bcs_default_margin.entries[") and p.endswith(".ref.item") for p, _k, _i in refs))
+
+    def test_b1_02_a_removed_bcs_pricing_input_is_refused_with_the_place_named(self):
+        r = [CG.format_problem(p) for p in _refusals(self._without("elec_bcs_install_per_sqft"), "Electrical")]
+        self.assertEqual(r, ["REFUSE: electrical_pricing_inputs > summary_inputs[0] names Pricing Input 'elec_bcs_install_per_sqft'"
+                             " - no active Pricing Input has that id"])
+        r = [p for p in _refusals(self._without("conduit"), "Electrical")]
+        self.assertTrue(any(p["config"] == "wiring_cabling" and p["path"] == "bcs_default_margin.entries[0].ref.item" for p in r), r)
+        self.assertTrue(any(p["path"].startswith("pipelines.") and p["path"].endswith(".ref.item") for p in r), r)
+
+    def test_b1_03_an_inactive_pricing_input_is_refused(self):
+        r = _refusals(self._without("elec_bcs_install_per_sqft", inactive=True), "Electrical")
+        self.assertEqual([(p["config"], p["path"]) for p in r], [("electrical_pricing_inputs", "summary_inputs[0]")])
+
+    def test_b1_04_a_ref_naming_the_wrong_kind_or_a_misspelled_id_is_refused(self):
+        a = copy.deepcopy(self.E)
+        _cfg(a, "wiring_cabling")["bcs_default_margin"]["entries"][0]["ref"]["kind"] = "hvac_pricing_input"
+        self.assertEqual([p["message"] for p in _refusals(a, "Electrical")],
+                         ["names Pricing Input 'conduit' of kind hvac_pricing_input - the active Pricing Input with that id is "
+                          "electrical_pricing_input"])
+        a = copy.deepcopy(self.E)
+        step = next(s for s in _cfg(a, "cabletray_raceway")["pipelines"]["tray_boq_supply"]["steps"]
+                    if (s.get("ref") or {}).get("item") == "tray_supply")
+        step["ref"]["item"] = "tray_supplyy"
+        self.assertEqual(len(_refusals(a, "Electrical")), 1)
+
+    def test_b1_05_the_import_gate_refuses_before_any_write(self):
+        a = self._without("elec_bcs_install_per_sqft")
+        with self.assertRaises(frappe.ValidationError) as cm:
+            config_validation.validate_catalogue_references(a["category_configs"], a["items"], "Electrical")
+        self.assertIn("summary_inputs[0] names Pricing Input 'elec_bcs_install_per_sqft'", str(cm.exception))
+        self.assertIsInstance(config_validation.validate_catalogue_references(self.E["category_configs"], self.E["items"], "Electrical"),
+                              list)
+
+    def test_b1_06_deactivating_a_pricing_input_lists_the_steps_that_read_it(self):
+        from nirmaan_stack.services.boq_rate_master import item_usage
+        row = next(i for i in self.E["items"] if str(i["kind"]).endswith("_pricing_input")
+                   and i["attributes"]["item"] == "elec_bcs_install_per_sqft")
+        u = item_usage.usage(self.E["category_configs"], self.E["items"], row, discipline="Electrical")
+        self.assertEqual([(s["config"], s["path"]) for s in u["will_stop"]], [("electrical_pricing_inputs", "summary_inputs[0]")])
+        self.assertIn("a price step or summary that reads this Pricing Input", u["will_stop"][0]["line"])
+        other = next(i for i in self.E["items"] if i["kind"] == "earthing_item")   # not a Pricing Input: no such line
+        stop = item_usage.usage(self.E["category_configs"], self.E["items"], other, discipline="Electrical")["will_stop"]
+        self.assertEqual([s for s in stop if s["path"].endswith(".ref.item") or s["path"].startswith("summary_inputs")], [])

@@ -1330,8 +1330,13 @@ class TestSlice12e3cSingleConfigLoad(FrappeTestCase):
                 # the scratch copy drops the derived-cell links: they name item uids, which belong to the LIVE
                 # discipline's rows, and the section check reads families and units, not derived cells
                 ins.pop("derived_rates", None)
+                # CAT-3b (PIN CAT3B P-PI34; the gate now checks a ref's Pricing Input, owner R2 / R5): the scratch discipline
+                # carries v37's Pricing Inputs too, which the Insulation families' `ref` steps name -- else the load is
+                # refused for 24 Pricing Input references before the section check runs. BEFORE: items = the insulation
+                # items alone (the old gate saw only `input` / `*_input` keys, never a `ref`). The section check is unchanged.
                 loader.load_rate_master(payload={"discipline": self.SCRATCH, "category_configs": [ins],
-                                                 "items": self._items("hvac_insulation_item"), "goldens": {}}, replace=False)
+                                                 "items": self._items("hvac_insulation_item") + self._items("hvac_pricing_input"),
+                                                 "goldens": {}}, replace=False)
                 n_after_a = self._scratch_rows()
                 self.assertGreater(n_after_a[0], 100)
                 check.reset_mock()
@@ -1368,8 +1373,13 @@ class TestSlice12e3cSingleConfigLoad(FrappeTestCase):
 
             # NEGATIVE (vacuity inside the test): with the check disabled the broken load of (b) is NOT refused for
             # its section -- it reaches the loader's later refusal instead -- so the refusal in (b) IS the check's
+            # CAT-3b (PIN CAT3B P-PI34b; ANSWER 2 item 2): (d)'s replace=True superseded the scratch Pricing Inputs the still-active
+            # scratch Insulation config names, so the reference gate (which now checks a ref's Pricing Input) refuses first; it is
+            # switched off HERE, as test_21 above does (CAT-1 PIN P-C), so this half still proves the section check alone.
+            # BEFORE: only validate_delegated_sections was patched.
             with mock.patch.object(frappe.db, "commit"), \
-                 mock.patch.object(config_validation, "validate_delegated_sections", return_value=None):
+                 mock.patch.object(config_validation, "validate_delegated_sections", return_value=None), \
+                 mock.patch.object(config_validation, "validate_catalogue_references", return_value=[]):
                 with self.assertRaises(frappe.ValidationError) as cm:
                     loader.load_rate_master(payload=self._adp(self._section(category_id="hvac_lagging")), replace=False)
                 self.assertNotIn("hvac_lagging", str(cm.exception))
