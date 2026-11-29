@@ -107,6 +107,16 @@ past imports by source and month.
   `BIN/walk_bank_move.py` (seed `BIN/bank_move_seed.py`, DB read `BIN/bank_move_db.py`), as an Accountant Lead; the
   Bulk Import search finds a line by its UTR.
 
+- `bit-create-shared-tran-id` Create an expense from ICICI Bank Statement lines that share one Tran. Id. An open
+  debit line's `Choose` opens the decision dialog; `Create a new expense` shows the form (`Kind`, `Expense type`,
+  `Description`), and `Confirm → Paid` records it and the line leaves `Not Matched – Outflow`. Two different lines of
+  one Tran. Id (same amount, date and direction, a remark each) each take their own expense. One bank line staged
+  again by a second import takes none: `Confirm → Paid` first asks `Create anyway?` (its money is already recorded,
+  naming the first copy's line and import), and `Create anyway` is refused in the dialog with `This transfer was not
+  recorded.` and `Already imported in batch <import> as Non Project Expenses <the first copy's expense>.` Walked by
+  `BIN/walk_icici_one_expense.py` (seed `BIN/icici_one_expense_seed.py`, DB read `BIN/icici_one_expense_db.py`), as
+  an Accountant Lead; the Bulk Import search finds the lines by the Tran. Id.
+
 - `bit-porter-move` Move a Porter order's expense (#1449, ADR-0032; wording and details #1759). A Settled Porter line's
   button, the toolbar, the dialog's title and run button, and a Porter expense's locked-project link follow the same
   rule as Cashbook: `Move to a project` (Non Project), `Change project` (Project), `Move N expenses` (mixed). Each line in

@@ -24,6 +24,9 @@
 # a Txn Id fails at that insert and rolls back, Expense included. In the model: `index_rows`.
 # #1601 widens it to a Cashbook line's Link (`created_by_import = 1 OR source = 'Cashbook'`): a person's
 # Link writes an index row too, and is refused when the Txn Id is already held. `LINK_HOLDS_TXN_ID`.
+# The index's key is per source (`import_created_expense.IMPORT_CREATED_EXPENSE_KEY`): a bank passbook line is
+# keyed on its line identity (`Outflow Row Match.line_identity`). Every line in this model is a Cashbook line,
+# whose key is its Txn Id, as `index_rows` holds.
 # #1757 (spec #1753) adds a writer: Move (Rectify) replaces a created Expense in one transaction -- the old
 # Settled match Reversed (its row leaves the index), the old Expense deleted, the replacement Expense and its
 # new Settled match inserted (back into the index). Role `Mover`, `MOVERS`.

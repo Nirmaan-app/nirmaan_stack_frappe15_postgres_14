@@ -49,8 +49,9 @@ batch = frappe.get_doc({"doctype": "Outflow Import Batch", "source": "ICICI Cred
 line = frappe.get_doc({"doctype": "Outflow Import Row", "import_batch": batch, "transfer_id": f"WALKB{stamp}",
                        "amount": 1180, "row_status": "Settled", "direction": "Debit"}).insert(ignore_permissions=True).name
 frappe.get_doc({"doctype": "Outflow Row Match", "import_row": line, "import_batch": batch, "transfer_id": f"WALKB{stamp}",
-                "target_doctype": NPE, "target_name": spend, "target_amount": 1180, "match_kind": "Settled",
-                "match_basis": "card statement", "created_by_import": 1}).insert(ignore_permissions=True)
+                "source": "ICICI Credit Card Statement", "target_doctype": NPE, "target_name": spend,
+                "target_amount": 1180, "match_kind": "Settled", "match_basis": "card statement",
+                "created_by_import": 1}).insert(ignore_permissions=True)
 
 
 def one_page_pdf(text: str) -> bytes:

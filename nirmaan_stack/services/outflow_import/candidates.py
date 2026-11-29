@@ -885,10 +885,12 @@ def find_earlier_sightings_for_rows(
     instead of every import row ever recorded. Omit them and it behaves exactly as before.
 
     It CAN in principle miss a duplicate living in a batch with an odd recorded period, and that is
-    accepted, because it cannot cause double payment: the real backstop is the DB unique constraint
-    on `Outflow Row Match (transfer_id, target_doctype, target_name)`. The same transfer physically
-    cannot settle the same record twice whatever this pre-filter does. What a miss costs is a
-    clearer message, which is what this lookup is for.
+    accepted: the missed copy is stored again, and the database then stops its money being written
+    twice. The same transfer cannot settle the same record twice (the unique index on
+    `Outflow Row Match (transfer_id, target_doctype, target_name)`), and the copy cannot take a second
+    created Expense (the one-Expense index). `duplicates`' module docstring, WHY THIS IS NOT THE SAFETY
+    NET, says what neither index stops. What a miss costs is a clearer message, which is what this
+    lookup is for.
 
     ⚠️ A BATCH WITH NO RECORDED PERIOD IS ALWAYS SEARCHED. It cannot be excluded on evidence we do
     not have, and dropping it would turn "we could not date this batch" into "this batch contains
@@ -934,7 +936,7 @@ def find_earlier_sightings_for_rows(
 
     THIS CAN ONLY EVER MAKE THE GUARD LOOSER -- more rows import, never fewer -- and that direction
     is safe for the same reason the period narrowing above is: the real backstop against paying
-    twice is the `Outflow Row Match` unique constraint, which this does not touch.
+    twice is the two unique indexes on `Outflow Row Match`, which this does not touch.
     """
     index = prior_import_sightings(
         [row.transfer_id for row in rows],
