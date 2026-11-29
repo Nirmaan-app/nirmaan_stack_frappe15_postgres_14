@@ -162,4 +162,8 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   document-vs-formula input on one, by any path (#1781); on the review screen it is a Note under its top row
   with no expand caret, and the top row's `Change row type` confirm names the merged rows that stay (#1788); a
   remark, colour, BCS cost or category stored on one before it was known to be merged shows nowhere (#1773 review).
-  Walked by `BIN/walk_boq_merged_rows.py`; the carries onto merged rows (#1783) by `BIN/walk_boq_merged_rows_carry.py`.
+  Walked by `BIN/walk_boq_merged_rows.py`; the carries onto merged rows (#1783), applied, by
+  `BIN/walk_boq_merged_rows_carry.py`; the spec's other user stories (counts, Summary, suggestions, freeze, the
+  per-row saves' refusals, rate cut and fill, the revision's own marks) by `BIN/walk_boq_merged_rows_spec.py`; the
+  marking job on old BoQs, their locks and both priced downloads (owner's OK: they fetch from the bucket) by
+  `BIN/walk_boq_merged_rows_job.py`.

@@ -10,7 +10,8 @@ would; version 2 (current) marks the merged rows and has a formula, so copy-forw
 merged-row marks cleared (an original committed before #1774); the revision is parsed from the same workbook and
 committed, so its own parse marks rows 8, 10, 11 and 16 as merged.
 
-Idempotent: a second run finds each BoQ by name. The BoQs sit on the oldest project that is not a test project, so a
+Idempotent: a second run finds each BoQ by name, and clears the records an earlier walk carried onto the copy BoQ's
+version 2 and onto the revision. The BoQs sit on the oldest project that is not a test project, so a
 test teardown never removes them. Prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`.
 """
 
@@ -124,6 +125,17 @@ if not revision:
     revision = new_boq(REVISION, origin="revision", source_boq=original)
     formula(revision)
 release(revision)
+
+# The walk applies both carries; clear what an earlier run carried onto the two destination versions (this seed's own
+# BoQs only), so every run applies onto the same empty version. Version 1 of the copy BoQ and the original keep theirs.
+# A raw delete: none of these doctypes has doc_events or on_trash, and nothing is derived from the records, so no
+# recompute follows.
+CARRIED = ("BoQ Cell Pricing", "BoQ Row BCS Rate", "BoQ Row Category", "BoQ Cell Remark", "BoQ Cell Color",
+           "BoQ Cell Dismissal", "BoQ Cell Reconciliation Choice")
+for destination in (copy_boq, revision):
+    for doctype in CARRIED:
+        frappe.db.delete(doctype, {"boq": destination, "committed_version": current_version(destination)})
+frappe.db.commit()
 
 print("COPY_BOQ", copy_boq)
 print("REVISION_BOQ", revision)
