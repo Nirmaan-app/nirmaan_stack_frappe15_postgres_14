@@ -40,6 +40,9 @@ Load-bearing invariants, "THE CATALOGUE DECIDES ...".
   again instead of `{{cat:...}}` - the one visible change); the label fixture names v76. No price, request or screen word moves.
   Main dev: Electrical **v76** loaded (HVAC stays v92). The deploy: code, then `mint_electrical_v76_cat3b.py load` + `verify` (no
   migrate, no hooks.py change).
+- **Open (CAT3B-16, ruled (a) 2026-11-29):** two earthing rules-page DISPLAY mentions stay typed in `itemListRuleOrder.ts` - the
+  material word 'BUS BAR' in the earthing-item sentence (`ea_item`) and "the Bus bar" in the "Supply and install" sentence
+  (`ea_totals`); C1 does not count words inside longer strings. The POLE_WORDS-by-label slice reads them from the catalogue.
 - **Left:** nothing to build. Moved to later: POLE_WORDS by label; a Rules-page banner for a dangling placeholder (not in the
   approved mockup); the catalogue-words standing lines (Feature Standard / Ways of Working / Checklist A16, next docs round); the
   deploy (after the main-lane slices). Still a candidate: the raw readers (the load validators) filling, so the whole-value texts
