@@ -38,7 +38,7 @@ file. Make changes on row N.`), no remark editor, no colour picker
 row, a qty-less Preamble included, is unchanged. The server refuses all five saves on a merged row, naming its top
 row (`TestMergedRowInputsRefused` in the same test module).
 
-Dormant values (#1773 review): a remark, colour, BCS cost or category stored on a merged row before it was known to be merged stays in the DB but shows nowhere in the pricing editor, the Summary panel's cost side skips it, and a merged row has no review-list entry (it gets no flag, and its remark is hidden). Both priced downloads leave its remark and colour out and their result notes say per sheet how many values (and BCS costs) on merged rows were left out; that is proven by `api/boq/wizard/test_export_merged_rows.py` and vitest, not by this walk (see Gotchas).
+Dormant values (#1773 review): a remark, colour, BCS cost or category stored on a merged row before it was known to be merged stays in the DB but shows nowhere in the pricing editor, the Summary panel's cost side skips it, and a merged row has no review-list entry (it gets no flag, and its remark is hidden). Both priced downloads leave its rate, remark, colour and BCS cost out and their result notes say per sheet how many values (and BCS costs) on merged rows were left out; `walk_boq_merged_rows_job.py` walks that on a real BoQ (`job-download`), and `api/boq/wizard/test_export_merged_rows.py` proves it too.
 
 Copy-forward and the revision carry land nothing on a merged row of the version they write to: no rate, BCS cost,
 category, remark, colour or dismissal. Each such skip is reported under the merged-row reason.
@@ -113,6 +113,20 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
   8, 10, 11 and 16), and its pricing editor locks exactly those.
 - `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
   list labels each one `Merged into row N`, and the layers note their merged-row skips.
+- `job-run` (S27-S29, S31) `merged_rows_job.run()` over every BoQ marks old committed BoQs; not one record a person
+  entered (rates, BCS costs, categories, remarks, colours, dismissals, choices) changes or goes (a digest of every row
+  of each doctype, before and after); on the named old BoQs a marked row's figures are kept or zeroed and no unmarked
+  row's figure moves; a second run skips every finished BoQ, and a forced rerun of two BoQs marks nothing; the DB is
+  then as the first run left it.
+- `job-locks` (S27, S28, S32) on real old BoQs (`BOQ-26-00430` `MATRIX HVAC BOQ`, 15 rows), the pricing editor, scrolled
+  through its whole virtualised grid, locks exactly the rows the job marked, each lock naming its top row; no merged
+  row shows a rate or amount, and its Total Quantity shows only its own stored qty (#1773 Q2), else blank.
+- `job-download` (S21-S26, S32) both priced downloads of `BOQ-26-00430` and `BOQ-26-00034`, saved and compared cell by
+  cell with the BoQ's original workbook: the sheet's merges are exactly the original's; every stored rate on a row
+  that is not merged is in its cell, and a merged row's figure cells keep the original's values; no cell's border or
+  number format changes; the BCS columns hold each top row's cost and nothing on a merged row (a sheet with BCS off
+  gets none, and the download says why); the count left out equals the DB's records on merged rows, and the result
+  note says it in the hub's words (`MATRIX HVAC BOQ: 19 values and 15 BCS costs on merged rows were left out.`).
 
 ## How to get to it (user POV)
 
@@ -165,6 +179,16 @@ workbook in the site's private files; prints `BOQ` and `REVISION_BOQ`), plus the
 messages as `refusals.json`. It freezes the spec BoQ's classification and unfreezes it again, so a rerun starts
 unfrozen (the snapshot batch each freeze banks is kept by design).
 
+Old BoQs (the job and the downloads; both fetch client workbooks from the bucket, so only with the owner's OK): into
+one folder, `devenv.sh script <task> BIN/boq_merged_rows_job_db.py <BOQ ...>` (its last line) as `snap-0-before.json`;
+`devenv.sh script <task> BIN/boq_merged_rows_job_run.py` (the job over every BoQ, timed, printing `SUMMARY <json>`)
+as `run-1.log`; the snapshot again as `snap-1-after.json`; the runner again as `run-2.log`; the runner with the
+download BoQs named (it forgets them first, so they are read again) as `run-3-forced.log`; the snapshot as
+`snap-2-rerun.json`. Then `BIN/walk_boq_merged_rows_job.py --task <task> --user <email> --password <pw>
+--job-dir <folder> --lock "<BOQ>:<sheet>" ... --download <BOQ> ...`. It reads `BIN/boq_merged_rows_download_db.py`
+for each BoQ (with a folder, it also fetches the original workbook into the env's `tmp/`, once), saves each download
+and its response beside the screenshots, and compares them in the env with `BIN/boq_merged_rows_download_check.py`.
+
 ## Gotchas
 
 - On an env with no background worker the review screen says `The automatic check is still running on this sheet`;
@@ -188,12 +212,13 @@ unfrozen (the snapshot batch each freeze banks is kept by design).
   - A template made from a committed BoQ (S33): `Set as master template` replaces the env's one master template in
     place, removing the rows of the master copied from production, and making a BoQ from it needs the clone worker
     an env does not run. `test_template_merged_rows.py` proves it.
-  - The merged-rows job on old committed BoQs (`merged_rows_job.run`), and the downloads of a real BoQ: both fetch
-    the client's workbook from the bucket. Run them only with the owner's OK.
-  - The downloads' result-note lines (`HVAC BOQ: 2 values on merged rows were left out.`): a priced download
-    fetches the client's workbook from S3, and a seeded BoQ's `source_file_url` is the local fixture, so the
-    export refuses (`Cannot derive S3 key from source_file_url`). The counts are proven by
-    `test_export_merged_rows.py`, the wording by `mergedRows.test.ts` (`mergedRowLeftOutLines`).
+- The job and the downloads fetch client workbooks from the bucket: run `walk_boq_merged_rows_job.py` only with the
+  owner's OK. A seeded BoQ cannot stand in: its `source_file_url` is the local fixture, and the download refuses it
+  (`Cannot derive S3 key from source_file_url`).
+- A real project may be a tendering project: the walk tries `Won Projects`, then `Tendering Projects` (which clears the
+  search), and its tab reads `BOQs`, not `BoQ`. Its name can hold runs of spaces and tabs, which an accessible name
+  collapses. The hub's `Export` button needs `exact=True`, or it hits a card's `Export CSV`.
+- The host's Python has no openpyxl, so the workbook comparison runs in the env (`devenv.sh script`).
 - The clipboard message clears itself after 4 s, and the paste and fill checks expect the same text: the walk closes
   the message before each gesture so a check can never read the previous one.
 - The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
