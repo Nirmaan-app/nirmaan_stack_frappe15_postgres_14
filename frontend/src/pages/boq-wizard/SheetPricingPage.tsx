@@ -33,7 +33,7 @@ import { useUserData } from "@/hooks/useUserData";
 import { isNirmaanAdmin } from "@/constants/roles";
 import type { RateMasterItem } from "@/pages/pricing/rate-master/rateMasterTypes";
 import { BoqPresence } from "./BoqPresence";
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, Undo2, Unlock, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, IndianRupee, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, TableProperties, Undo2, Unlock, X } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -214,6 +214,9 @@ import { RateHelperPanel, type HelperView, type SavedHelperEdit, type SavedHelpe
 import { buildHelperList, makePreviouslyPricedHelper, type MatchRunData } from "./rate-helper/rateHelperRegistry";
 import type { MatchDetail, PreviousMatch } from "./rate-helper/rateHelperTypes";
 import { canOpenBoqHub, canSeeBcsCost } from "./boqAccess";
+// TB-1: the tendering page's two floating tools (the BoQ summary, the Calculator look-up)
+import { BOQ_SUMMARY_WINDOW_TITLE, BoqSummaryWindow } from "./BoqSummaryWindow";
+import { CALCULATOR_WINDOW_TITLE, CalculatorWindow } from "./CalculatorWindow";
 import {
   buildExtractionByRow,
   rowUsesPreRunHelper,
@@ -624,6 +627,9 @@ const SheetPricingPage = () => {
   // as no access until the role is known, so the block can only appear, never appear and vanish.
   const { user_id: bcsViewer, role: bcsViewerRole } = useUserData();
   const showBcsCost = canSeeBcsCost(bcsViewerRole, bcsViewer);
+  // TB-1 (owner 19:29 "4 a"): the two new buttons are for the SAME people (Admin + Estimates; = the Calculator pages'
+  // PricingRoute). Its own name, so the BCS switch's gate stays the first `showBcsCost` gate in this file (bcs3Access pin).
+  const canUseTenderingTools = showBcsCost;
   const {
     data: bcsRatesData,
     error: bcsRatesFetchError,
@@ -1139,6 +1145,13 @@ const SheetPricingPage = () => {
   });
   // Summary panel (parent-tree amount rollups) -- pull-in, computed page-side.
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // TB-1 (R2, R1, R6): the two floating windows. Only open / closed lives here (one page render per open or close); each
+  // window keeps its own position and size (TB-R0 Q6 Risk 1). The closers are stable so the memo'd windows never re-render
+  // on a page render.
+  const [boqSummaryWinOpen, setBoqSummaryWinOpen] = useState(false);
+  const [calculatorWinOpen, setCalculatorWinOpen] = useState(false);
+  const closeBoqSummaryWin = useCallback(() => setBoqSummaryWinOpen(false), []);
+  const closeCalculatorWin = useCallback(() => setCalculatorWinOpen(false), []);
   // ── BCS-S13: the % Margin RANGE FILTER ────────────────────────────────────────
   // "Show me every line between 10% and 25%." Opened from a funnel on the % Margin column header
   // (`MarginRangeFilter`) and applied as ONE MORE TERM of the existing view-filter predicate, so
@@ -1496,6 +1509,9 @@ const SheetPricingPage = () => {
     setLastSavedAt(null);
     setTakenOver(false);
     setSummaryOpen(false);
+    // TB-1: the BoQ summary window's live line is THIS sheet's, so it closes with the sheet (re-opening reads the others
+    // once). The Calculator window is not per-sheet (a look-up, like `expanded`) and stays open.
+    setBoqSummaryWinOpen(false);
     setSelectedVersion(null); // version-view: a new sheet always opens on its live version
     setCopyForwardOpen(false); // copy-forward dialog is per-sheet
     setCopyForwardMsg(null);
@@ -4117,19 +4133,22 @@ const SheetPricingPage = () => {
 
         {/* Row 2: action buttons. Full screen FIRST (always rendered -- orthogonal to editability);
             the editing toolbar (Lock, Freeze, Summary, Review, Price any row, Save now) is !isGridOnly. */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* TB-1 R4 step 1 (owner 20:00 / 20:02: one line at laptop width): compact buttons -- 8 px side padding, 4 px icon
+            and button gaps; the text stays 14 px. */}
+        <div className="flex flex-wrap items-center gap-1">
           {/* Slice 4c: full-screen toggle -- ALWAYS rendered, reachable on a read-only / grid-only
               sheet too (full-screen is orthogonal to editability). */}
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             aria-pressed={expanded}
             onClick={() => setExpanded((v) => !v)}
-            title={expanded ? "Exit full screen (Esc)" : "Expand the editor to full screen"}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only; the name stays the hover text and the screen-reader name
+            aria-label={expanded ? "Exit full screen" : "Full screen"}
+            title={expanded ? "Exit full screen (Esc)" : "Full screen - expand the editor to full screen"}
           >
             {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            {expanded ? "Exit full screen" : "Full screen"}
           </Button>
           {!isGridOnly && (
           <>
@@ -4142,17 +4161,20 @@ const SheetPricingPage = () => {
             size="sm"
             variant={isLocked ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               isLocked &&
                 "bg-teal-600 text-white hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-800",
             )}
             aria-pressed={isLocked}
             onClick={handleToggleLock}
             disabled={lockToggling || !sheetLoad.isUsable || commitVersion === null || isViewingHistory}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only (still loudly teal when locked); the name stays the hover text
+            // and the screen-reader name
+            aria-label={isLocked ? "Unlock" : "Lock"}
             title={
               isLocked
-                ? "This sheet is locked (read-only). Click to unlock and allow edits."
-                : "Lock this sheet read-only (no rates / formulas / annotations). Anyone can unlock."
+                ? "Unlock - this sheet is locked (read-only). Click to unlock and allow edits."
+                : "Lock - lock this sheet read-only (no rates / formulas / annotations). Anyone can unlock."
             }
           >
             {lockToggling ? (
@@ -4162,7 +4184,6 @@ const SheetPricingPage = () => {
             ) : (
               <ShieldOff className="h-4 w-4" />
             )}
-            {isLocked ? "Unlock" : "Lock"}
           </Button>
           {/* Frozen-left Slice 1: pin the anchor columns (through Description) so the descriptor /
               Remarks columns scroll horizontally past them. State-aware (loud when on); default
@@ -4172,29 +4193,33 @@ const SheetPricingPage = () => {
             size="sm"
             variant={frozen ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               frozen && "bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-700 dark:hover:bg-sky-800",
             )}
             aria-pressed={frozen}
             onClick={() => setFrozen((v) => !v)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only (still sky blue when on); the name stays the hover text and the
+            // screen-reader name
+            aria-label={frozen ? "Unfreeze" : "Freeze columns"}
             title={
               frozen
-                ? "Unfreeze columns -- let every column scroll normally."
-                : "Freeze the left columns (through Description) so the rest scroll horizontally."
+                ? "Unfreeze -- let every column scroll normally."
+                : "Freeze columns -- freeze the left columns (through Description) so the rest scroll horizontally."
             }
           >
             {frozen ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-            {frozen ? "Unfreeze" : "Freeze columns"}
           </Button>
           {/* V1 A/B toggle (windowed vs classic render). Small + unobtrusive (ghost, muted); session-
               scoped, default ON. Flipping never remounts / touches data / drafts / lock. Classic is
               the byte-identical fallback. */}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="gap-1.5 text-muted-foreground"
-            aria-pressed={virtualized}
+          {/* TB-1 R4 step 2: "Fast render" as a small on/off switch -- the same state, the same click, the same titles and
+              the same disabled rule as the ghost button it replaces; the words "Fast render" stay on screen. */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={virtualized}
+            aria-label="Fast render"
             onClick={() => setVirtualized((v) => !v)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
             title={
@@ -4202,26 +4227,70 @@ const SheetPricingPage = () => {
                 ? "Windowed rendering is ON (faster on big sheets). Click to use the classic full render."
                 : "Classic full render. Click to turn on windowed (faster) rendering."
             }
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {virtualized ? "Fast render: on" : "Fast render: off"}
-          </Button>
+            Fast render
+            <span
+              aria-hidden
+              className={cn(
+                "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                virtualized ? "bg-primary" : "bg-input",
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-3 w-3 rounded-full bg-background shadow transition-transform",
+                  virtualized ? "translate-x-3.5" : "translate-x-0.5",
+                )}
+              />
+            </span>
+          </button>
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => setSummaryOpen((o) => !o)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
             title="Toggle the parent-tree amount summary"
           >
             <Sigma className="h-4 w-4" />
-            Summary
+            {/* TB-1 R3 (owner 19:56): renamed so it reads apart from the new "BoQ summary"; it works exactly as before. */}
+            Sheet summary
           </Button>
+          {/* TB-1 R3 / R5: the two floating tools, right after "Sheet summary", for Admin + Estimates only. Each toggles its
+              window (aria-pressed); the windows are mounted below the header, outside the grid (no new PricingGrid prop). */}
+          {canUseTenderingTools && (
+            <>
+              <Button
+                size="sm"
+                variant={boqSummaryWinOpen ? "secondary" : "outline"}
+                className="gap-1 px-2"
+                aria-pressed={boqSummaryWinOpen}
+                onClick={() => setBoqSummaryWinOpen((o) => !o)}
+                disabled={!boqId || !sheetName}
+                title="Open the BoQ summary (every sheet, our cost and margin) in a window you can move and resize"
+              >
+                <TableProperties className="h-4 w-4" />
+                {BOQ_SUMMARY_WINDOW_TITLE}
+              </Button>
+              <Button
+                size="sm"
+                variant={calculatorWinOpen ? "secondary" : "outline"}
+                className="gap-1 px-2"
+                aria-pressed={calculatorWinOpen}
+                onClick={() => setCalculatorWinOpen((o) => !o)}
+                title="Price look-up: the Electrical / HVAC Calculator in a window (nothing is written to the sheet)"
+              >
+                <IndianRupee className="h-4 w-4" />
+                {CALCULATOR_WINDOW_TITLE}
+              </Button>
+            </>
+          )}
           {/* Slice 4a/4b-A: the review-list toggle (remarks + all computed flags). */}
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => setReviewOpen((o) => !o)}
             disabled={!sheetLoad.isUsable}
             title="Rows flagged for review (remarks + computed flags)"
@@ -4236,7 +4305,7 @@ const SheetPricingPage = () => {
             size="sm"
             variant={override ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               override &&
                 "bg-amber-500 text-white hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-700",
             )}
@@ -4258,14 +4327,15 @@ const SheetPricingPage = () => {
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => gridRef.current?.flush()}
             // Disabled when locked: a read-only grid accumulates no drafts, so flush is a no-op.
             disabled={locked}
-            title="Flush any pending edits and save now"
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only; the name stays the hover text and the screen-reader name
+            aria-label="Save now"
+            title="Save now - flush any pending edits and save now"
           >
             <Save className="h-4 w-4" />
-            Save now
           </Button>
           {/* AMENDMENT C / C3: carry the ORIGINAL's rates + annotations into this revision sheet.
               Placed immediately after Save now (owner-directed) and filled EMERALD when it is
@@ -4278,7 +4348,7 @@ const SheetPricingPage = () => {
               size="sm"
               variant={carryState.kind === "ready" ? "default" : "outline"}
               className={cn(
-                "gap-1.5",
+                "gap-1 px-2",
                 carryState.kind === "ready" &&
                   "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-800",
               )}
@@ -4303,6 +4373,23 @@ const SheetPricingPage = () => {
           )}
         </div>
       </div>
+
+      {/* TB-1: the two floating windows (portalled to <body>; no overlay, the sheet stays usable). Mounted only while open:
+          closed = no work at all (R8). The BoQ summary window reads the page's own live reads (no second load); the
+          Calculator window is a look-up only (no callback is passed into it). */}
+      {canUseTenderingTools && boqSummaryWinOpen && boqId && sheetName && (
+        <BoqSummaryWindow
+          boqId={boqId}
+          sheetName={sheetName}
+          priced={pricedData?.message}
+          bcsState={bcsData?.message}
+          bcsRates={bcsRatesData?.message}
+          onClose={closeBoqSummaryWin}
+        />
+      )}
+      {canUseTenderingTools && calculatorWinOpen && (
+        <CalculatorWindow workPackages={workPackages} onClose={closeCalculatorWin} />
+      )}
 
       {/* ── Lock banners ──────────────────────────────────────────────────────
           PRECEDENCE: the DELIBERATE lock (this slice) is the persistent, cross-user reason and
