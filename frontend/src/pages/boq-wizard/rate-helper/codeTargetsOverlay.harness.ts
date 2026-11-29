@@ -35,3 +35,30 @@ export function withNewestCodeTargets<T>(asset: T): T {
       ? { ...c, list_spec: { ...c.list_spec, code_targets: structuredClone(blocks.get(String(c.category_id))) } } : c)),
   } as unknown as T;
 }
+
+// CAT-3b (QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): an ATTRIBUTE-mode Electrical config names its code targets at the TOP level
+// (`code_targets`, from Electrical v76: the earthing rules page's Bus bar). An older Electrical asset carries none, so the earthing lines do
+// not show on it; an older test that reads them gives that asset the blocks READ FROM THE NEWEST ELECTRICAL ASSET -- never typed.
+let newestElec: Map<string, unknown> | null = null;
+
+/** The newest committed Electrical asset's top-level `code_targets` blocks, by category_id (read once). */
+export function newestElectricalCodeTargets(): Map<string, unknown> {
+  if (newestElec) return newestElec;
+  const files = readdirSync(DATA_DIR).filter((f) => /^rate_master_electrical_all_v\d+\.json$/.test(f));
+  files.sort((x, y) => Number(x.match(/_v(\d+)/)![1]) - Number(y.match(/_v(\d+)/)![1]));
+  const a = readJsonFixture<{ category_configs: Array<{ category_id?: unknown; code_targets?: unknown }> }>(
+    pathToFileURL(path.join(DATA_DIR, files[files.length - 1])));
+  newestElec = new Map(a.category_configs.filter((c) => c.code_targets).map((c) => [String(c.category_id), c.code_targets]));
+  return newestElec;
+}
+
+/** `asset` (Electrical) with each config's top-level `code_targets` set from the newest Electrical asset (a copy; others untouched). */
+export function withNewestElectricalCodeTargets<T>(asset: T): T {
+  const blocks = newestElectricalCodeTargets();
+  const a = asset as unknown as { category_configs: Array<{ category_id?: unknown }> };
+  return {
+    ...a,
+    category_configs: a.category_configs.map((c) => (blocks.has(String(c.category_id))
+      ? { ...c, code_targets: structuredClone(blocks.get(String(c.category_id))) } : c)),
+  } as unknown as T;
+}

@@ -22,14 +22,17 @@ import {
 import { RATE_MASTER_DISCIPLINES, rateMasterPageEntry } from "@/pages/pricing/rate-master/rateMasterRegistry";
 import { CALCULATOR_WORKBOOKS } from "@/pages/pricing/PricingCalculator";
 import { mergeItemsByName } from "./rateHelperPlumbing";
-import { withNewestCodeTargets } from "./codeTargetsOverlay.harness";   // CAT-2 PIN P-COMPAT (QR-COMPAT (a)): the role blocks read from the newest asset
+import { withNewestCodeTargets, withNewestElectricalCodeTargets } from "./codeTargetsOverlay.harness";   // CAT-2 PIN P-COMPAT (QR-COMPAT (a)): the role blocks read from the newest asset
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Asset = { discipline: string; items: Array<RateMasterItem & { brand?: string }>; category_configs: RateCategoryConfig[] };
 const DATA = path.resolve(__dirname, "../../../../../nirmaan_stack/services/boq_rate_master/data");
 const V50 = withNewestCodeTargets(readJsonFixture<Asset>(pathToFileURL(path.join(DATA, "rate_master_hvac_all_v50.json"))));
-const V66 = readJsonFixture<Asset>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v66.json")));
+// CAT-3b (PIN CAT3B P-EA66; QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): the earthing rules-page lines read their target from the
+// config's top-level `code_targets` (Electrical v76 on); this older asset is given the NEWEST Electrical asset's blocks, never typed
+// (CAT-2's overlay precedent). BEFORE: the v66 asset alone.
+const V66 = withNewestElectricalCodeTargets(readJsonFixture<Asset>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v66.json"))));
 // VRF-1 (HVAC v55; mechanical authority): the `hvac_vrf` category the registry now lists exists only from v55 on, so the sweep
 // reads ITS config from v55; every other category is still read from v50 / v66 exactly as before.
 const V55 = withNewestCodeTargets(readJsonFixture<Asset>(pathToFileURL(path.join(DATA, "rate_master_hvac_all_v55.json"))));

@@ -327,6 +327,14 @@ def _load_configs(discipline):
                             filters={"discipline": discipline, "active": 1},
                             fields=["category_id", "config"], order_by="category_id asc"):
         out[c["category_id"]] = _parsed(c["config"], {})
+    # CAT-3b (QR-CSV (a), chat-Claude 2026-11-29 12:52): the column notes print each step's `explain`, so a config's wording
+    # placeholders ({{cat:...}}, HVAC since v90, Electrical since v76) are FILLED here exactly as the served config fills them
+    # (the same built store, `catalogue_lists.fill_node`) -- the fill ONLY, never the list merge. A config with no placeholder
+    # comes back as read. BEFORE: the raw stored config (3 HVAC notes printed "{{cat:...}}").
+    from nirmaan_stack.services.boq_rate_master import catalogue_lists
+    if any(catalogue_lists.has_placeholder(c) for c in out.values()):
+        built = catalogue_lists.current(discipline, fresh=False)
+        out = {cid: catalogue_lists.fill_node(c, built) if catalogue_lists.has_placeholder(c) else c for cid, c in out.items()}
     return out
 
 

@@ -307,7 +307,7 @@ import { percentOf } from "@/pages/boq-wizard/rate-helper/helperWording";
 import { inputFactor } from "@/pages/boq-wizard/rate-helper/scopeRule";
 import { itemLabel, labelValue } from "@/pages/boq-wizard/rate-helper/catalogueLabels";
 import { PIECE_LENGTH_MIN_MM, codeTarget, familyDisplayName, itemListPricingSpec, oneSizeMessage, plainBoxSurface, plainItemListWording, stockedUnitsWords, waysLabel,
-         type AccessorySpec, type CapacityUnits, type CountedSpec, type DefaultSpec, type ItemListPricingSpec, type MaterialText } from "../../boq-wizard/rate-helper/itemListPricing";
+         type AccessorySpec, type CapacityUnits, type CodeTarget, type CountedSpec, type DefaultSpec, type ItemListPricingSpec, type MaterialText } from "../../boq-wizard/rate-helper/itemListPricing";
 export { plainSentence };
 
 /**
@@ -2571,6 +2571,8 @@ type ElcCfg = {
   extraction_defaults?: Record<string, unknown>; rules?: Array<{ id?: string }>; synonyms?: Record<string, Record<string, unknown>>;
   composite_slots?: { repeatable?: { count?: unknown; values_from?: unknown }; fixed?: unknown[] };
   decomposition_rules?: Record<string, unknown>;
+  /** CAT-3b (QR-BUSBAR (a), chat-Claude 12:40): an attribute-mode config's code targets -- CAT-2's shape one level up (no list_spec) */
+  code_targets?: Record<string, CodeTarget>;
 };
 
 const POLE_WORDS: Record<string, string> = { SP: "single pole", DP: "double pole", TP: "three pole", FP: "four pole" };
@@ -2641,6 +2643,7 @@ function electricalFacts(c: ElcCfg, items: ReadonlyArray<RuleOrderItem>) {
   const trayFit = fitOn("width_mm");
   const mcbFit = steps.find((s) => s.step === "catalog_fit" && pv(s, "bind") === "paired_mcb");
   const busbar = steps.find((s) => s.step === "component_ref" && !!(s.ref as { attributes?: unknown } | undefined)?.attributes && !!s.conditions?.length);
+  const busbarTarget = codeTarget(c, "busbar");   // CAT-3b: `code_targets.busbar` (top level: an attribute-mode config has no list_spec)
   const sizeDef = defs.find((d) => d.inch_trade_mm && typeof d.inch_trade_mm === "object");
   return {
     // DB & switchgear -- the AI's read (slot spec, resolution rules, rules), then the build-up pipeline
@@ -2672,8 +2675,9 @@ function electricalFacts(c: ElcCfg, items: ReadonlyArray<RuleOrderItem>) {
     is_install: comp("paired_mcb") && scaleTo("install", "m_from_ctx")
       ? { input: input(pv(scaleTo("install", "m_from_ctx"), "m_from_ctx")), round: rounded("install") } : null,
     // earthing -- the match, the conditional Bus bar adder, the two markups
-    ea_item: matches && (def("type")?.values ?? []).includes("Bus bar") ? {} : null,
-    ea_busbar: busbar && dflt("with_busbar") !== undefined ? { dflt: String(dflt("with_busbar")) } : null,
+    // CAT-3b (R1, QR-BUSBAR (a)): the earthing target is the config's `code_targets.busbar`, never typed here; no target, no line
+    ea_item: matches && busbarTarget !== undefined && (def("type")?.values ?? []).includes(busbarTarget) ? { target: busbarTarget } : null,
+    ea_busbar: busbar && busbarTarget !== undefined && dflt("with_busbar") !== undefined ? { dflt: String(dflt("with_busbar")), target: busbarTarget } : null,
     ea_totals: busbar && scaleTo("supply", "markup_from_ctx") && scaleTo("install", "markup_from_ctx")
       ? { supply: input(pv(scaleTo("supply", "markup_from_ctx"), "markup_from_ctx")), install: input(pv(scaleTo("install", "markup_from_ctx"), "markup_from_ctx")),
         unrounded: rounded("supply") === "not rounded" && rounded("install") === "not rounded" } : null,
@@ -2747,9 +2751,10 @@ const ELECTRICAL_TEXT: { [K in ElcKey]: (f: NonNullable<ElcFacts[K]>) => [string
   is_enclosure: () => ["Enclosure", "IP67 when the BoQ says IP67 or waterproof, else IP44/54 splash proof; this is on the AI's read, and the calculator does not assume it"],
   is_supply: (f) => ["Supply", `The socket at '${f.socket}' + the MCB at '${f.mcb}', each rounded up to the rupee, then added`],
   is_install: (f) => ["Install", `The supply x '${f.input}', ${f.round}`],
-  ea_item: () => ["The earthing item",
-    "Matched on Material and Type exactly. A row read as Type 'Bus bar' with Material CU or GI matches no earthing item and does not price (priced by hand for now); a row read as Material 'BUS BAR' matches the Bus bar item itself"],
-  ea_busbar: (f) => ["With Bus bar", `As stated, else ${f.dflt}. With adds the Bus bar item's own supply rate; Without adds nothing`],
+  ea_item: (f) => ["The earthing item",
+    "Matched on Material and Type exactly. A row read as Type '" + f.target + "' with Material CU or GI matches no earthing item and does not "
+    + "price (priced by hand for now); a row read as Material 'BUS BAR' matches the " + f.target + " item itself"],
+  ea_busbar: (f) => [`With ${f.target}`, `As stated, else ${f.dflt}. With adds the ${f.target} item's own supply rate; Without adds nothing`],
   ea_totals: (f) => ["Supply and install",
     `Supply = (the item's supply + the Bus bar) x (1 + '${f.supply}'); install = the item's install x (1 + '${f.install}')${f.unrounded ? "; neither is rounded" : ""}`],
   cp_type: (f) => ["Conduit type", `As stated; ${f.swaps.join("; ")}`],

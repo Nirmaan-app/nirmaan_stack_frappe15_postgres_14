@@ -1,41 +1,6 @@
 {
- "about": "G-PROSE (CAT-1, 2026-11-26): config wording that names a multi-word catalogue value outside a {{cat:..}} placeholder, frozen by path at today's count on the newest HVAC (v89) and Electrical (v72) files. Owner 2026-11-26 01:47 (QR-C-1 (a)): today's mentions stay typed and CAT-1b / CAT-3 convert them; the counts only go down; a NEW mention fails test_catalogue_guards and is listed by the import gate. CAT-1b (HVAC v90, owner 2026-11-26 01:47 / 11:15): the HVAC counts lowered to v90's -- the converted wording is placeholders now; what is left is the mixed-case mentions kept as words (QR-MIXED).",
+ "about": "G-PROSE (CAT-1, 2026-11-26): config wording that names a multi-word catalogue value outside a {{cat:..}} placeholder, frozen by path at today's count on the newest HVAC (v89) and Electrical (v72) files. Owner 2026-11-26 01:47 (QR-C-1 (a)): today's mentions stay typed and CAT-1b / CAT-3 convert them; the counts only go down; a NEW mention fails test_catalogue_guards and is listed by the import gate. CAT-1b (HVAC v90, owner 2026-11-26 01:47 / 11:15): the HVAC counts lowered to v90's -- the converted wording is placeholders now; what is left is the mixed-case mentions kept as words (QR-MIXED). CAT-3b (Electrical v76, owner 2026-11-26 00:08 / 00:10 R2, 11:15 R4; chat-Claude 2026-11-29 QR-WHOLE (b)): the Electrical counts lowered to v76's -- the converted wording is placeholders now; what is left is the mixed-case 'Back box' / 'BACK BOX' mentions kept as words (QR-MIXED).",
  "paths": {
-  "cabletray_raceway > rules[0].guidance": {
-   "MS POWDER COATED": {
-    "count": 1
-   }
-  },
-  "db_switchgear > attribute_definitions[13].note": {
-   "Enclosure Box": {
-    "count": 1
-   }
-  },
-  "db_switchgear > composite_slots.fixed[0].role": {
-   "Enclosure Box": {
-    "count": 1
-   }
-  },
-  "earthing > attribute_definitions[2].label": {
-   "BUS BAR": {
-    "count": 1
-   }
-  },
-  "earthing > notes": {
-   "BUS BAR": {
-    "count": 2
-   }
-  },
-  "earthing > pipelines.earthing_bcs.steps[2].explain": {
-   "BUS BAR": {
-    "count": 2
-   }
-  },
-  "earthing > pipelines.earthing_boq.steps[2].explain": {
-   "BUS BAR": {
-    "count": 2
-   }
-  },
   "hvac_adp > attribute_definitions[11].label": {
    "UL 555 Rated": {
     "count": 1
@@ -386,22 +351,7 @@
     "count": 1
    }
   },
-  "point_wiring > pipelines.pw_bcs.steps[12].explain": {
-   "Back Box": {
-    "count": 1
-   }
-  },
   "point_wiring > pipelines.pw_bcs.steps[20].display_label": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "point_wiring > pipelines.pw_bcs.steps[20].explain": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "point_wiring > pipelines.pw_boq_install.steps[11].explain": {
    "Back Box": {
     "count": 1
    }
@@ -411,22 +361,7 @@
     "count": 1
    }
   },
-  "point_wiring > pipelines.pw_boq_supply.steps[11].explain": {
-   "Back Box": {
-    "count": 1
-   }
-  },
   "point_wiring > pipelines.pw_boq_supply.steps[19].display_label": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "point_wiring > pipelines.pw_boq_supply.steps[19].explain": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "popup_boxes > notes": {
    "Back Box": {
     "count": 1
    }
@@ -446,17 +381,7 @@
     "count": 1
    }
   },
-  "switches_sockets > pipelines.swsock_bcs.steps[0].explain": {
-   "Back Box": {
-    "count": 1
-   }
-  },
   "switches_sockets > pipelines.swsock_bcs.steps[8].display_label": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "switches_sockets > pipelines.swsock_boq.steps[0].explain": {
    "Back Box": {
     "count": 1
    }
@@ -467,11 +392,6 @@
    }
   },
   "switches_sockets > rules[3].guidance": {
-   "Back Box": {
-    "count": 1
-   }
-  },
-  "switches_sockets > rules[3].label": {
    "Back Box": {
     "count": 1
    }

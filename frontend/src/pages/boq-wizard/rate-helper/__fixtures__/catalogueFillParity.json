@@ -1386,5 +1386,211 @@
     "sha256": "b09971acde7bfcb78433dc5b53c77ec8a66100c544382e6dd1966ea4d3439ad8"
    }
   ]
+ },
+ "electrical": {
+  "file": "rate_master_electrical_all_v76.json",
+  "count": 40,
+  "texts": [
+   {
+    "c": "cabletray_raceway",
+    "where": "rules[0].guidance",
+    "sha256": "c5d4970c54771532c8174419d45e2c934cdff37404f3fac6d763ec29d20748d3"
+   },
+   {
+    "c": "db_switchgear",
+    "where": "attribute_definitions[13].note",
+    "sha256": "ba75c0421cb399f5dd45d35de4f43e9aff8fbbad6c7a85a7af19df5551e4284d"
+   },
+   {
+    "c": "db_switchgear",
+    "where": "notes",
+    "sha256": "fc2998f11e6ccb7e7e0b4bb75fd45039afcb1031c8b26322f8b520fafa76226c"
+   },
+   {
+    "c": "db_switchgear",
+    "where": "composite_slots.fixed[0].role",
+    "sha256": "85e5c348c17e18530ac9eda1b74519aa70c6cb83c2b8c4a23ca2517fa04bd931"
+   },
+   {
+    "c": "earthing",
+    "where": "attribute_definitions[2].label",
+    "sha256": "f85a3fc985de03bc368e2cbdd3c58480196d73f648bc21069212f3e27ada8e4c"
+   },
+   {
+    "c": "earthing",
+    "where": "pipelines.earthing_boq.steps[2].explain",
+    "sha256": "aee0ee39c979d3019ffe3d94516ed25674d3be3ffef2a333333d2115d8aa98a1"
+   },
+   {
+    "c": "earthing",
+    "where": "pipelines.earthing_bcs.steps[2].explain",
+    "sha256": "aee0ee39c979d3019ffe3d94516ed25674d3be3ffef2a333333d2115d8aa98a1"
+   },
+   {
+    "c": "earthing",
+    "where": "notes",
+    "sha256": "f5c8eeec8eff17f1914e017fca7b6aebdc5dba464746aca914f47c790ce76758"
+   },
+   {
+    "c": "industrial_sockets",
+    "where": "notes",
+    "sha256": "fae91520e83913739675cbd8e10c3495f720dca9288330ae0ed056b65d3bd265"
+   },
+   {
+    "c": "point_wiring",
+    "where": "attribute_definitions[19].label",
+    "sha256": "fd3fadfaa4015591e379ad6acacd26c324f97692db67bf8a631248cbfbaa9348"
+   },
+   {
+    "c": "point_wiring",
+    "where": "attribute_definitions[21].label",
+    "sha256": "4c5903b414a66e469f05ac81461f347c7e7abc09bb3986052d3d127515a971fa"
+   },
+   {
+    "c": "point_wiring",
+    "where": "pipelines.pw_boq_supply.steps[11].explain",
+    "sha256": "a9e04d1bad34b84808416461ae4c7d8d90edb1a6e8a473c1d28745d53d6cc6a5"
+   },
+   {
+    "c": "point_wiring",
+    "where": "pipelines.pw_boq_supply.steps[19].explain",
+    "sha256": "13857d19a8ff2a879f7da4ef2635839468474143844eefad77a1a35b27fd0857"
+   },
+   {
+    "c": "point_wiring",
+    "where": "pipelines.pw_boq_install.steps[11].explain",
+    "sha256": "a9e04d1bad34b84808416461ae4c7d8d90edb1a6e8a473c1d28745d53d6cc6a5"
+   },
+   {
+    "c": "point_wiring",
+    "where": "pipelines.pw_bcs.steps[12].explain",
+    "sha256": "a9e04d1bad34b84808416461ae4c7d8d90edb1a6e8a473c1d28745d53d6cc6a5"
+   },
+   {
+    "c": "point_wiring",
+    "where": "pipelines.pw_bcs.steps[20].explain",
+    "sha256": "13857d19a8ff2a879f7da4ef2635839468474143844eefad77a1a35b27fd0857"
+   },
+   {
+    "c": "point_wiring",
+    "where": "rules[3].label",
+    "sha256": "88b4d6c7fb3c01f35e45ce41c0673c0564f2fc3a83571deef67727ec1e081b49"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[3].label",
+    "sha256": "fd3fadfaa4015591e379ad6acacd26c324f97692db67bf8a631248cbfbaa9348"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[4].label",
+    "sha256": "1b091c1baf2a6eef3b5761aa72507f12cfabf119e5cab7d430304212784f8e9f"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[5].label",
+    "sha256": "af8dbc7fe3a33945d5ffc23739470e68293d73e18a4f66dad4717de4363d259d"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[6].label",
+    "sha256": "b8877591623bae975bb869860c23b49ca8edb8aa9380e2de5cbcae1fcce6661a"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[7].label",
+    "sha256": "c5375a917266d298f492942bcb3264bb2da2e2dd6b4cf2ba71f1f753b630244e"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[8].label",
+    "sha256": "94d8c82877d2b15f8de77da8322f2eb59bfd914791089dbacbd1bf65fd4476c5"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[9].label",
+    "sha256": "935e5fde11160db7bb5a08f7ad90b98cd4edd545ee0de50aa02abe4429e88f26"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[10].label",
+    "sha256": "d2fa10735df42725e4900fc6cfa0ffe49383ca2bb24c2f4156bdda3d1ee9345a"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "attribute_definitions[11].label",
+    "sha256": "55841a53fcd917884b0c2a0cf756600c08ec7db1854e0ca68fbc947533dd0eec"
+   },
+   {
+    "c": "popup_boxes",
+    "where": "notes",
+    "sha256": "6d1ea44878a5fba0a6fc641d5bc0a7a61b346d8cfa5517636925694027e2272e"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[1].label",
+    "sha256": "fd3fadfaa4015591e379ad6acacd26c324f97692db67bf8a631248cbfbaa9348"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[2].label",
+    "sha256": "1b091c1baf2a6eef3b5761aa72507f12cfabf119e5cab7d430304212784f8e9f"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[3].label",
+    "sha256": "af8dbc7fe3a33945d5ffc23739470e68293d73e18a4f66dad4717de4363d259d"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[4].label",
+    "sha256": "b8877591623bae975bb869860c23b49ca8edb8aa9380e2de5cbcae1fcce6661a"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[5].label",
+    "sha256": "c5375a917266d298f492942bcb3264bb2da2e2dd6b4cf2ba71f1f753b630244e"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[6].label",
+    "sha256": "94d8c82877d2b15f8de77da8322f2eb59bfd914791089dbacbd1bf65fd4476c5"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[7].label",
+    "sha256": "935e5fde11160db7bb5a08f7ad90b98cd4edd545ee0de50aa02abe4429e88f26"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[8].label",
+    "sha256": "d2fa10735df42725e4900fc6cfa0ffe49383ca2bb24c2f4156bdda3d1ee9345a"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "attribute_definitions[9].label",
+    "sha256": "55841a53fcd917884b0c2a0cf756600c08ec7db1854e0ca68fbc947533dd0eec"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "pipelines.swsock_boq.steps[0].explain",
+    "sha256": "a9e04d1bad34b84808416461ae4c7d8d90edb1a6e8a473c1d28745d53d6cc6a5"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "pipelines.swsock_bcs.steps[0].explain",
+    "sha256": "a9e04d1bad34b84808416461ae4c7d8d90edb1a6e8a473c1d28745d53d6cc6a5"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "rules[2].label",
+    "sha256": "88b4d6c7fb3c01f35e45ce41c0673c0564f2fc3a83571deef67727ec1e081b49"
+   },
+   {
+    "c": "switches_sockets",
+    "where": "rules[3].label",
+    "sha256": "35c01414c0809fc3b3b2d386ebdd3402513608e00ce57b8be63aad0c8c0f7ac6"
+   }
+  ]
  }
 }

@@ -18,7 +18,9 @@ import {
 } from "./catalogueFill.harness";
 
 type Case = { s: string; out: string; problems: string[] };
-type Fx = { forms: { items: FillItem[]; cases: Case[] }; asset: { file: string; count: number; texts: Array<{ c: string; where: string; sha256: string }> } };
+type FxAsset = { file: string; count: number; texts: Array<{ c: string; where: string; sha256: string }> };
+// CAT-3b B5: `electrical` = the same over the newest Electrical file (v76), so the parity covers the Electrical wording too
+type Fx = { forms: { items: FillItem[]; cases: Case[] }; asset: FxAsset; electrical: FxAsset };
 type Asset = { items: FillItem[]; category_configs: Array<Record<string, unknown> & { category_id: string }> };
 
 const FX = readJsonFixture<Fx>(pathToFileURL(path.resolve(__dirname, "__fixtures__/catalogueFillParity.json")));
@@ -65,6 +67,34 @@ describe("CAT-1b T1 -- the TypeScript wording fill equals the Python fill, byte 
     });
     expect(got.length).toBe(FX.asset.count);
     expect(got).toEqual(FX.asset.texts);
+  });
+
+  it("CAT-3b B5: every placeholder text of Electrical v76 fills to the Python text (sha256), with no problem", () => {
+    expect(FX.electrical.file).toBe("rate_master_electrical_all_v76.json");
+    const a = rawAsset(FX.electrical.file);
+    const built = buildFillCatalogue(a.items);
+    const texts: Array<{ c: string; where: string; s: string }> = [];
+    for (const c of a.category_configs) placeholderTexts(c, "", c.category_id, texts);
+    const got = texts.map((t) => {
+      const probs: FillProblem[] = [];
+      const f = fillText(t.s, built, probs, t.where);
+      expect(probs, t.where).toEqual([]);
+      return { c: t.c, where: t.where, sha256: sha(f) };
+    });
+    expect(got.length).toBe(FX.electrical.count);
+    expect(got.length).toBeGreaterThanOrEqual(40);
+    expect(got).toEqual(FX.electrical.texts);
+  });
+
+  it("CAT-3b B5: readJsonFixture hands a test the FILLED Electrical v76: every config equal to v75's (its code targets aside)", () => {
+    const filled = readJsonFixture<Asset>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v76.json")));
+    const v75 = rawAsset("rate_master_electrical_all_v75.json");
+    expect(filled.category_configs.length).toBe(v75.category_configs.length);
+    filled.category_configs.forEach((c, i) => {
+      const { code_targets: _t, ...rest } = c;
+      expect(JSON.stringify(rest), c.category_id).toBe(JSON.stringify(v75.category_configs[i]));
+    });
+    expect(JSON.stringify(rawAsset("rate_master_electrical_all_v76.json").category_configs)).toContain("{{cat:");   // not vacuous
   });
 
   it("the readers' fill THROWS on a value or item the catalogue lacks, naming the place -- never braces", () => {

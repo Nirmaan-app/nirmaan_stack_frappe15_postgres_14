@@ -64,11 +64,6 @@
       "reason": "rules-page prose example naming '26G'",
       "ruling": "owner 2026-11-26 01:16 'yes proceed' (R8: CAT-2 HVAC code words, CAT-3a Electrical code words); frozen at CAT-1, count only goes down"
     },
-    "Bus bar": {
-      "count": 1,
-      "reason": "rules-page line gated on the def carrying 'Bus bar'",
-      "ruling": "owner 2026-11-26 01:16 'yes proceed' (R8: CAT-2 HVAC code words, CAT-3a Electrical code words); frozen at CAT-1, count only goes down"
-    },
     "Switch": {
       "count": 1,
       "reason": "rules-page heading word 'Switch'",

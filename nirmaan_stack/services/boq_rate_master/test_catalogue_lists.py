@@ -26,6 +26,7 @@ from nirmaan_stack.services.boq_rate_master import catalogue_lists as CL
 from nirmaan_stack.services.boq_rate_master import csv_importer, extraction, loader
 from nirmaan_stack.services.boq_rate_master.cat1b_undo_support import as_v89
 from nirmaan_stack.services.boq_rate_master.cat3_undo_support import as_v91   # CAT-3 PIN P-C92   # CAT-1b PIN P-C1
+from nirmaan_stack.services.boq_rate_master.cat3b_undo_support import as_v75   # CAT-3b PIN P-C76
 
 DATA = os.path.join(os.path.dirname(loader.__file__), "data")
 V88 = "rate_master_hvac_all_v88.json"
@@ -246,7 +247,9 @@ class TestT3Fill(FrappeTestCase):
         # CAT-1b (HVAC v90 LOADED; PIN P-C1, QR-READER): the stored HVAC wording is placeholders now; the RAW live config with v90's
         # declared wording edits undone (= the text the fill serves) is what the read points must equal. BEFORE: the raw rows as read
         # CAT-3 PIN P-C92: v92's two {{note:}} strings undone first (cat3_undo_support.as_v91), then v90's (BEFORE: as_v89(c, k[1]))
-        raw = {k: (as_v89(as_v91(c, k[1]), k[1]) if k[0] == "HVAC" else c) for k, c in raw.items()}
+        # CAT-3b PIN P-C76 (Electrical v76 LOADED): the stored Electrical wording is placeholders now too; its declared edits undone
+        # (cat3b_undo_support.as_v75, the code target KEPT - the read points serve it) is what they must equal. BEFORE: Electrical raw as read
+        raw = {k: (as_v89(as_v91(c, k[1]), k[1]) if k[0] == "HVAC" else as_v75(c, k[1])) for k, c in raw.items()}
         served = extraction._load_active_configs()
         self.assertEqual(sorted(served), sorted(raw))
         for k, cfg in raw.items():
@@ -264,7 +267,9 @@ class TestT3Fill(FrappeTestCase):
         # CAT-1b (HVAC v90 LOADED; PIN P-C1, QR-READER): the stored HVAC wording is placeholders now; the RAW live config with v90's
         # declared wording edits undone (= the text the fill serves) is what the read points must equal. BEFORE: the raw rows as read
         # CAT-3 PIN P-C92: v92's two {{note:}} strings undone first (cat3_undo_support.as_v91), then v90's (BEFORE: as_v89(c, k[1]))
-        raw = {k: (as_v89(as_v91(c, k[1]), k[1]) if k[0] == "HVAC" else c) for k, c in raw.items()}
+        # CAT-3b PIN P-C76 (Electrical v76 LOADED): the stored Electrical wording is placeholders now too; its declared edits undone
+        # (cat3b_undo_support.as_v75, the code target KEPT - the read points serve it) is what they must equal. BEFORE: Electrical raw as read
+        raw = {k: (as_v89(as_v91(c, k[1]), k[1]) if k[0] == "HVAC" else as_v75(c, k[1])) for k, c in raw.items()}
         served = extraction._load_active_configs()
 
         def req(cfgs, k):
