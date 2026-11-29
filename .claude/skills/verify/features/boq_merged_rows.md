@@ -91,6 +91,25 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
 - `carry-copy-forward` in the copy-forward dialog each merged row is `Skipped` with the reason `Merged into row N in the
   current version -- not copied.` (N its top row: row 11's is 9), and a layer
   that had a record on a merged row notes its merged-row skips.
+- `carry-applied` applied with the Remarks and Cell colours layers ticked, each carry lands rates on top rows 6, 7, 9
+  and 15 and the remark and colour on row 7, and no record on a merged row; a merged row has no `Copy row N` box.
+- `spec-parse` (S1-S3, S6, S7) on the review screen each merged row keeps its own description and shows no qty; the
+  top rows keep their unit and qty; rows 12-14 (the Description-only merge and the merge across Rate and Amount) are
+  unmarked with the reader's values, and rows 1-3 (title merges) are no data rows. The Review Rows agree.
+- `spec-counts` (S15) on the spec BoQ the count reads `7 of 8 priceable lines priced`, `Unpriced only` lists row 17 and
+  no merged row, the review list flags row 17 `Needs rate` and has no merged-row entry, and the Summary's grand total
+  is 304,200 (the workbook's item amounts, row 17 at 0).
+- `spec-suggest` (S16) a merged row has no tick box; `Suggest rates` asks about the whole sheet's 8 rows (cancelled);
+  the suggestion population and the matching cards hold no merged row.
+- `spec-refusals` (S13) each per-row save (rate, with and without Price any row; BCS cost; remark; colour; Looks OK;
+  document or formula; category), POSTed as the walk's user on merged row 8, is refused with a message naming row 7,
+  and nothing is stored.
+- `spec-freeze` (S18) Freeze Classification banks a snapshot with no merged row and stamps no category on merged row 8
+  (it holds a dormant one); top row 7 is stamped. Unfreeze follows.
+- `spec-rate-gestures` (S9) the menu's Cut is disabled on merged row 8's rate (enabled on row 7's), Ctrl+X there cuts
+  nothing, and filling row 7's rate down onto it says `Wrote 0 cells; skipped 1 on merged rows.`.
+- `spec-revision` (S34) the revision BoQ's own parse marks rows 8, 10, 11 and 16 (its original's are cleared), and
+  its pricing editor locks exactly those.
 - `carry-revision` in the revision carry dialog the sheet's `skipped` count includes the merged rows, its "not carried"
   list labels each one `Merged into row N`, and the layers note their merged-row skips.
 
@@ -129,7 +148,20 @@ prints `NOT WALKED viewer`. It exits 1 on a miss.
 Seed: `devenv.sh script <task> BIN/boq_merged_rows_carry_seed.py` (prints `COPY_BOQ`, `REVISION_BOQ` and `PROJECT`).
 Walk: `BIN/walk_boq_merged_rows_carry.py --task <task> --user <email> --password <pw> --project "<PROJECT>"`. It opens
 each dialog through `Tendering` (copy-forward: the Version picker, then Version 1, then `Copy rates forward`; revision:
-`Carry rates from original`) and applies nothing. The writes are proven by `api/boq/wizard/test_merged_rows_carry.py`.
+`Carry rates from original`), ticks the Remarks and Cell colours layers (both unticked by default), and applies it
+(`Copy N changes forward`, `Carry`). `BIN/boq_merged_rows_carry_db.py` reads each destination back
+(`db-copy-forward.txt`, `db-revision.txt`). The seed clears both destination versions on each run, so the walk reruns
+onto the same empty version. BCS cost, category and dismissal carries are proven by
+`api/boq/wizard/test_merged_rows_carry.py`.
+
+The spec's other stories: seed `devenv.sh script <task> BIN/boq_merged_rows_spec_seed.py` (the committed BoQ `Merged
+rows spec walk`: merged rows 8 and 10 retyped to a Line Item and a Preamble, a dormant category on row 8, row 17's rate
+and amount 0, BCS on), plus the review and carry seeds above. Walk: `BIN/walk_boq_merged_rows_spec.py --task <task>
+--user <email> --password <pw> --review-boq <Merged rows walk> --spec-boq <Merged rows spec walk> --revision-boq
+<carry walk revision> --project "<PROJECT>"`. Each check names its user story (`S1` .. `S34`). It reads
+`BIN/boq_merged_rows_spec_db.py` (`db-review.txt`, `db-spec-*.txt`, `db-revision.txt`) and saves the refusals'
+messages as `refusals.json`. It freezes the spec BoQ's classification and unfreezes it again, so a rerun starts
+unfrozen (the snapshot batch each freeze banks is kept by design).
 
 ## Gotchas
 
@@ -149,7 +181,13 @@ each dialog through `Tendering` (copy-forward: the Version picker, then Version 
     (`isBcsDeltaWritable`, through `isBcsWritableRow`) is covered by vitest.
   - Looks OK and Restore on a merged row: a merged row has no review-list entry (no flag, and its remark
     is hidden), so neither shows. `priceability.test.ts` proves it gets no flag or divergence entry.
-  - The server refusals: the screen never lets a save reach them; `TestMergedRowInputsRefused` proves them.
+  - The server refusals through the screen: the screen never lets a save reach them. `walk_boq_merged_rows_spec.py`
+    POSTs each save as the walk's user (`spec-refusals`), and `TestMergedRowInputsRefused` proves them too.
+  - A template made from a committed BoQ (S33): `Set as master template` replaces the env's one master template in
+    place, removing the rows of the master copied from production, and making a BoQ from it needs the clone worker
+    an env does not run. `test_template_merged_rows.py` proves it.
+  - The merged-rows job on old committed BoQs (`merged_rows_job.run`), and the downloads of a real BoQ: both fetch
+    the client's workbook from the bucket. Run them only with the owner's OK.
   - The downloads' result-note lines (`HVAC BOQ: 2 values on merged rows were left out.`): a priced download
     fetches the client's workbook from S3, and a seeded BoQ's `source_file_url` is the local fixture, so the
     export refuses (`Cannot derive S3 key from source_file_url`). The counts are proven by
@@ -158,5 +196,8 @@ each dialog through `Tendering` (copy-forward: the Version picker, then Version 
   the message before each gesture so a check can never read the previous one.
 - The remark typed on row 7 carries the run's evidence folder name: an unchanged remark leaves the editor's Save
   disabled, so a fixed text would stall a rerun.
+- A review-list entry's text runs its row number into its badge (`Row 17NEEDS RATE`), so `\b` after the number
+  never matches: match `^Row 8(?!\d)`.
+- The carry dialogs' Remarks and Cell colours layers start unticked; an apply without ticking them carries rates only.
 - Fill down is driven by keyboard (row 7's cost box, Escape, Shift+ArrowDown, Ctrl+D); a shift-click on the merged
   row's read-only cell does not extend the selection.

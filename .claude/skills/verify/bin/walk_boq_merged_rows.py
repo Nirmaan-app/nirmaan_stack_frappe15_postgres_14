@@ -461,7 +461,7 @@ with session(a.task, a.user, a.password) as (page, out):
     page.get_by_role("button", name=re.compile(r"^Review \(\d+\)")).first.click()
     entry7 = page.get_by_role("listitem").filter(has_text="Row 7").filter(has_text=NOTE).first
     entry7.wait_for(timeout=10_000)
-    check(page.get_by_role("listitem").filter(has_text=re.compile(r"^Row 8\b")).count() == 0,
+    check(page.get_by_role("listitem").filter(has_text=re.compile(r"^Row 8(?!\d)")).count() == 0,
           "review list: merged row 8 has no entry")
     check(entry7.get_by_role("button", name=re.compile("Looks OK")).count() == 1,
           "review list: row 7's entry keeps Looks OK")
