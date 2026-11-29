@@ -48,7 +48,7 @@ BCS-FX - never recomputed by the readers (SRS-2's Admin reprice, no button, re-p
 are read on the Admin-only "AI Suggest Records" page (`/suggest-records`, under Rate Master) and its two Excel downloads.
 Details: the same section.
 
-**THE CATALOGUE DECIDES WHAT EVERY SCREEN AND THE AI OFFER; NOTHING TYPES A CATALOGUE NAME (CAT-1 / CAT-1b / CAT-2 / CAT-3, 2026-11-26/28).** The owner's
+**THE CATALOGUE DECIDES WHAT EVERY SCREEN AND THE AI OFFER; NOTHING TYPES A CATALOGUE NAME (CAT-1 / CAT-1b / CAT-2 / CAT-3 / CAT-3b, 2026-11-26/29).** The owner's
 words, verbatim: 2026-11-24 18:42 - 19:38 (the mechanism: lists rebuilt from the catalogue, linked by reference); 2026-11-26 00:06 /
 00:10 (full coverage); 00:14 "also we need to put guards that future builds cant bypass these again" / "and the build follows this
 principle everytime"; 01:47 "a a a ok" (QR-C-1 (a): the fill mechanism and gate in CAT-1, the TypeScript fill and the wording
@@ -63,14 +63,21 @@ conversion in CAT-1b; QR-S (a); QR-TEAM (a): C1 scoped to the BoQ / rate-master 
   offered is declared in `catalogue_excludes`.
 - **The wording.** Config wording names a catalogue value as `{{cat:<attr>=<value>}}` (`|lower`, `|trim` when the text writes it so)
   and an item as `{{item:<item_uid>}}` / `{{item:<item_uid>:<attr>}}`; both read points fill it in the same merge. From HVAC v90 the
-  HVAC wording is placeholders (494 in 228 texts). Left as typed words, on purpose: a text that IS a value (a family-list entry, a
+  HVAC wording is placeholders (494 in 228 texts); from Electrical v76 (CAT-3b) the Electrical wording too (40 texts / 45 placeholders,
+  4 of them copied into the BCS cost pipelines by `bcs_derive` from their price step). The CSV export's column notes read the wording
+  through the same fill (`csv_exporter._load_configs`: the fill only, never the list merge). Left as typed words, on purpose: a text that IS a value (a family-list entry, a
   label equal to a value, `category_display` - a reference the gate checks, and read raw by the CSV export and the load validators),
-  and a mixed-case mention of a longer value (QR-MIXED). A placeholder that does not resolve is REFUSED at load, its place named; a
+  a mixed-case mention of a longer value (QR-MIXED), a category name that only contains a value ("DB and Switchgear", "Industrial
+  Socket": QR-WHOLE (b), 2026-11-29 - a fill would tie a category's name to another category's family), and a BCS cost line
+  `bcs_derive` writes from a Pricing Input's name (converting it breaks `bcs_derive.drift`). A placeholder that does not resolve is REFUSED at load, its place named; a
   catalogue change by a route with no gate (Desk, console) prints the value as written, never braces.
 - **The gate** (`catalogue_gate.reference_problems`, called by both loader paths through
   `config_validation.validate_catalogue_references`): every value, item and placeholder a config names resolves on the catalogue as
-  it will stand, or the load is refused with the place named. Pinned cases (goldens, `impact_examples`) are listed as INFO, never
-  refused.
+  it will stand, or the load is refused with the place named. That includes every Pricing Input a config names (CAT-3b, owner R2):
+  a key named `input` / `*_input`, a `ref {kind: <x>_pricing_input, item: <id>}` (pipeline `rate_ref` steps, BCS `bcs_default_margin`
+  entries) and a `summary_inputs[]` entry - each must be an ACTIVE Pricing Input of that kind ("... names Pricing Input '<id>' - no
+  active Pricing Input has that id"); the Deactivate list names those uses too. Pinned cases (goldens, `impact_examples`) are listed
+  as INFO, never refused.
 - **The code targets (CAT-2, HVAC v91; owner 00:10 / 01:16 R1; QR-FORM ruled 2026-11-27).** A catalogue value a code rule picks as
   ONE target is named in the config, never typed in code: `list_spec.code_targets.<role>` = `{attr, value}` or `{attr, values: [...]}`
   (a short named list), plus `section` when the target is a SKU of a delegated section's category. A typed value the gate checks, not
@@ -83,7 +90,10 @@ conversion in CAT-1b; QR-S (a); QR-TEAM (a): C1 scoped to the BoQ / rate-master 
   Balancing, Test Plug, Thermometer; Modulating on `operation`; Dual Plate on `nrv_type`), VRF 2 (`frame_families`,
   `onoff_controller`), Insulation 1 (`gi_framework`), Piping 2 (`cpvc`, `pvc`); the rules page reads the same roles and
   `paint_row.family`. Stays typed on purpose (R2): BoQ-wording patterns and note sentences, attribute names, the rules-page heading
-  word "Switch" (display wording), and "Bus bar" (a single Electrical target: CAT-3b, with an Electrical config key). A NEW
+  word "Switch" (display wording). An ATTRIBUTE-mode config (no `list_spec`: every Electrical config) names its roles at the TOP
+  level, `code_targets.<role>`, in the same shape (no `section`), read by the same `codeTarget(c, role)` and checked by the same
+  strict gate (CAT-3b, QR-BUSBAR (a): earthing `busbar` = type "Bus bar", the rules page's two earthing lines; a list_spec config's
+  top-level block is refused). Older-asset test readers get the newest file's blocks through `codeTargetsOverlay.harness`. A NEW
   single-target rule adds a role to its config (a new rate file) and reads it; it never types the value.
 - **Labels (CAT-3; owner 2026-11-26 00:11 R1, 00:53 R2).** A code rule that recognises a GROUP of SKUs that grows with the catalogue
   names a LABEL, never a catalogue spelling. ONE rule (`services/boq_rate_master/catalogue_labels.py` `LABEL_RULES`: scope kinds, the

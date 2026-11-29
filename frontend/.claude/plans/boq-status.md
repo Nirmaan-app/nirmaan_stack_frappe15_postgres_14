@@ -33,11 +33,17 @@ Load-bearing invariants, "THE CATALOGUE DECIDES ...".
   list on Deactivate and Edit, the CSV preview list; v92 moves two one-item facts (Automatic Air Vent,
   Pressure Gauge) to item notes. No price, no AI request moves. The deploy note: the migrate, the
   generated type, v92.
-- **Left:** CAT-3b (after the BCS merge): the Electrical placeholders, the gate on BCS's pricing-input
-  references, the earthing "Bus bar" target, any Electrical served-list declaration; the label fixture
-  `rate-helper/__fixtures__/catalogueLabels.json` still names Electrical v72 (regenerate it from v75). Still a candidate:
-  the raw readers (CSV export `category_display`, the load validators) filling, so the 15 whole-value
-  texts can become references.
+- **CAT-3b (Electrical v76; the last build slice), built, awaiting review (not pushed):** the load gate checks every Pricing Input a
+  config names (pipeline `rate_ref` steps, BCS margins, the summary input - the 118 rate_ref were checked by nothing before); the
+  Electrical wording names catalogue values through placeholders (40 texts); the earthing rules page reads its "Bus bar" target
+  from the config's top-level `code_targets` (C1 155 -> 154); the CSV download fills wording too (3 HVAC column notes show words
+  again instead of `{{cat:...}}` - the one visible change); the label fixture names v76. No price, request or screen word moves.
+  Main dev: Electrical **v76** loaded (HVAC stays v92). The deploy: code, then `mint_electrical_v76_cat3b.py load` + `verify` (no
+  migrate, no hooks.py change).
+- **Left:** nothing to build. Moved to later: POLE_WORDS by label; a Rules-page banner for a dangling placeholder (not in the
+  approved mockup); the catalogue-words standing lines (Feature Standard / Ways of Working / Checklist A16, next docs round); the
+  deploy (after the main-lane slices). Still a candidate: the raw readers (the load validators) filling, so the whole-value texts
+  can become references.
 
 **The Suggest run store (SRS).** Every AI Suggest pass keeps, per row it reads, what was sent, what came
 back and the final values; Admin only; purged after a year. The rules are in
@@ -71,18 +77,21 @@ Input from a no-cost user (`boq-rate-master.md` § Load-bearing invariants), and
 **CU-1 (main dev catch-up), built:** main dev is on 8b862dbbc, migrated (`BoQ Row Helper Edit`, `BoQ Summary Inputs`, their three
 indexes; `BoQ Row BCS Rate` was already there), Electrical **v75** loaded (HVAC stays v92), the pricing bundle rebuilt. Every
 stored row's figures replay as before; the panel's working lines on wiring and pop-up box rows now show the parts of a price (BCS-3 /
-BCS-W wording), as on dev2. The deploy order: code, `bench migrate`, HVAC v92, Electrical v75, the pricing bundle. Next: the deploy
-pre-pack and the runbook for Abhishek, then CAT-3b. Open: a per-box blank beside a filled box
+BCS-W wording), as on dev2. The deploy order: code, `bench migrate`, HVAC v92, Electrical v75 (then v76, CAT-3b), the pricing bundle.
+Next: the deploy pre-pack and the runbook for Abhishek. Open: a per-box blank beside a filled box
 needs a schema change (owner's call); the Admin reprice of an old Suggest record fills its BCS supply (owner to confirm); a typed
 0 beside a box the user then clears goes with it (decided while the owner was away; owner to confirm); point 4's quantity-0 rows
 such as BOQ-26-00012 row 48 (N9); a no-cost user may meet the withheld row's values for up to a minute after an Admin
-deactivates it (the served cache), and each no-cost Electrical config read re-reads the items; CAT-3's `catalogueLabels.json`
-fixture still names Electrical v72 (CAT-3b regenerates it from v75).
+deactivates it (the served cache), and each no-cost Electrical config read re-reads the items. dev2's containers were stopped by
+the owner on 2026-11-29 13:22 (CAT-3b's memory line); he restarts them when he chooses.
 
 **Known test flakes under load (each passes alone):** `test_create_from_template`'s clone test (`'lost' != 'failed'`);
 `test_site_ai_slots`' two-runs test (`sent_429`); `test_parse_run`'s `test_a_database_error_ends_the_operation_failed` (#1657, the
-same `'lost' != 'failed'` shape) - seen once, CU-1, under load with the memory limit waived; watch; the vitest `rmAccess1` SWEEP
-(60 s). A failure of any of them ALONE is a real failure.
+same `'lost' != 'failed'` shape) - seen once, CU-1, under load with the memory limit waived; watch; `test_suggest_operations`'
+late-duplicate test (`'lost' != 'finished'`) and `test_rate_match`'s queued-past-the-stale-window test (`queued` True) - seen once,
+CAT-3b, under load with the commit-room line waived (each green alone, CAT-3b logs\m5\py_solo); watch; the vitest `rmAccess1` SWEEP
+(60 s). A failure of any of them ALONE is a real failure. Open: background-operation records read as 'lost' under load (the clone,
+#1657, the suggest duplicate, the match queue) - four tests now; a later slice investigates the cause.
 
 The session that starts the next slice replaces this section with: the slice's name, what it must
 deliver, and what is left.
