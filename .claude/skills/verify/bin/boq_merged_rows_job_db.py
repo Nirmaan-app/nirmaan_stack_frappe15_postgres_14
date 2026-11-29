@@ -7,7 +7,8 @@ Taken before and after the job (and after a second run), `walk_boq_merged_rows_j
   BoQ Cell Color, BoQ Cell Dismissal, BoQ Cell Reconciliation Choice), its row count and a digest of every row's
   every field. The job never reads or writes them (stories 28, 29).
 - `marked`: current nodes and review rows with a mark, in all, and per BoQ.
-- `finished`: the BoQs the job recorded as finished.
+- `finished`: the BoQs the job recorded as finished; `boqs` all BoQs, `committed_boqs` those with a current committed
+  data sheet (the ones the job reads).
 - `nodes`: for each named BoQ, every current node's row, mark and figures (qty, rates, amounts), so the walk can say
   which figures were zeroed as copies and which a person's value kept.
 """
@@ -46,6 +47,7 @@ print(json.dumps({
                "boqs": len(nodes_marked), "nodes_per_boq": nodes_marked, "review_per_boq": review_marked},
     "finished": sorted(frappe.get_all("DefaultValue", filters={"parent": _FINISHED_PARENT}, pluck="defkey")),
     "boqs": frappe.db.count("BOQs"),
+    "committed_boqs": len(set(frappe.get_all("BoQ Sheet", filters={"is_current": 1, "treat_as": "data"}, pluck="boq"))),
     "nodes": {boq: frappe.get_all(
         "BOQ Nodes", filters={"boq": boq, "is_current": 1},
         fields=["sheet", "source_row_number", "merged_into_row", *NODE_FIGURES],

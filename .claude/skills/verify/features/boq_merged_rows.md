@@ -126,7 +126,8 @@ category, remark, colour or dismissal. Each such skip is reported under the merg
   that is not merged is in its cell, and a merged row's figure cells keep the original's values; no cell's border or
   number format changes; the BCS columns hold each top row's cost and nothing on a merged row (a sheet with BCS off
   gets none, and the download says why); the count left out equals the DB's records on merged rows, and the result
-  note says it in the hub's words (`MATRIX HVAC BOQ: 19 values and 15 BCS costs on merged rows were left out.`).
+  note says it in the hub's words (`<sheet>: N values and M BCS costs on merged rows were left out.`). The client
+  download also checks that the job's marks are the merged rows the workbook itself holds, read by the spec's words.
 
 ## How to get to it (user POV)
 

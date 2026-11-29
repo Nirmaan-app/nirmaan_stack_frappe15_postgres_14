@@ -43,10 +43,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from drive import save, session, sidebar
+from drive import benches, save, session, sidebar
 
 DEVENV = Path(__file__).resolve().parents[4] / "scripts" / "devenv" / "devenv.sh"
 BIN = Path(__file__).resolve().parent
+# The brief's own figure for the owner's BoQ (S32): "BOQ-26-00430 'MATRIX HVAC BOQ': its 15 merged rows marked".
+BRIEF_MARKS = {"BOQ-26-00430": 15}
 
 ap = argparse.ArgumentParser()
 for flag in ("--task", "--user", "--password", "--job-dir"):
@@ -82,31 +84,45 @@ check(after["marked"]["nodes"] > before["marked"]["nodes"],
       f"S27 job: marked nodes {before['marked']['nodes']} -> {after['marked']['nodes']}")
 check(len(after["finished"]) > 0 and c1["already_finished"] == 0,
       f"S27 job: {len(after['finished'])} BoQs recorded as finished by the first run")
+# Every BoQ the job can read is one with a current committed data sheet; the rest of the env's BoQs have none.
+check(len(after["finished"]) == rerun["committed_boqs"] and not c1["skipped"],
+      f"S27 job: it finished all {rerun['committed_boqs']} BoQs with a committed data sheet and skipped none "
+      f"(the env's other {rerun['boqs'] - rerun['committed_boqs']} BoQs have none to mark)")
 for d, v in before["entered"].items():
     check(after["entered"][d] == v, f"S29 job: {d} unchanged ({v['count']} rows, same digest)")
 for boq, nodes in before["nodes"].items():
+    was = {(n["sheet"], n["source_row_number"]): n for n in nodes}
     now = {(n["sheet"], n["source_row_number"]): n for n in after["nodes"][boq]}
-    kept = {(e[1], e[2]) for e in run1["summary"]["kept"] if e[0] == boq}
-    changed_unmarked, bad = [], []
-    for n in nodes:
-        m = now[(n["sheet"], n["source_row_number"])]
+    changed_unmarked, not_copy, moved = [], [], []
+    for key, n in was.items():
+        m = now[key]
         figures = [k for k in n if k not in ("sheet", "source_row_number", "merged_into_row")]
         if not m["merged_into_row"]:
             if any(float(m[f] or 0) != float(n[f] or 0) for f in figures):
                 changed_unmarked.append(n["source_row_number"])
             continue
-        # A marked row's figure is kept or zeroed, never anything else.
-        if any(float(m[f] or 0) not in (float(n[f] or 0), 0.0) for f in figures):
-            bad.append(n["source_row_number"])
+        top = was.get((n["sheet"], m["merged_into_row"]), {})
+        for f in figures:
+            old, new = float(n[f] or 0), float(m[f] or 0)
+            if new != old and new != 0.0:
+                moved.append((n["source_row_number"], f))
+            # The spec zeroes only the parser's copy of the top row's figure: a zeroed value equal to the top's
+            # before the job. A value a person typed (it differs from the top's) is kept.
+            elif new == 0.0 and old != 0.0 and old != float(top.get(f) or 0):
+                not_copy.append((n["source_row_number"], f, old, top.get(f)))
     marked = sum(1 for n in after["nodes"][boq] if n["merged_into_row"])
     check(not changed_unmarked, f"S28 job {boq}: no figure of an unmarked row changed (changed: {changed_unmarked})")
-    check(not bad, f"S28 job {boq}: each figure on its {marked} marked rows is kept or zeroed (else: {bad})")
-    print(f"       {boq}: {marked} marked, {len(kept)} kept typed value(s) logged")
-for name, run in (("second run", run2), ("forced rerun", run3)):
-    work = {k: run["counts"][k] for k in ("marked", "unmarked", "freed", "kept")}
-    check(not any(work.values()), f"S31 job {name}: marks, unmarks, frees and keeps nothing ({work})")
-check(run2["counts"]["already_finished"] == len(after["finished"]),
-      f"S31 job second run: skips all {len(after['finished'])} finished BoQs")
+    check(not moved, f"S28 job {boq}: no figure on its {marked} marked rows took a new non-zero value ({moved[:5]})")
+    check(not not_copy, f"S28 job {boq}: every figure it zeroed on a marked row was a copy of its top row's "
+                        f"(zeroed a value of its own: {not_copy[:5]})")
+    if boq in BRIEF_MARKS:
+        check(marked == BRIEF_MARKS[boq], f"S32 job {boq}: {marked} rows marked, the brief's {BRIEF_MARKS[boq]}")
+work = {k: run3["counts"][k] for k in ("marked", "unmarked", "freed", "kept")}
+check(not any(work.values()), f"S31 job forced rerun (its BoQs read again): marks, unmarks, frees and keeps nothing "
+                              f"({work})")
+# A plain second run reads nothing, so it proves only that the job resumes; the forced rerun is the real second pass.
+check(run2["counts"]["already_finished"] == len(after["finished"]) and not any(run2["counts"][k] for k in work),
+      f"S31 job second run: resumes, skipping all {len(after['finished'])} finished BoQs")
 for key in ("entered", "marked", "nodes"):
     check(rerun[key] == after[key], f"S31 job: after both reruns, {key} is as the first run left it")
 
@@ -120,7 +136,8 @@ def db_read(boq: str, *fetch_to: str) -> dict:
 
 
 download_db = {}
-bench_tmp_host = Path(__file__).resolve().parents[7] / a.task / "tmp"
+# The task env's own tmp/, on the host and as the container mounts it (devenv.sh: BENCHES=/workspace/development/benches).
+bench_tmp_host = benches() / a.task / "tmp"
 bench_tmp_container = f"/workspace/development/benches/{a.task}/tmp"
 for boq in a.download:
     download_db[boq] = db_read(boq, bench_tmp_container)
@@ -208,10 +225,12 @@ def compare(boq: str, kind: str, path: Path, response: dict, note_text: str) -> 
     (bench_tmp_host / files["note"]).write_text(note_text)
     shutil.copy(path, bench_tmp_host / files["xlsx"])
     args = [f"{bench_tmp_container}/{files[k]}" for k in ("db", "xlsx", "response", "note")]
-    text = subprocess.run([str(DEVENV), "script", a.task, str(BIN / "boq_merged_rows_download_check.py"), *args, kind],
-                          capture_output=True, text=True).stdout
-    lines = [ln for ln in text.splitlines() if ln.startswith(("seen ", "FAILED "))]
-    check(bool(lines), f"S21-S26 {kind} {boq}: the cell comparison ran ({len(lines)} checks)")
+    run = subprocess.run([str(DEVENV), "script", a.task, str(BIN / "boq_merged_rows_download_check.py"), *args, kind],
+                         capture_output=True, text=True)
+    lines = [ln for ln in run.stdout.splitlines() if ln.startswith(("seen ", "FAILED "))]
+    check(run.returncode == 0 and bool(lines),
+          f"S21-S26 {kind} {boq}: the cell comparison ran to the end ({len(lines)} checks, exit {run.returncode}"
+          f"{': ' + run.stderr.strip().splitlines()[-1] if run.returncode and run.stderr.strip() else ''})")
     for ln in lines:
         check(ln.startswith("seen"), ln.split(" ", 1)[1].strip())
     # Inputs copied into this task env's own tmp/ for the run; the evidence folder keeps the file and response.
