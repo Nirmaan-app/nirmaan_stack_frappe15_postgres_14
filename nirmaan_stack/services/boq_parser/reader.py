@@ -102,8 +102,9 @@ def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
 
 class CoveredRow(NamedTuple):
     """A data row with covered cells (`covered_rows`)."""
-    merged_into: int | None   # its top row when it is a merged row; None when its own qty or rate frees it
-    top: int                  # the uppermost top of the merges over its covered cells, whose values they copy
+    merged_into: int | None   # the row it is priced on when it is a merged row; None when its own qty or rate frees it
+    top: int                  # the nearest top of the merges over its covered cells; its old stored cells hold the
+                              # same copied values as this row's
     columns: frozenset[str]   # its covered unit / qty / rate / amount columns, which read blank
 
 
@@ -115,9 +116,11 @@ def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
 
     A cell is covered when a vertical merge over its column runs down from the data (the merge's top at or below
     `data_start`, the first data row; the cell below that top). A row with a covered cell is a merged row of the
-    uppermost of those merges' tops, unless no covered cell of it is in a rate or amount column (MERGE_PRICE_ROLES)
-    and it holds a figure in a qty or rate column (OWN_FIGURE_ROLES) that no merge covers: that row is priced on its
-    own (owner decision Q1, 2026-11-28). Either way its covered cells hold no value of its own."""
+    nearest of those merges' tops (the innermost merge: a Rate merge E3:E5 inside a group Unit merge C2:C5 ties rows
+    4-5 to row 3, not row 2), or of the row that top is itself merged into, unless no covered cell of it is in a
+    rate or amount column (MERGE_PRICE_ROLES) and it holds a figure in a qty or rate column (OWN_FIGURE_ROLES) that
+    no merge covers: that row is priced on its own (owner decision Q1, 2026-11-28). Either way its covered cells hold
+    no value of its own."""
     covered: dict[int, dict[str, int]] = {}
     for rng in merged_ranges:
         if rng.min_row < data_start:
@@ -129,14 +132,17 @@ def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
             for r in range(rng.min_row + 1, rng.max_row + 1):
                 covered.setdefault(r, {})[col] = rng.min_row
     rows: dict[int, CoveredRow] = {}
-    for row, tops in covered.items():
-        top = min(tops.values())
+    for row in sorted(covered):   # upward first: a row's top is always above it
+        tops = covered[row]
+        top = max(tops.values())
         freed = (
             not any(merge_roles[col] in MERGE_PRICE_ROLES for col in tops)
             and any(role in OWN_FIGURE_ROLES and col not in tops and has_figure(row, col)
                     for col, role in merge_roles.items())
         )
-        rows[row] = CoveredRow(merged_into=None if freed else top, top=top, columns=frozenset(tops))
+        above = rows.get(top)
+        priced_on = above.merged_into if above and above.merged_into else top
+        rows[row] = CoveredRow(merged_into=None if freed else priced_on, top=top, columns=frozenset(tops))
     return rows
 
 

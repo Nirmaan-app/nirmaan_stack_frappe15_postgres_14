@@ -71,6 +71,32 @@ class TestCoveredRows(unittest.TestCase):
                 self.assertEqual(cells[6].merged_into, merged_into)
 
 
+    def test_a_row_under_two_merges_is_merged_into_the_nearer_top(self):
+        # A group Unit merge C2:C5 over two items; item B on row 3 has its own Rate/Amount merge E3:E5 / F3:F5.
+        # Rows 4-5 sit under row 3's rate, so they are row 3's merged rows, not row 2's; row 3 (its own rate) is
+        # freed by Q1.
+        roles = {"C": "unit", "D": "qty_total", "E": "rate_combined", "F": "amount_total"}
+        ws = openpyxl.Workbook().active
+        ws["C2"], ws["D2"], ws["E2"], ws["F2"] = "nos", 1, 100, 100
+        ws["D3"], ws["E3"], ws["F3"] = 2, 200, 400
+        for rng in ("C2:C5", "E3:E5", "F3:F5"):
+            ws.merge_cells(rng)
+        cells = covered_rows(ws.merged_cells.ranges, roles, 2, reader.cell_has_figure(ws))
+        self.assertEqual({row: (c.merged_into, c.top) for row, c in cells.items()},
+                         {3: (None, 2), 4: (3, 3), 5: (3, 3)})
+
+    def test_a_nearer_top_that_is_itself_a_merged_row_hands_on_its_own_top(self):
+        # C2:C6 Unit over the group, D4:D6 Qty from row 4, whose Qty cell is empty: row 4 is row 2's merged row, so
+        # rows 5-6 (under row 4's Qty merge) are priced on row 2 too -- never a merged row of a merged row.
+        roles = {"C": "unit", "D": "qty_total", "E": "rate_combined"}
+        ws = openpyxl.Workbook().active
+        ws["C2"], ws["D2"], ws["E2"] = "nos", 1, 100
+        for rng in ("C2:C6", "D4:D6"):
+            ws.merge_cells(rng)
+        cells = covered_rows(ws.merged_cells.ranges, roles, 2, reader.cell_has_figure(ws))
+        self.assertEqual({row: (c.merged_into, c.top) for row, c in cells.items()},
+                         {3: (2, 2), 4: (2, 2), 5: (2, 4), 6: (2, 4)})
+
     def test_a_figure_in_a_one_row_merge_across_columns_is_the_rows_own(self):
         # Row 6's rate is written in D6 and merged across D6:E6 (E is the rate column): the parse reads E6 as that
         # rate, so the row holds a rate of its own and the Unit merge over it frees it.

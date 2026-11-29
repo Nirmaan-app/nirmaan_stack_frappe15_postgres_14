@@ -76,6 +76,23 @@ class TestReviewEditsRefuseMergedRows(_ParsedFixture):
             self.boq_name, fx.SHEET_NAME, self._idx(16), "human_parent", self._idx(6)))
         self.assertIn("row 15", msg)
 
+    def test_save_review_edit_refuses_any_cell_value_on_a_merged_row(self):
+        # Spec #1773 amendment 2: the review edit endpoints refuse to change a merged row at all, so a
+        # qty or rate the parse left blank cannot be typed back in (Q2: a covered Qty cell stays blank).
+        fields = ("qty_total", "rate_combined", "unit", "make_model", "qty_by_area", "rate_by_area", "edit_log")
+        before = frappe.db.get_value(_REVIEW_ROW, self.rows[10].name, list(fields), as_dict=True)
+        for field, value, kwargs in (
+            ("qty_total", 7, {}), ("rate_combined", 5000, {}), ("unit", "nos", {}), ("make_model", "X", {}),
+            ("qty_by_area", 3, {"area": fx.AREA}),
+            ("rate_by_area", 900, {"area": fx.AREA, "rate_subkey": "combined_rate"}),
+        ):
+            with self.subTest(field=field):
+                msg = self._refused(lambda: review_screen.save_review_edit(
+                    self.boq_name, fx.SHEET_NAME, self._idx(10), field, value, **kwargs))
+                self.assertIn("row 9", msg)
+                frappe.db.rollback()
+        self.assertEqual(frappe.db.get_value(_REVIEW_ROW, self.rows[10].name, list(fields), as_dict=True), before)
+
     def test_save_review_restructure_refuses_a_merged_row(self):
         msg = self._refused(lambda: review_screen.save_review_restructure(
             self.boq_name, fx.SHEET_NAME, self._idx(8), "line_item", child_moves={}))
