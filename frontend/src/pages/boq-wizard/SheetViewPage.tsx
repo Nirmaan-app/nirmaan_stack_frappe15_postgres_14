@@ -556,6 +556,7 @@ export const SheetViewPage = () => {
         const raw = msg.column_descriptors ?? [];
         collected.push({
           sheetName: name,
+          // Stored rows: buildViewerSheet itself leaves out a merged row's dormant values (#1773).
           rows: msg.rows ?? [],
           // The per-sheet gate -- see the block comment above.
           columnDescriptors: showCommercials

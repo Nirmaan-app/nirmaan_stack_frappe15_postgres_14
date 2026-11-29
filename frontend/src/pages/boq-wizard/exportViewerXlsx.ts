@@ -51,6 +51,7 @@ import { CLS_LABELS, computeDepths, resolveDescriptorValue } from "./reviewRende
 import { sanitizeFilename, type SheetCell } from "./exportReviewCsv";
 import { sanitizeSheetTabName } from "./exportReviewXlsx";
 import { ROLE_LABELS } from "./boqTypes";
+import { isBlankMergedFigure, isMergedRow, withoutDormantValues } from "./mergedRows";
 import type {
   ColumnDescriptor,
   ColumnFormula,
@@ -135,7 +136,11 @@ function descriptorCell(v: unknown): SheetCell {
  *
  * ROWS ARE THE WHOLE SHEET, in row_index order -- never the filtered/collapsed view. A
  * downloaded file outlives the filters that made it, and a partial file that looks complete
- * is the failure mode; the Summary panel on the same page follows this rule too.
+ * is the failure mode; the Summary panel on the same page follows this rule too. *
+ * ⚠️ A MERGED ROW (spec #1773) is written as the pricing editor shows it, whatever rows the
+ * caller hands in: its rate and amount cells blank (`isBlankMergedFigure`, the grid's own
+ * test), its quantity blank unless it is the row's own (Q2), and no remark, colour or category.
+ * The values still stored on it are dormant (GLOSSARY): no download writes them.
  */
 export function buildViewerSheet({
   sheetName,
@@ -176,8 +181,9 @@ export function buildViewerSheet({
     "Remarks",
   ];
 
-  const cells: SheetCell[][] = ordered.map((row) => {
-    const cat = categoriesByExcelRow?.get(row.source_row_number);
+  const cells: SheetCell[][] = ordered.map((stored) => {
+    const row = withoutDormantValues(stored);
+    const cat = isMergedRow(row) ? undefined : categoriesByExcelRow?.get(row.source_row_number);
     // The cell shows the human-readable LABEL, exactly as the grid's Category column does;
     // an id with no catalog entry falls back to the id rather than vanishing.
     const catId = cat?.effective_category_id ?? null;
@@ -197,6 +203,7 @@ export function buildViewerSheet({
       textCell(row.description),
       textCell(catLabel),
       ...dataDescriptors.map((d) => {
+        if (isBlankMergedFigure(row, d, resolveDescriptorValue(row, d))) return null;
         if (isAmountDescriptor(d)) {
           // No drafts on a read-only page -- `{}` is the whole story, not a placeholder.
           const cell = evaluateAmountCell(d, row, columnDescriptors, columnFormulas, {});
