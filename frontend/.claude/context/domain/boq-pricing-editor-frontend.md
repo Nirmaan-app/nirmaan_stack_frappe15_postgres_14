@@ -934,6 +934,38 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
     branch); `BCS_INSTALL_ON_SUMMARY_SHORT` ("On summary") is the installation box's placeholder, `BCS_INSTALL_ON_SUMMARY` its
     tooltip; `useThisSheetTicked()` (BoqSummaryBlock, the same SWR read as the sheet line) drives the panel's margin label.
 
+### The tendering page's floating tools (TB-1)
+- **The action row** reads Full screen, Lock, Freeze columns (icons only: the name is the `aria-label` and starts the hover
+  title; Lock / Freeze keep their loud on-colours), "Fast render" (a `role="switch"` on `virtualized`, the words kept),
+  "Sheet summary" (today's strip, renamed only), then "BoQ summary" and "Calculator", Review, Price any row, Save now (icon).
+  Compact (`px-2` / `gap-1`, text 14 px) so it is ONE line at 1366 and 1280 px (912 px wide). The two new buttons are for
+  `canSeeBcsCost` only, through their own name `canUseTenderingTools` - `bcs3Access.test.ts` reads the FIRST
+  `{showBcsCost && (` in the file as the BCS switch's gate, so no new code may open with that literal above it.
+- **The windows** (`FloatingWindow.tsx`): one portal node per window under `<body>`, z-50, no overlay, no focus trap; moved
+  by the top bar (`PreviouslyPricedMatches.clampDrag`), resized from the corner (`tenderingTools.clampResize`, min
+  `MIN_WINDOW`), Esc inside closes and is default-prevented AND stopped (the page's Full-screen Esc listener never sees it; an
+  Esc a Radix list already used does not close it). A press brings a window to the front by moving its portal node to the
+  end of `<body>` (the Radix lists inside share z-50 and still open above). ⚠️ Position and size live in the window: while a
+  pointer moves only the inline style changes (no React render); the end box is set once on pointer-up; the content is the
+  `children` element, so the window's own render never re-renders it. A position or size in `SheetPricingPage` state would
+  re-render the whole page on every pointer move.
+- **The BoQ summary window** (`BoqSummaryWindow.tsx`) mounts `BoqSummaryBlock` with `live` (the current sheet's figures from
+  `liveSheetFigures` over the page's OWN `get_priced_rows` / `get_bcs_state` / `get_sheet_bcs_rates` messages - no second load;
+  the block skips its read of that sheet) and `refreshToken` ("Refresh" re-reads the other sheets and the summary inputs). It
+  is mounted only while open, `memo`'d on the page's per-fetch objects + a `useCallback` closer, and computes from
+  `useDeferredValue` copies, so a page render that changes none of them never reaches it. It closes on a sheet switch (its
+  live line is per-sheet). The hub calls the block with `boqId` only - unchanged.
+- **The Calculator window** (`CalculatorWindow.tsx`) mounts `PricingCalculator` UNCHANGED with `discipline` only (`key` =
+  the package, so a switch starts blank). ⚠️ Never pass it `onUse`, saved edits or any save callback on the BoQ page: its
+  sentinel row numbers can match a real row. The package switch is `calculatorPackages(CALCULATOR_WORKBOOKS)` (a new package =
+  one line there); it opens on `defaultCalculatorPackage(workPackages)` (the first work package that is a package name or
+  starts with one + a space, else the first package). `memo` compares the work-package list by value (the page rebuilds it
+  every render). It stays open on a sheet switch.
+- **Speed (owner: the page's responsiveness is "extremely critical")**: no new `PricingGrid` prop (`tenderingButtons.test.ts`
+  pins the list); a window opening, closing, moving or resizing must not re-render the grid, and keyboard moves / typing in a
+  cell must not slow with a window open. Check a change here with a before / after browser measure on the biggest sheet, not
+  by reading the code.
+
 ## Where the full component contracts live
 
 The FULL per-slice component contracts (keyboard-nav matrix, the row-memo anti-defeat rule, the formula engine F1–F4, reconciliation, collapse/expand, lock/unlock, the two-ribbon toolbar, search/column-hide, export/download, review-screen render contracts, etc.) live in **`frontend/.claude/context/domain/boq-frontend.md`**. Load it before pricing-editor / review-screen frontend work.

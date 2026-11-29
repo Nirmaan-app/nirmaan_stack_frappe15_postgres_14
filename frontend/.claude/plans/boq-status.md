@@ -5,6 +5,22 @@ the commit message, not here.
 
 ## Active work
 
+**The tendering page's two buttons (TB).** The BoQ sheet pricing page gets a floating BoQ summary and a floating
+Calculator (look-up only). The rules are in `.claude/context/domain/boq-pricing-editor-frontend.md` § "The tendering
+page's floating tools (TB-1)".
+
+- **TB-R0, the recon:** done 2026-11-29 (the owner's answers TBR0-1 .. 7 all (a); the mockup "two buttons on the action row").
+- **TB-1, built, awaiting review (not pushed):** the action row reads "Sheet summary" (renamed only), then "BoQ summary" and
+  "Calculator" (Admin + Estimates); compact buttons, "Fast render" a switch, Full screen / Lock / Freeze columns / Save now as
+  icons with their names on hover - one line at 1366 and 1280 px (normal and Full screen). The BoQ summary window shows the
+  hub's block (same controls and save) with the current sheet's line live from the page's own reads and the other sheets read
+  on open + Refresh; the Calculator window mounts the Calculator pages' component unchanged with a package switch built from
+  `CALCULATOR_WORKBOOKS`. Both move, resize, keep on screen and close by X / Esc; no package, no server change, no new grid
+  prop. The before / after speed check (keyboard moves, typing in a cell, scroll, the search box, a saved rate) shows no change
+  with the windows closed or open. Speed-check edits on BOQ-26-00143 "BOQ" rows 169 / 171 / 174 (column J) were typed back
+  to their figures; their save trail stays in `BoQ Cell Pricing`.
+- **Next:** the deploy (frontend only: the build; no migrate, no rate file, no hooks.py).
+
 **The catalogue-link fix (CAT).** The catalogue decides every list the screens and the AI offer, and
 nothing types a catalogue name. The rules are in `.claude/context/domain/boq-rate-master.md` §
 Load-bearing invariants, "THE CATALOGUE DECIDES ...".
