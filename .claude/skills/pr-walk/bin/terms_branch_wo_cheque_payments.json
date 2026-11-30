@@ -1,0 +1,21 @@
+[
+ ["WO", "Work Order: an order for services from a vendor. Older screens and ids call it a Service Request (SR)."],
+ ["TDS", "Tax deducted at source: tax the company holds back from a vendor payment and pays to the tax office for the vendor. A Work Order vendor has a rate (1% or 2%)."],
+ ["Vendor / Company (borne by)", "Who bears the TDS. Vendor: it is cut from the payment. Company: the payment stays whole and the company pays the tax on top."],
+ ["Work Order cheque", "A Work Order payment requested in Cheque mode on the Work Order page. New on this branch; before it, a Work Order was paid Online only."],
+ ["Write the cheque for", "The box at the top of the Cheque section on a Work Order: the request less the TDS (Vendor), or the whole request (Company, Misc / Transport, no rate)."],
+ ["Rule 1", "At the request: a Vendor cheque must be the request less the TDS, within ₹2; a whole-amount cheque must equal the request exactly. The field says Matches or Must be ₹…, and the server refuses the same."],
+ ["Rule 2", "At approval: the TDS is taken from the cheque. A cheque below the request withholds the gap, Borne By Vendor; a whole-amount cheque keeps the payment whole, Borne By Company."],
+ ["Q1 / Q2", "The owner's rulings: Q1 the request-day TDS holds when the vendor's rate changes before approval; Q2 no rate at the request and a rate at approval gives a Company row."],
+ ["Misc / Transport-only", "A Work Order whose categories are only Miscellaneous or Transportation Services: its TDS is always the company's."],
+ ["L1", "The first approval of a payment of ₹15,000 to ₹50,000, held by the Admin profile. A request raised by an L1 holder is born Approved."],
+ ["Born Approved", "A payment approved the moment it is requested: below ₹15,000, or raised by someone who holds the approval it needs."],
+ ["Reconciliation Pending", "An approved cheque payment waiting for the bank to pay the cheque; the cheque is Issued in the Cheque Tracker."],
+ ["Company Bears TDS", "An Admin's action on an approved Online Work Order payment cut by its TDS: the company takes the tax on itself. Not offered on a cheque payment."],
+ ["Bank import", "Bulk Import Transactions › Import statement. An ICICI statement line with a cheque number clears that Payment cheque (payment Paid, cheque Cleared)."],
+ ["G1 / G3 / G5 / G8 / G9", "Fixes on the branch: G1 a cheque the bank paid before approval is approved by the import; G3 a cancelled cheque the bank pays warns of double payment; G5 the forecast failing says so with Retry; G8 a born-Approved cheque records exactly what it left off; G9 a whole-amount cheque must be exact."],
+ ["Forecast", "The server's preview of the TDS a payment's approval will withhold, shown in Request Payment and on the WO page's waiting rows."],
+ ["PO-term endpoint", "The server call the PO page's payment terms use to request a payment. It now refuses a Work Order cheque; no screen calls it for a Work Order."],
+ ["Before / After", "Before is GitHub develop at e8a79f6bf. After is the branch feat/wo-cheque-payments (the commit walked is in the header). Both run on copies of the same backup."],
+ ["Must / Should / Nit / Note", "How serious a pinned point is: must fix before merge, should fix, small polish, or just worth knowing."]
+]
