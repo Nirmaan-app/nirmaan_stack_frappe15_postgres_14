@@ -39,6 +39,8 @@ from nirmaan_stack.api.payments.project_payments import (
 from nirmaan_stack.api.payments.taxed_work_order_fixture import TaxedWorkOrderFixture
 from nirmaan_stack.constants.authorized_users import CEO_AUTHORIZED_USER
 from nirmaan_stack.services import payment_tds
+from nirmaan_stack.services.cheques import bank_import
+from nirmaan_stack.services.cheques.status import cancel
 from nirmaan_stack.services.cheques.writer import DuplicateChequeError
 from nirmaan_stack.services.tds_forecast import payment_forecasts, waiting_payment_forecasts
 
@@ -474,6 +476,29 @@ class TestChequeRequest(FrappeTestCase):
         self.assertEqual((pay.status, flt(pay.amount)), ("Paid", 30000.0))
         self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
         self.assertEqual(self._cleared(out["cheque"]).status, "Cleared")
+
+    def test_a_cancelled_wo_cheque_the_bank_pays_anyway_names_the_work_orders_later_payment(self):
+        """G3: the ₹29,400 cheque is cancelled, the Work Order is then paid ₹10,000 online (born Approved,
+        ₹9,800 after its ₹200 TDS), and the bank pays the cheque after all. The review warns of a possible double payment and names the online payment,
+        as it does for a PO cheque."""
+        out = self._request_wo(30000, **self._cheque_fields(29400, cheque_no=self._digits()))
+        cancel(out["cheque"], note="Vendor lost the cheque", user=U)
+        frappe.db.commit()
+        # The cancel happened an hour ago; the Work Order was then paid online.
+        frappe.db.sql(
+            """UPDATE "tabCheque Status History" SET changed_at = NOW() - INTERVAL '1 hour'
+               WHERE parent = %s AND to_status = 'Cancelled'""", (out["cheque"],),
+        )
+        frappe.db.commit()
+        online = self._request_wo(10000)["name"]
+
+        line = self._bank_pays(self._payment(out["name"]).cheque_no, 29400)
+
+        self.assertEqual(line.row_status, "Settled", line.outcome_note)
+        self.assertEqual(self._payment(out["name"]).status, "Paid")
+        self.assertIn(f"Check for double payment: {self.sr} has {online} (₹9,800, Approved)", line.outcome_note)
+        shown = bank_import.cheque_outcomes([line.name])[line.name]
+        self.assertEqual([d["payment"] for d in shown["double_payments"]], [online])
 
     # -- the Cheque starts Pending and is Issued on approval (#1479, spec #1477) ----------------
     def test_a_cheque_waiting_for_approval_is_pending_with_no_issue_date(self):

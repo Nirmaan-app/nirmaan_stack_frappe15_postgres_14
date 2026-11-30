@@ -52,6 +52,7 @@ from nirmaan_stack.services.cheques.rules import (
     PAYMENT_DOCTYPE,
     PAYMENT_REJECTED,
     PO_DOCTYPE,
+    WORK_ORDER_DOCTYPE,
     cheque_no_key,
 )
 from nirmaan_stack.services.cheques.status import clear, link_bank_line
@@ -143,23 +144,29 @@ def _short_reason(message: str, cheque_no: str) -> str:
 
 
 def double_payment_suspects(cheque: str) -> list[DoublePayment]:
-    """The payments on cancelled cheque `cheque`'s POs raised after it was cancelled, not Rejected and not
-    on the cheque: once the bank has paid the cheque after all, each may pay the same PO twice."""
+    """The payments on cancelled cheque `cheque`'s POs and Work Orders raised after it was cancelled, not
+    Rejected and not on the cheque: once the bank has paid the cheque after all, each may pay the same PO or
+    Work Order twice."""
     doc = frappe.get_doc(CHEQUES, cheque)
     cancelled = [h.changed_at for h in doc.get("status_history") or [] if h.to_status == CANCELLED and h.changed_at]
-    pos = sorted({row.record_name for row in doc.get("lines") or [] if row.record_doctype == PO_DOCTYPE and row.record_name})
-    if not cancelled or not pos:
+    records = sorted({
+        (row.record_doctype, row.record_name) for row in doc.get("lines") or []
+        if row.record_doctype in (PO_DOCTYPE, WORK_ORDER_DOCTYPE) and row.record_name
+    })
+    if not cancelled or not records:
         return []
     own = {row.payment_name for row in doc.get("lines") or [] if row.payment_doctype == PAYMENT_DOCTYPE}
-    rows = frappe.get_all(
-        PAYMENT_DOCTYPE,
-        filters={
-            "document_type": PO_DOCTYPE, "document_name": ["in", pos], "creation": [">", max(cancelled)],
-            "status": ["!=", PAYMENT_REJECTED],
-        },
-        fields=["name", "document_name", "amount", "status"],
-        order_by="creation asc, name asc",
-    )
+    rows = []
+    for doctype in sorted({d for d, _ in records}):
+        rows += frappe.get_all(
+            PAYMENT_DOCTYPE,
+            filters={
+                "document_type": doctype, "document_name": ["in", [n for d, n in records if d == doctype]],
+                "creation": [">", max(cancelled)], "status": ["!=", PAYMENT_REJECTED],
+            },
+            fields=["name", "document_name", "amount", "status", "creation"],
+        )
+    rows.sort(key=lambda r: (r.creation, r.name))
     return [
         DoublePayment(payment=r.name, record=r.document_name, amount=flt(r.amount), status=r.status)
         for r in rows
