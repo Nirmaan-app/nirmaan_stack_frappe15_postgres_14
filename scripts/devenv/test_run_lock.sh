@@ -85,6 +85,10 @@ STUB_SLEEP=3 bg "$T/script.out" script e1 "$T/check.py"; P2=$BG
 until_true 5 held_by "$P2" && pass "a script holds the run lock" || fail "a script holds the run lock"
 dv test e1 --module a.test_x
 rc_is 75 "a test while a script runs exits 75"; has "'script:check.py'" "the refusal names the script"
+mkdir -p "$T/other"; echo 'print("refused")' > "$T/other/check.py"
+dv script e1 "$T/other/check.py"
+rc_is 75 "a second script of the same name exits 75"
+same "$(cat "$B/tmp/check.py" 2>/dev/null)" 'print("hello")' "the refused script leaves the held script's file alone"
 wait "$P2" 2>/dev/null; gone "$L" "the lock is released when the script ends"
 
 # ---- a failing run releases the lock

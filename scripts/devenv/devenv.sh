@@ -1201,8 +1201,9 @@ case "$CMD" in
     pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
     [ -d "$B/sites" ] || die "no env named $TASK"
     [ -f "${1:-}" ] || die "give a Python file, e.g. $0 script $TASK ./check.py"
-    mkdir -p "$B/tmp"; F="$(basename "$1")"; cp "$1" "$B/tmp/$F"; shift
-    run_lock "script:$F"
+    F="$(basename "$1")"
+    run_lock "script:$F"   # before the copy: a refused script must not overwrite the file the holder is about to run
+    mkdir -p "$B/tmp"; cp "$1" "$B/tmp/$F"; shift
     inside script "$TASK" "$F" "$@" ;;
   destroy)
     SHARED=0; ARGS=()
