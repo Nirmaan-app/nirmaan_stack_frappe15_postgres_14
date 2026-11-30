@@ -34,8 +34,8 @@ We decided:
 
 ## Consequences
 
-- Measured on a copy of production (backup 2026-11-28): 459 BoQs in 794.6 s, peak memory 966 MB; 326 rows marked on
-  51 sheets of 45 BoQs; a second run changes nothing.
+- Measured on a copy of production (backup 2026-11-28): 459 BoQs read (452 real, 7 made-up test BoQs) in 794.6 s, peak
+  memory 966 MB; 322 rows of real BoQs marked on 50 sheets of 44 BoQs; a second run changes nothing.
 - A zeroed copy cannot later be told apart from a 0 a person typed.
 - Dormant values stay in the database. A reader who finds a rate or remark on a merged row that counts nowhere finds
   the reason here.
