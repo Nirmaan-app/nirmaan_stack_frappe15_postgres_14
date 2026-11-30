@@ -145,16 +145,40 @@ export interface ChequeAmountHint {
 }
 
 /**
- * The soft warning on the cheque's amount (read off the photo or typed), or null when it matches
- * what the cheque should be written for, within ₹2. Never blocks the request.
+ * The amount a request stores: whole rupees, a half going to the even rupee, as the server rounds it
+ * (`tds_forecast.request_amount_as_stored`, Python's `round`).
+ */
+export const requestAmountAsStored = (amount: number): number => {
+	const floor = Math.floor(amount);
+	if (Math.abs(amount - floor - 0.5) < 1e-9) return floor % 2 === 0 ? floor : floor + 1;
+	return Math.round(amount);
+};
+
+/**
+ * The warning on the cheque's amount (read off the photo or typed), or null when it matches what the
+ * cheque should be written for, within ₹2. On a PO it never blocks the request; a Work Order dialog holds
+ * Request on it (`chequeAmountMustMatch`).
+ *
+ * `wholeExact` (a Work Order cheque, G9): a cheque for the whole amount (Company chosen, a company-borne Work
+ * Order, no forecast) must equal the request as stored, to the rupee, so the payment approval keeps whole and
+ * the bank line agree. The server refuses the same (`payment_rules.wo_cheque_amount_problem`, `whole`). A
+ * Vendor cheque, written for the net, keeps its ±₹2.
  */
 export const chequeAmountHint = (
 	chequeAmount: number | string,
 	requested: number,
-	tds: TdsForecast | null
+	tds: TdsForecast | null,
+	{ wholeExact = false }: { wholeExact?: boolean } = {}
 ): ChequeAmountHint | null => {
 	const amount = parseNumber(chequeAmount);
 	if (amount <= 0 || requested <= 0) return null;
+	if (wholeExact) {
+		const stored = requestAmountAsStored(requested);
+		if (!tds || tds.net === stored) {
+			if (amount === stored) return null;
+			return { kind: "differs", expected: stored, gross: requested, tds: tds ? tds.tds : 0 };
+		}
+	}
 	const expected = chequeAmountFor(requested, tds);
 	if (Math.abs(amount - expected) <= AMOUNT_TOLERANCE) return null;
 	const withheld = tds ? tds.tds : 0;

@@ -124,7 +124,7 @@ export const PaymentModeFields = ({
 
 	const photoPayee = isCheque ? reader.photo?.payee_name : undefined;
 	const payeeMismatch = usePayeeVendorMismatch(photoPayee, vendor);
-	const amountHint = isCheque && amount !== undefined ? chequeAmountHint(value.amount, amount, tds) : null;
+	const amountHint = isCheque && amount !== undefined ? chequeAmountHint(value.amount, amount, tds, { wholeExact: amountMustMatch }) : null;
 
 	const existing = useExistingCheque(isCheque ? value.cheque_no : "");
 

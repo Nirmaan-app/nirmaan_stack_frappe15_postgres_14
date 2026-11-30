@@ -60,7 +60,8 @@ deduction once the payment has left it. The cheque is written for the NET figure
 
 **A Work Order cheque's tax comes FROM THE CHEQUE, not the vendor's rate that day (ADR-0035 Amendment D,
 2026-11-30).** The request refuses a cheque not written for what it leaves the vendor, ±₹2
-(`payment_rules.wo_cheque_amount_problem`). At approval `record_deduction` hands a Work Order payment on a cheque
+(`payment_rules.wo_cheque_amount_problem`); a cheque for the whole amount (Company chosen, a company-borne Work
+Order, no rate, GST) must equal the stored request exactly, so payment and bank line agree. At approval `record_deduction` hands a Work Order payment on a cheque
 Request Payment made (`payment_mode.wo_cheque_amount`: the flagged amount at insert, then its Cheque line) to
 `_record_cheque_deduction`: tax = request − cheque, Borne By Vendor, at the rate that works out to; a cheque for the
 whole request keeps the payment whole and records a day's-rate tax as Company. ₹30,000 on a ₹29,400 cheque → ₹600

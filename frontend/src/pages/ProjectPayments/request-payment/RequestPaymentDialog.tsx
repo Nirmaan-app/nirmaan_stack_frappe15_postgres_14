@@ -156,7 +156,7 @@ export default function RequestPaymentDialog(p:Props){
   const tds = toTdsForecast(shownForecast);
   const companyBorne = shownForecast?.borne_by === TDS_BORNE_BY.COMPANY;
   const previewLines = requestPreviewLines(shownForecast, cutNow);
-  const chequeMismatch = mustMatch && (tdsLoading || chequeAmountHint(payMode.amount, amount, tds) !== null);
+  const chequeMismatch = mustMatch && (tdsLoading || chequeAmountHint(payMode.amount, amount, tds, { wholeExact: true }) !== null);
 
   const { trigger, isMutating } = useRequestPayment();
   const refreshChequesCard = useRefreshPoChequesCard();

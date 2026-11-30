@@ -85,16 +85,28 @@ def payment_term_cheque_problem(document_type: str | None, *, is_cheque: bool) -
 WO_CHEQUE_AMOUNT_TOLERANCE = 2.0
 
 
-def wo_cheque_amount_problem(cheque_amount, vendor_gets) -> str | None:
+def wo_cheque_amount_problem(cheque_amount, vendor_gets, *, whole: bool = False) -> str | None:
     """Why a Work Order cheque of `cheque_amount` may not be requested, or None (ADR-0035 Amendment D, rule 1).
 
     `vendor_gets` is what the request leaves the vendor: the amount less the TDS approval would withhold
     today (`tds_forecast.forecast`), or the whole amount when the company bears the tax, the vendor has no
     rate, or it is a GST payment. The cheque must be written for it, within `WO_CHEQUE_AMOUNT_TOLERANCE`.
 
-    Example: ₹30,000 at 2% leaves ₹29,400, so a ₹29,400 cheque passes and a ₹30,000 one is refused.
+    `whole`: `vendor_gets` is the whole request. The request is stored in whole rupees
+    (`tds_forecast.request_amount_as_stored`), so the cheque must be exactly that: approval keeps the payment
+    whole, and a ₹29,999 cheque would leave the books ₹1 above what the bank pays.
+
+    Example: ₹30,000 at 2% leaves ₹29,400, so a ₹29,400 cheque passes and a ₹30,000 one is refused; Company
+    chosen, ₹30,000 passes and ₹29,999 is refused.
     """
     cheque_amount, vendor_gets = round(float(cheque_amount or 0), 2), round(float(vendor_gets or 0), 2)
+    if whole:
+        if cheque_amount == vendor_gets:
+            return None
+        return (
+            f"Write this Work Order's cheque for {rupees(vendor_gets)}, the whole amount requested. "
+            f"The cheque says {rupees(cheque_amount)}."
+        )
     if abs(cheque_amount - vendor_gets) <= WO_CHEQUE_AMOUNT_TOLERANCE:
         return None
     return (
@@ -109,8 +121,9 @@ def tds_left_off_cheque(gross, cheque_amount) -> tuple[float, float] | None:
 
     None when the cheque is the whole request: the company bears any tax (a Miscellaneous / Transportation
     Work Order, a request that chose Company, or a vendor who had no rate at the request) and the payment
-    stays whole. "Whole" is within `WO_CHEQUE_AMOUNT_TOLERANCE`, the ₹2 the request allows: a ₹29,999 cheque
-    on a ₹30,000 request is the whole request, never ₹1 of vendor TDS. None too for a cheque of nothing,
+    stays whole. "Whole" is within `WO_CHEQUE_AMOUNT_TOLERANCE`: a gap of ₹2 or less is never vendor TDS. Rule 1
+    takes a whole-amount cheque only to the rupee (`wo_cheque_amount_problem`, `whole`), so such a gap reaches
+    approval only from a Vendor cheque whose forecast TDS was itself ₹2 or less. None too for a cheque of nothing,
     which is bad data rather than a deduction.
 
     Example: `tds_left_off_cheque(30000, 29400)` is `(600.0, 2.0)`; `(30000, 30000)` and `(30000, 29999)`

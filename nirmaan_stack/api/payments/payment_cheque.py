@@ -90,7 +90,8 @@ def refuse_unless_wo_cheque_matches(
     would have borne the TDS), for the caller's comment; False otherwise.
 
     The figure is the dialog's "Write the cheque for" (`api/payments/tds_forecast.forecast_work_order_tds`):
-    the same `tds_forecast.forecast` on the amount as the request will store it.
+    the same `tds_forecast.forecast` on the amount as the request will store it. A cheque for the whole
+    amount must equal it exactly (the stored amount is whole rupees); one for the net, within ₹2.
     """
     if header is None or src.doctype != WORK_ORDER_DOCTYPE:
         return False
@@ -98,7 +99,7 @@ def refuse_unless_wo_cheque_matches(
     expected = forecast(WORK_ORDER_DOCTYPE, src.name, src.vendor, stored, gst_payment=gst_payment)
     company_chosen = bool(tds_by_company and expected and expected["borne_by"] == BORNE_BY_VENDOR)
     vendor_gets = stored if company_chosen or not expected else expected["vendor_gets"]
-    problem = wo_cheque_amount_problem(header.amount, vendor_gets)
+    problem = wo_cheque_amount_problem(header.amount, vendor_gets, whole=vendor_gets == stored)
     if problem:
         frappe.throw(_(problem), title=_("Cheque amount"))
     return company_chosen

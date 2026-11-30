@@ -374,15 +374,22 @@ class TestChequeRequest(FrappeTestCase):
         frappe.db.rollback()
         self.assertEqual(self._payments_of(SR, self.sr), [])
 
-    def test_a_whole_cheque_one_rupee_short_is_company_tds_not_one_rupee_of_vendor_tds(self):
-        """Review #4: a Misc Work Order's ₹29,999 cheque (within the ₹2) is the whole request: ₹600 Company,
-        never ₹1 Borne By Vendor."""
-        self.sr = self.fx.service_request(self.project, self.vendor, categories=["Miscellaneous Services"])
-        frappe.db.commit()
-        out = self._request_wo(30000, **self._cheque_fields(29999))
-        self._l1_approve(out["name"])
-        self.assertEqual(flt(self._payment(out["name"]).amount), 30000.0)
-        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+    def test_a_whole_amount_cheque_one_rupee_short_is_refused_and_nothing_is_created(self):
+        """G9 (replaces review #4's "₹29,999 is Company TDS"; owner, 2026-11-30): a whole-amount cheque is the
+        request to the rupee, so the books and the bank agree. Company chosen, and a Misc Work Order: ₹29,999
+        on ₹30,000 is refused and nothing is made."""
+        for fields in ({"tds_by_company": 1}, {}):
+            if not fields:
+                self.sr = self.fx.service_request(self.project, self.vendor, categories=["Miscellaneous Services"])
+                frappe.db.commit()
+            cheque = self._cheque_fields(29999)
+            with self.assertRaisesRegex(
+                frappe.ValidationError, "cheque for ₹30,000, the whole amount requested. The cheque says ₹29,999."
+            ):
+                self._request_wo(30000, **fields, **cheque)
+            frappe.db.rollback()
+            self.assertEqual(self._payments_of(SR, self.sr), [])
+            self.assertEqual(frappe.get_all("Cheques", filters={"cheque_no": cheque["cheque_no"]}, pluck="name"), [])
 
     def test_a_waiting_vendor_cheque_previews_the_tds_its_cheque_left_off_not_todays_rate(self):
         """Review #3: 2% at request (₹29,400 cheque), 1% by approval day. The Work Order page and the approve

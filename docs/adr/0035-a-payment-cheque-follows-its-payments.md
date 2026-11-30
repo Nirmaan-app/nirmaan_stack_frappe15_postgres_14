@@ -177,8 +177,11 @@ payment existed on the local copy of production data when this was written.
    Work Order). The Work Order page's Request Payment offers Online / Cheque with the same cheque fields as a PO.
 2. **Rule 1, at the request: the cheque is written for what the request leaves the vendor, within ₹2**
    (`payment_rules.wo_cheque_amount_problem`): the amount less the TDS approval would withhold today, or the whole
-   amount when the company bears it, the vendor has no rate, or it is a GST payment. The dialog keeps Request
-   disabled until it matches; the server refuses it too. A PO cheque keeps its soft warning.
+   amount when the company bears it, the vendor has no rate, or it is a GST payment. A cheque for the whole
+   amount must equal it exactly: the request is stored in whole rupees (`tds_forecast.request_amount_as_stored`),
+   and approval keeps the payment whole, so a ₹29,999 cheque on ₹30,000 would leave the books ₹1 above what the
+   bank pays. The dialog keeps Request disabled until it matches ("Must be ₹30,000.00"); the server refuses it
+   too. A PO cheque keeps its soft warning.
 3. **Rule 2, at approval: the tax is what the cheque left off the request** (`payment_tds.record_deduction` →
    `_record_cheque_deduction`, figures from `payment_rules.tds_left_off_cheque`), never the vendor's rate that day.
    A cheque below the request withholds the difference, borne by the vendor, so the payment's net is the cheque.
@@ -195,8 +198,8 @@ payment existed on the local copy of production data when this was written.
    Rule 1 takes it only with that choice (`tds_by_company`, `payment_cheque.refuse_unless_wo_cheque_matches`),
    the payment's timeline says so, and Rule 2 records the tax as Company-borne. Anyone who may request may choose
    it; the approve dialog shows "… TDS is paid by the company on top". No new field: the cheque's amount is the
-   record. A gap of ₹2 or less is the whole request (`tds_left_off_cheque`), so it is Company, never ₹1 of Vendor
-   TDS. Every preview (the request, the approve dialogs, the Work Order page) reads the figure approval records,
+   record. Rule 1 takes a whole cheque only to the rupee, so a ₹1-short whole cheque never gets in; Rule 2 still
+   reads a gap of ₹2 or less as the whole request (`tds_left_off_cheque`), never ₹1 of Vendor TDS. Every preview (the request, the approve dialogs, the Work Order page) reads the figure approval records,
    `tds_forecast.cheque_figures`.
 6. **The bank may pay a Work Order cheque before its payment is approved** (the import's bring-forward, as for a
    PO cheque). The import checks the line against what approval will leave each payment, its cheque line

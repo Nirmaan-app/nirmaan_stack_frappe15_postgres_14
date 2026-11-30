@@ -66,6 +66,16 @@ class TestRuleOneTheChequeMatchesWhatTheVendorGets(unittest.TestCase):
             "The cheque says ₹30,000.",
         )
 
+    def test_a_whole_amount_cheque_must_be_the_request_exactly(self):
+        # G9: Company chosen (or a Misc / Transport Work Order): the cheque is the whole ₹30,000, to the rupee,
+        # so the payment approval keeps whole and the bank line agree.
+        self.assertIsNone(wo_cheque_amount_problem(30000, 30000, whole=True))
+        self.assertEqual(
+            wo_cheque_amount_problem(29999, 30000, whole=True),
+            "Write this Work Order's cheque for ₹30,000, the whole amount requested. The cheque says ₹29,999.",
+        )
+        self.assertIsNotNone(wo_cheque_amount_problem(30001, 30000, whole=True))
+
     def test_paise_are_shown_when_the_net_has_them(self):
         # ₹30,025 at 2% leaves ₹29,424.50.
         self.assertIn("₹29,424.50", wo_cheque_amount_problem(30025, 29424.5))
