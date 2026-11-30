@@ -19,7 +19,11 @@ from nirmaan_stack.services.payment_steps import ROUTED_AT_REQUEST
 from nirmaan_stack.services import cheque_payments, gst_payment_requests
 from nirmaan_stack.services.tds_forecast import request_amount_as_stored
 from nirmaan_stack.services.cheques import decide as cheque_decision
-from nirmaan_stack.services.cheques.payment_rules import CREDIT_TERM, credit_request_problem
+from nirmaan_stack.services.cheques.payment_rules import (
+    CREDIT_TERM,
+    credit_request_problem,
+    payment_term_cheque_problem,
+)
 from nirmaan_stack.api.payments.payment_cheque import (
     cheque_header,
     expect_new_cheque,
@@ -257,6 +261,11 @@ def create_project_payment(
         # --- Step 1: Input Validation ---
         if doctype not in ALLOWED_DOCS:
             frappe.throw(_("Not allowed for doctype {0}").format(doctype))
+        is_cheque = (mode_of_payment or "").strip() == cheque_payments.MODE_CHEQUE
+        # No Work Order cheque here: this endpoint skips Rule 1 (`refuse_unless_wo_cheque_matches`).
+        problem = payment_term_cheque_problem(doctype, is_cheque=is_cheque)
+        if problem:
+            frappe.throw(_(problem))
 
         amount = flt(amount)
         if amount <= 0:
@@ -289,7 +298,7 @@ def create_project_payment(
             problem = credit_request_problem(
                 due_date=term_details.get("due_date"),
                 today=today(),
-                is_cheque=(mode_of_payment or "").strip() == cheque_payments.MODE_CHEQUE,
+                is_cheque=is_cheque,
                 cheque_date=cheque_date,
             )
             if problem:

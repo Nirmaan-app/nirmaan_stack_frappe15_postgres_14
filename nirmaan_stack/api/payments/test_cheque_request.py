@@ -11,7 +11,9 @@ then Issued with its issue date, #1479), or the refusal and that nothing was cre
 
 ⚠️ RUNS AGAINST THE ENV DATABASE (the endpoints commit). Projects, vendors, Work Orders and payments
 come from `TaxedWorkOrderFixture`; POs are planted and purged here; every Cheque carries a TESTCHQ
-number and is purged by `ChequeFixture`.
+number and is purged by `ChequeFixture`. A Work Order request is raised as a Procurement Executive made and
+removed here, as on the Work Order page: the Administrator holds L1 (`approval_raiser`), so a ₹15k-50k request
+of theirs is born Approved and never waits for the approval these tests drive.
 """
 
 import json
@@ -45,6 +47,7 @@ TERMS = "PO Payment Terms"
 RECON = "Reconciliation Pending"
 PHOTO = "https://storage.example.invalid/private/files/cheque-request-test.jpg"
 CONTROLLER = "nirmaan_stack.integrations.controllers.project_payments"
+PROCUREMENT = "Nirmaan Procurement Executive"
 
 
 class TestChequeRequest(FrappeTestCase):
@@ -56,6 +59,7 @@ class TestChequeRequest(FrappeTestCase):
         self.vendor = self.fx.vendor(2.0)
         self.sr = self.fx.service_request(self.project, self.vendor)
         self.po = self._po()
+        self.requester = self._procurement_user()
         frappe.db.commit()  # a refusal below rolls back; the planted rows must outlive it
         # The admin note reaches every real admin, and a push reaches real phones: keep both off.
         # The in-app notifications (and their commits, which the withdraw test relies on) still run.
@@ -68,6 +72,41 @@ class TestChequeRequest(FrappeTestCase):
         frappe.set_user(U)
 
     # -- planting -------------------------------------------------------------------------------
+    def _procurement_user(self):
+        """A Procurement Executive, who holds no approval: their request waits for L1 or the CEO."""
+        email = f"test-wo-cheque-{frappe.generate_hash(length=6)}@example.com"
+        frappe.get_doc({
+            "doctype": "User", "email": email, "first_name": "WO Cheque Requester", "send_welcome_email": 0,
+            "roles": [{"role": PROCUREMENT}],
+        }).insert(ignore_permissions=True)
+        self.addCleanup(self._drop_user, email)
+        return email
+
+    @staticmethod
+    def _drop_user(email):
+        """The User (through `delete_doc`, which drops its roles and cache), then its permissions and Contact,
+        each in its own transaction (`ChequeFixture.purge_rows`); a failed step is reported, never swallowed."""
+        frappe.set_user(U)
+        frappe.db.rollback()
+        try:
+            frappe.delete_doc("User", email, force=True, ignore_permissions=True)
+            frappe.db.commit()
+        except Exception as e:  # report after the rest have run: a stranded row is permanent dev data
+            frappe.db.rollback()
+            failed = e
+        else:
+            failed = None
+        contacts = frappe.get_all("Contact", {"email_id": email}, pluck="name") or ["-"]
+        ChequeFixture.purge_rows(
+            [("User Permission", {"user": email})]
+            + [(child, {"parenttype": "Contact", "parent": ["in", contacts]})
+               for child in ("Contact Email", "Contact Phone", "Dynamic Link")]
+            + [("Contact", {"name": ["in", contacts]})],
+            what="Test user purge",
+        )
+        if failed:
+            raise AssertionError(f"Test user purge failed: User: {failed}")
+
     def _po(self):
         """A bare PO worth 1 crore. `Delivered`, so `procurement_orders.on_update` takes none of its
         status branches."""
@@ -114,10 +153,15 @@ class TestChequeRequest(FrappeTestCase):
         return fields
 
     # -- driving --------------------------------------------------------------------------------
-    def _request_wo(self, amount, **fields):
-        out = json.loads(create_payment_request_for_service(json.dumps({
-            "doctype": SR, "docname": self.sr, "amount": amount, **fields,
-        })))
+    def _request_wo(self, amount, raiser=None, **fields):
+        """Request Payment on the Work Order page, raised by the requester (or `raiser`)."""
+        frappe.set_user(raiser or self.requester)
+        try:
+            out = json.loads(create_payment_request_for_service(json.dumps({
+                "doctype": SR, "docname": self.sr, "amount": amount, **fields,
+            })))
+        finally:
+            frappe.set_user(U)
         if out.get("cheque"):
             self.cheques.track(out["cheque"])
         return out
@@ -340,7 +384,7 @@ class TestChequeRequest(FrappeTestCase):
         Raised by the Administrator system account, the one raiser with no GST request (`raises_gst_directly`)."""
         self.sr = self.fx.service_request(self.project, self.vendor, gst=True, gst_invoiced=10000000)
         frappe.db.commit()
-        out = self._request_wo(20000, is_gst_payment=1, **self._cheque_fields(20000))
+        out = self._request_wo(20000, raiser=U, is_gst_payment=1, **self._cheque_fields(20000))
         self._l1_approve(out["name"])
         self.assertEqual(flt(self._payment(out["name"]).amount), 20000.0)
         self.assertEqual(self._deductions(out["name"]), [])
@@ -440,6 +484,24 @@ class TestChequeRequest(FrappeTestCase):
         frappe.db.rollback()
         self.assertEqual(self._payments_of(PO, self.po), [])
         self.assertEqual(frappe.db.get_value(TERMS, term, "term_status"), "Created")
+
+    def test_a_wo_cheque_through_the_po_term_request_is_refused_and_nothing_is_made(self):
+        """The PO page's term endpoint takes no Work Order cheque (owner, 2026-11-30): a Work Order cheque is
+        requested from the Work Order page, where its cheque is checked against the TDS (Rule 1). Nothing is
+        written: no payment, no Cheque, and the term stays unlinked."""
+        term = self._term(30000)
+        fields = self._cheque_fields(25000)
+        with self.assertRaisesRegex(frappe.ValidationError, "requested from the Work Order page"):
+            create_project_payment(
+                doctype=SR, docname=self.sr, vendor=self.vendor, amount=30000, project=self.project,
+                ptname=term, **fields,
+            )
+        frappe.db.rollback()
+        self.assertEqual(self._payments_of(SR, self.sr), [])
+        self.assertEqual(frappe.get_all("Cheques", filters={"cheque_no": fields["cheque_no"]}, pluck="name"), [])
+        self.assertEqual(
+            tuple(frappe.db.get_value(TERMS, term, ["term_status", "project_payment"])), ("Created", None)
+        )
 
     def _record_cheque(self, number, *, bank="ICICI Bank", bank_name=None):
         """An Ad-hoc cheque already recorded (before #1482, the report took one)."""

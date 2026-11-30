@@ -178,14 +178,16 @@ class TestBankIdentity(unittest.TestCase):
 
 
 class TestWhatAChequePaymentRefuses(unittest.TestCase):
-    """Spec #1477 (ADR-0035): a Work Order is never paid by cheque, and a cheque payment moves with its
-    cheque, so hold, Revert to Approved and a split each refuse it."""
+    """Spec #1477 (ADR-0035): only a PO or Work Order payment is paid by cheque (Amendment D), and a cheque
+    payment moves with its cheque, so hold, Revert to Approved and a split each refuse it."""
 
-    def test_only_a_po_payment_may_be_paid_by_cheque(self):
+    def test_only_a_po_or_work_order_payment_may_be_paid_by_cheque(self):
+        """ADR-0035 Amendment D re-opens Work Orders: a PO and a Work Order payment may; nothing else may."""
         self.assertIsNone(payment_rules.cheque_mode_problem(rules.PO_DOCTYPE))
+        self.assertIsNone(payment_rules.cheque_mode_problem(rules.WORK_ORDER_DOCTYPE))
         self.assertEqual(
-            payment_rules.cheque_mode_problem(rules.WORK_ORDER_DOCTYPE),
-            "A Work Order payment is paid Online: only a PO payment can be paid by cheque.",
+            payment_rules.cheque_mode_problem("Project Expenses"),
+            "Only a PO or Work Order payment can be paid by cheque.",
         )
 
     def test_an_online_payment_is_never_refused(self):

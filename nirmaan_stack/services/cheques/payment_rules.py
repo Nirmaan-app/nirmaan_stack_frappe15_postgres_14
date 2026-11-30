@@ -20,7 +20,9 @@ no save moves one into or out of Paid but the cheques service's clear (`paid_mov
 in Cheque mode always has its cheque (`no_cheque_problem`).
 """
 
-from nirmaan_stack.services.cheques.rules import CANCELLED, PAYMENT_REJECTED, RECORD_DOCTYPES, day_text, rupees
+from nirmaan_stack.services.cheques.rules import (
+    CANCELLED, PAYMENT_REJECTED, RECORD_DOCTYPES, WORK_ORDER_DOCTYPE, day_text, rupees,
+)
 from nirmaan_stack.services.settlement import STATUS_PAID
 
 
@@ -65,6 +67,16 @@ def cheque_mode_problem(document_type: str | None) -> str | None:
     if document_type in RECORD_DOCTYPES:
         return None
     return "Only a PO or Work Order payment can be paid by cheque."
+
+
+def payment_term_cheque_problem(document_type: str | None, *, is_cheque: bool) -> str | None:
+    """Why the PO page's term request (`project_payments.create_project_payment`) may not take this payment,
+    or None. It takes no Work Order cheque (owner, 2026-11-30): that endpoint skips Rule 1, so the cheque would
+    go unchecked against the TDS. A Work Order cheque is requested from the Work Order page
+    (`create_payment_request_for_service`). Online, and a PO cheque, are taken as before."""
+    if is_cheque and document_type == WORK_ORDER_DOCTYPE:
+        return "A Work Order cheque is requested from the Work Order page, where the cheque is checked against the TDS."
+    return None
 
 
 #: How far a Work Order cheque may be from what the request leaves the vendor (`wo_cheque_amount_problem`): a

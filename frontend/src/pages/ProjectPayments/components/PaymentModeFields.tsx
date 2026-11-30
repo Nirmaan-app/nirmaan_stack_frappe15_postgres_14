@@ -197,8 +197,9 @@ export const PaymentModeFields = ({
 
 			{isCheque && (
 				<>
-					{/* First, before the photo: the cheque is written for this, then photographed. */}
-					{chequeAmount !== undefined && chequeAmount > 0 && (
+					{/* A Work Order, first, before the photo: the cheque is written for this, then photographed. A PO
+					    keeps its line under the cheque's fields, as before (owner, 2026-11-30). */}
+					{amountMustMatch && chequeAmount !== undefined && chequeAmount > 0 && (
 						<div className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2">
 							{tdsChoice && tds && (
 								<div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-primary/20 pb-1.5">
@@ -232,7 +233,7 @@ export const PaymentModeFields = ({
 									: tds && companyBorne
 										? `The whole ${formatToIndianRupee(amount)}: the company pays the ${formatToIndianRupee(tds.tds)} TDS on top.`
 										: `The whole amount requested.`}
-								{amountMustMatch && " Request stays disabled until the cheque amount matches."}
+								{" "}Request stays disabled until the cheque amount matches.
 							</p>
 						</div>
 					)}
@@ -330,6 +331,21 @@ export const PaymentModeFields = ({
 						</div>
 					</div>
 
+					{!amountMustMatch && chequeAmount !== undefined && chequeAmount > 0 && (
+						<p className="text-xs">
+							Write the cheque for{" "}
+							<span className="font-semibold tabular-nums">{formatToIndianRupee(chequeAmount)}</span>
+							{tds && !companyBorne && (
+								<span className="text-muted-foreground">
+									{" "}after {formatToIndianRupee(tds.tds)} TDS ({tds.ratePct}%)
+								</span>
+							)}
+							{tds && companyBorne && (
+								<span className="text-muted-foreground"> — the company pays the TDS on top</span>
+							)}
+							.
+						</p>
+					)}
 					{chequeDateProblem && (
 						<p className="flex items-start gap-1.5 text-xs text-red-600">
 							<Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />

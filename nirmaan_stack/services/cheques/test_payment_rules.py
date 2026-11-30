@@ -15,6 +15,7 @@ import unittest
 from nirmaan_stack.services.cheques.payment_rules import (
     WO_CHEQUE_AMOUNT_TOLERANCE,
     cheque_mode_problem,
+    payment_term_cheque_problem,
     tds_left_off_cheque,
     wo_cheque_amount_problem,
 )
@@ -28,6 +29,22 @@ class TestWhichPaymentsAChequeMayPay(unittest.TestCase):
     def test_anything_else_is_refused(self):
         self.assertEqual(cheque_mode_problem("Project Expenses"), "Only a PO or Work Order payment can be paid by cheque.")
         self.assertIsNotNone(cheque_mode_problem(None))
+
+
+class TestThePoTermRequestTakesNoWorkOrderCheque(unittest.TestCase):
+    """The PO page's term request (`create_project_payment`) skips Rule 1, so it takes no Work Order cheque."""
+
+    def test_a_po_cheque_and_online_on_either_are_taken(self):
+        self.assertIsNone(payment_term_cheque_problem("Procurement Orders", is_cheque=True))
+        self.assertIsNone(payment_term_cheque_problem("Procurement Orders", is_cheque=False))
+        self.assertIsNone(payment_term_cheque_problem("Service Requests", is_cheque=False))
+
+    def test_a_work_order_cheque_is_sent_to_the_work_order_page(self):
+        self.assertEqual(
+            payment_term_cheque_problem("Service Requests", is_cheque=True),
+            "A Work Order cheque is requested from the Work Order page, where the cheque is checked "
+            "against the TDS.",
+        )
 
 
 class TestRuleOneTheChequeMatchesWhatTheVendorGets(unittest.TestCase):
