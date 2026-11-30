@@ -759,6 +759,14 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   owner and no screen follows it. Always the two words. *Avoid*: bare "job" (a construction project), "daily job".
   (Owner, 2026-11-08.)
 
+- **Action-item reconcile** — the background operation that rebuilds one project's action items (record a delivery
+  note, upload a delivery challan) from its purchase orders and their delivery documents, so the project holds exactly
+  one action item per obligation, Open while it is owed and Resolved once it is not. A purchase order, delivery note or
+  challan change starts one, and the nightly cron job runs one per active project. **One per project at a time:** a
+  second reconcile of the same project waits until the first has ended, then sees everything it did; reconciles of
+  different projects never wait for each other. *Avoid*: bare "reconcile" (that is bank reconciliation), action-item
+  sync, refresh. (#1651, 2026-11-30.)
+
 - **Calls at once** — how many AI calls one background operation (a rate match's judge, the spec cards) may have
   waiting on the AI provider at the same moment; set in the BoQ AI settings. *Avoid*: concurrency, parallelism.
 
