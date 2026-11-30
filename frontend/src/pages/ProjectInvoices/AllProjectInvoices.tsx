@@ -49,6 +49,7 @@ import { ProjectInvoiceSummaryCard } from "./components/ProjectInvoiceSummaryCar
 import { ProjectInvoice } from "@/types/NirmaanStack/ProjectInvoice";
 import { ProjectInflows } from "@/types/NirmaanStack/ProjectInflows";
 import { LinkedInflowEntry } from "./config/projectInvoices.config";
+import { groupInflowsByInvoice } from "@/utils/projectInvoices/groupInflowsByInvoice";
 import { Projects } from "@/types/NirmaanStack/Projects";
 import { useDialogStore } from "@/zustand/useDialogStore"; // For managing edit dialog state
 import { Customers } from "@/types/NirmaanStack/Customers";
@@ -351,20 +352,7 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
   );
 
   useEffect(() => {
-    const grouped = new Map<string, LinkedInflowEntry[]>();
-    (inflowsForVisibleInvoices ?? []).forEach((inf) => {
-      if (!inf.invoice) return;
-      const arr = grouped.get(inf.invoice) ?? [];
-      arr.push({
-        name: inf.name,
-        utr: inf.utr,
-        inflow_attachment: inf.inflow_attachment,
-        amount: typeof inf.amount === "number" ? inf.amount : Number(inf.amount) || undefined,
-        payment_date: inf.payment_date,
-      });
-      grouped.set(inf.invoice, arr);
-    });
-    inflowsByInvoiceRef.current = grouped;
+    inflowsByInvoiceRef.current = groupInflowsByInvoice(inflowsForVisibleInvoices);
     setMapVersion((v) => v + 1);
   }, [inflowsForVisibleInvoices]);
 
