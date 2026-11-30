@@ -10,8 +10,8 @@ HERE="$(cd "$(dirname "$0")" && pwd -P)"
 SRC="$(cd "$HERE/../.." && pwd -P)"
 T="$(mktemp -d "${TMPDIR:-/tmp}/test_prune.XXXXXX")"; T="$(cd "$T" && pwd -P)"
 echo "scratch: $T"
-OUT="" RC=0 N=0 AGENT_PID=""
-trap '[ -z "$AGENT_PID" ] || kill "$AGENT_PID" 2>/dev/null || true' EXIT
+OUT="" RC=0 N=0 AGENT_PID="" HOLDER_PID=""
+trap 'for p in $AGENT_PID $HOLDER_PID; do kill "$p" 2>/dev/null; done; true' EXIT
 fail() { echo "FAIL  $1"; echo "----- output (exit $RC):"; echo "$OUT"; exit 1; }
 pass() { N=$((N + 1)); echo "ok    $1"; }
 run() { RC=0; OUT="$("$@" 2>&1)" || RC=$?; }
@@ -36,6 +36,10 @@ if [ "$cmd" = destroy ]; then
   b="$DEVENV_ROOT/benches/$task"
   rm -rf "$b/sites" "$b/logs" "$b/config" "$b/env" "$b/Procfile" "$b/.vite-cache" "$b/tmp" "$b/.migrated-schema"
   find "$b/apps" -maxdepth 1 -type l ! -name nirmaan_stack -exec rm {} +
+fi
+if [ "$cmd" = db-sizes ]; then
+  [ -z "${STUB_DB_FAIL:-}" ] || exit 1
+  printf 't_e_create 1932735283\nt_e_up 536870912\n'
 fi
 EOF
 cat > "$T/bin/ssh" <<'EOF'
@@ -108,7 +112,7 @@ G checkout -q --detach master; commit "$M" d0
 G cherry-pick feat/picked~1 feat/picked >/dev/null; commit "$M" d1
 G update-ref refs/remotes/upstream/develop HEAD; G checkout -q master
 G checkout -q -b feat/open; commit "$M" o1; G checkout -q master
-for b in h-dirty h-locked h-agent h-here h-lab h-gone h-untr h-files h-serve h-broken; do G branch "$b" master; done
+for b in h-dirty h-locked h-agent h-here h-lab h-gone h-untr h-files h-serve h-broken h-run; do G branch "$b" master; done
 
 WT="$M/.claude/worktrees"
 G worktree add -q "$WT/merged" feat/merged
@@ -126,10 +130,13 @@ env_create() {   # env_create <task> <ref>: the layout `devenv.sh create` leaves
 }
 env_create e-create feat/picked
 G worktree add -q --detach "$WT/up-wt" upstream/develop
+echo big.bin >> "$DEV/.git/info/exclude"; head -c 3145728 /dev/zero > "$WT/up-wt/big.bin"   # ignored, so no hold
 mkdir -p "$B/e-up/apps" "$B/e-up/sites"; ln -s ../../../nirmaan_stack_variants/master/.claude/worktrees/up-wt "$B/e-up/apps/nirmaan_stack"
 env_create e-untracked h-untr; echo x > "$B/e-untracked/apps/nirmaan_stack/ops_tmp.py"
 env_create e-files h-files; mkdir -p "$B/e-files/repro"; echo r > "$B/e-files/repro/report.html"
 env_create e-serving h-serve; echo "ports=8001 8081" > "$B/e-serving/.serve"
+env_create e-running h-run; bash -c 'exec -a devenv-holder sleep 600' & HOLDER_PID=$!
+mkdir "$B/e-running/.run.lock"; echo "$HOLDER_PID test 2026-11-30T00:00:00Z" > "$B/e-running/.run.lock/owner"
 mkdir -p "$B/master/apps" "$B/master/sites"; ln -s ../../../nirmaan_stack_variants/master "$B/master/apps/nirmaan_stack"
 mkdir -p "$B/old"; echo n > "$B/old/notes.txt"
 (
@@ -152,9 +159,9 @@ same "$(lnd 0123456789012345678901234567890123456789)" - "landed: a commit the r
 # ---- devenv.sh prune, list only
 prune
 rc_is 0 "prune lists"
-line '^PRUNE +env +e-create +benches/e-create/apps/nirmaan_stack +landed:upstream/develop$' "a create env landed by equal patch is PRUNE"
-line '^PRUNE +env +e-up +nirmaan_stack_variants/master/.claude/worktrees/up-wt +landed:upstream/develop$' "an up env joins its worktree and is PRUNE"
-line '^PRUNE +worktree +feat/merged +.*worktrees/merged +landed:master$' "a merged worktree is PRUNE"
+line '^PRUNE +env +e-create +benches/e-create/apps/nirmaan_stack +[0-9]+K\+db 1\.8G +landed:upstream/develop$' "a create env landed by equal patch is PRUNE, sized with its DB"
+line '^PRUNE +env +e-up +nirmaan_stack_variants/master/.claude/worktrees/up-wt +3M\+db 512M +landed:upstream/develop$' "an up env joins its worktree and is PRUNE, sized with that worktree"
+line '^PRUNE +worktree +feat/merged +.*worktrees/merged +[0-9]+K +landed:master$' "a merged worktree is PRUNE, sized"
 line '^KEEP +worktree +feat/open .*landed:- *$' "an unmerged worktree is KEEP, not landed"
 line '^KEEP +worktree +h-dirty .*landed:master +tracked-changes:1$' "a changed tracked file holds"
 line '^KEEP +worktree +h-locked .*landed:master +locked$' "a locked worktree holds"
@@ -166,16 +173,22 @@ line '^KEEP +worktree +h-broken .*landed:master +status-failed$' "a worktree git
 line '^KEEP +env +e-untracked .*landed:master +untracked:1$' "an untracked file holds"
 line '^KEEP +env +e-files .*landed:master +bench-files:repro$' "a file in the bench folder holds, named"
 line '^KEEP +env +e-serving .*landed:master +serving$' "a serving env holds"
+line "^KEEP +env +e-running .*landed:master +running:$HOLDER_PID/test\$" "an env whose run lock a live devenv holds is running"
+line '^KEEP +env +master +nirmaan_stack_variants/master +- +landed' "a shared row has no size: nothing removes it"
 line '^KEEP +env +master +nirmaan_stack_variants/master .* shared' "the master env is shared"
-line '^KEEP +env +old +benches/old +landed:- +no-worktree bench-files:notes.txt$' "a bench folder with no worktree holds"
+line '^KEEP +env +old +benches/old +[0-9]+K +landed:- +no-worktree bench-files:notes.txt$' "a bench folder with no worktree holds"
 line '^KEEP +worktree +develop +nirmaan_stack_variants/dev .*landed:master +shared$' "the dev checkout, the main worktree, is shared"
 line '^KEEP +env +e-new .*landed:master +new:0h$' "a fresh create env, detached at master, holds"
 line '^KEEP +worktree +h-new .*landed:master +new:0h$' "a fresh worktree on a branch with no commits holds"
 line '^PRUNE +worktree +h-young .*landed:origin/main$' "a fresh worktree whose own commit landed is PRUNE"
 no_line 'KEEP +worktree +master' "the master checkout is one row, under its env"
 same "$(echo "$OUT" | grep -E '^(PRUNE|KEEP)' | head -3 | cut -c1-5 | sort -u)" PRUNE "PRUNE rows come first"
-has "to prune: 2 envs, 2 worktrees (devenv.sh prune --yes removes them; branches stay)" "the total names the envs and worktrees"
-same "$(cut -d' ' -f1 "$STUB_LOG" | sort -u | tr '\n' ' ')" "" "listing never calls docker"
+line '^to prune: 2 envs, 2 worktrees, 2\.3G \(files [0-9]+M, DBs 2\.3G\) \(devenv.sh prune --yes removes them; branches stay\)$' "the total names the envs, the worktrees and their size"
+same "$(grep -v ' _in db-sizes$' "$STUB_LOG" | cut -d' ' -f1 | sort -u | tr '\n' ' ')" "" "listing calls docker only for the DB sizes"
+same "$(grep -c ' _in db-sizes$' "$STUB_LOG")" 1 "once"
+STUB_DB_FAIL=1 prune
+line '^PRUNE +env +e-up +.* 3M\+db \? +landed:upstream/develop$' "a DB size docker cannot read shows ?"
+line '^to prune: 2 envs, 2 worktrees, .*DBs \?\)' "and the total says so"
 there "$WT/merged" "listing removes nothing"
 
 prune --quiet
@@ -183,6 +196,7 @@ rc_is 0 "prune --quiet"
 same "$(echo "$OUT" | grep -c '^KEEP' || true)" 0 "--quiet prints no KEEP row"
 line '^PRUNE +worktree +feat/merged' "--quiet prints the PRUNE rows"
 line '^PRUNE +env +e-up ' "--quiet finds work landed in upstream/develop by ancestry"
+line '^PRUNE +env +e-up .* 3M\+db 512M +landed' "--quiet rows show their size"
 no_line '^PRUNE +env +e-create ' "--quiet skips the slow equal-patch check"
 
 # A fake Linux /proc: a process in a worktree, then a pid of another user, whose cwd readlink refuses (EACCES)
@@ -236,7 +250,7 @@ merge_in "$M" feat/h2
 rc_is 0 "merging feat/h2 into master"
 line '^PRUNE +worktree +feat/h2 .*landed:master$' "after a merge into master the hook lists what it landed"
 # git sets GIT_DIR for a hook in a linked worktree; read against master's index, this older worktree looks changed.
-line '^PRUNE +worktree +detached .*worktrees/first +landed:master$' "the hook reads each worktree's own status"
+line '^PRUNE +worktree +detached .*worktrees/first +[0-9]+K +landed:master$' "the hook reads each worktree's own status"
 no_line '^KEEP' "the hook lists only PRUNE rows"
 there "$WT/h2" "the hook removes nothing"
 c3="$(G commit-tree -p h-here -m h3 'h-here^{tree}')"
