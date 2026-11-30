@@ -11,6 +11,13 @@ export interface InflowAgainstInvoice {
 }
 
 /**
+ * The Project Invoices sheet's inflow fetch: every inflow paid against any invoice, not only the
+ * visible page's. The sheet's Export writes every invoice and reads its Inflows column from this
+ * list, so a page-scoped fetch wrote "--" for each invoice past page 1. Few inflows name an invoice.
+ */
+export const LINKED_INFLOWS_FILTERS: [string, string, string][] = [["invoice", "is", "set"]];
+
+/**
  * Groups inflows by the Project Invoice they were paid against (one invoice can be paid in several
  * inflows). Inflows with no `invoice` are left out. A non-numeric `amount` becomes `undefined`.
  */

@@ -49,7 +49,7 @@ import { ProjectInvoiceSummaryCard } from "./components/ProjectInvoiceSummaryCar
 import { ProjectInvoice } from "@/types/NirmaanStack/ProjectInvoice";
 import { ProjectInflows } from "@/types/NirmaanStack/ProjectInflows";
 import { LinkedInflowEntry } from "./config/projectInvoices.config";
-import { groupInflowsByInvoice } from "@/utils/projectInvoices/groupInflowsByInvoice";
+import { groupInflowsByInvoice, LINKED_INFLOWS_FILTERS } from "@/utils/projectInvoices/groupInflowsByInvoice";
 import { Projects } from "@/types/NirmaanStack/Projects";
 import { useDialogStore } from "@/zustand/useDialogStore"; // For managing edit dialog state
 import { Customers } from "@/types/NirmaanStack/Customers";
@@ -318,24 +318,15 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
     aggregatesConfig: PROJECT_INVOICE_AGGREGATES_CONFIG,
   });
 
-  // --- Side-fetch: inflows posted against each visible invoice ---
-  // One invoice can be paid in multiple inflow chunks. We fetch all
-  // `Project Inflows` whose `invoice` Link points at one of the visible
-  // invoices, then group them by invoice id and stash in the ref.
-  const visibleInvoiceIds = useMemo(
-    () => (projectInvoicesData ?? []).map((inv) => inv.name),
-    [projectInvoicesData]
-  );
-  const { data: inflowsForVisibleInvoices } = useFrappeGetDocList<ProjectInflows>(
+  // --- Side-fetch: inflows posted against invoices ---
+  // One invoice can be paid in multiple inflow chunks. We fetch every
+  // `Project Inflows` row whose `invoice` Link is set (not only the visible
+  // page's): Export writes every invoice and reads this map, so a page-scoped
+  // fetch wrote "--" for each invoice past page 1. Grouped and stashed in the ref.
+  const { data: linkedInflows } = useFrappeGetDocList<ProjectInflows>(
     "Project Inflows",
     {
-      filters: [
-        [
-          "invoice",
-          "in",
-          visibleInvoiceIds.length ? visibleInvoiceIds : ["__none__"],
-        ],
-      ],
+      filters: LINKED_INFLOWS_FILTERS,
       fields: [
         "name",
         "invoice",
@@ -344,17 +335,15 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
         "payment_date",
         "inflow_attachment",
       ],
-      limit: 100000,
+      limit: 0,
     },
-    visibleInvoiceIds.length
-      ? `InflowsForInvoices_${visibleInvoiceIds.join(",")}`
-      : null
+    "ProjectInvoicesSheetLinkedInflows"
   );
 
   useEffect(() => {
-    inflowsByInvoiceRef.current = groupInflowsByInvoice(inflowsForVisibleInvoices);
+    inflowsByInvoiceRef.current = groupInflowsByInvoice(linkedInflows);
     setMapVersion((v) => v + 1);
-  }, [inflowsForVisibleInvoices]);
+  }, [linkedInflows]);
 
   // --- Dynamic Facet Values ---
   // project / customer / owner facets migrated to the self-fetching facet interface

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { ProjectInvoice } from "@/types/NirmaanStack/ProjectInvoice";
-import { groupInflowsByInvoice } from "@/utils/projectInvoices/groupInflowsByInvoice";
+import { groupInflowsByInvoice, LINKED_INFLOWS_FILTERS } from "@/utils/projectInvoices/groupInflowsByInvoice";
 import { getProjectInvoiceColumns, getProjectInvoiceExportColumns } from "./projectInvoices.config";
 
 type ExportMeta = {
@@ -109,6 +109,35 @@ describe("Project Invoices sheet as an Admin sees it (Edit + Delete)", () => {
       "Date",
       "Created By",
     ]);
+  });
+});
+
+describe("Project Invoices sheet Export, an invoice past the first page", () => {
+  // The sheet shows 50 invoices a page but its Export writes all of them. Its Inflows column reads
+  // the inflows the sheet loaded, so the sheet loads every inflow linked to an invoice, not only
+  // the visible page's (walk of 2026-11-30: INV-25-26-104, row 89 of 225, exported "--").
+  it("loads every inflow that names an invoice, with no filter on the visible page's invoices", () => {
+    expect(LINKED_INFLOWS_FILTERS).toEqual([["invoice", "is", "set"]]);
+  });
+
+  it("writes the inflow of invoice 89 of 225", () => {
+    const invoices = Array.from({ length: 225 }, (_, i) => ({ ...invoice, name: `PINV-${i + 1}` }) as ProjectInvoice);
+    const page1 = new Set(invoices.slice(0, 50).map((inv) => inv.name));
+    // What LINKED_INFLOWS_FILTERS returns: the one linked inflow, whatever page the sheet shows.
+    const loaded = groupInflowsByInvoice([{ name: "INF-89", invoice: "PINV-89", utr: "TDS Receivable", amount: 1 }]);
+    const sheetColumns = getProjectInvoiceExportColumns({
+      getProjectName: (id) => id || "--",
+      getCustomerName: (id) => id || "--",
+      getUserName: (id) => id || "--",
+      getGstName: (id) => id || "--",
+      getInflowsForInvoice: (id) => loaded.get(id) ?? [],
+    });
+    const inflowsCell = (row: ProjectInvoice) =>
+      sheetColumns.map((col) => (col.meta as ExportMeta).exportValue?.(row))[6];
+
+    expect(page1.has("PINV-89")).toBe(false);
+    expect(inflowsCell(invoices[88])).toBe("TDS Receivable");
+    expect(inflowsCell(invoices[0])).toBe("--");
   });
 });
 
