@@ -67,7 +67,9 @@ whole request keeps the payment whole and records a day's-rate tax as Company. â
 at 2% even if the vendor is at 1% by then. Online payments and payments on older (Old-type / Report-made) cheques
 are untouched. The requester may choose Company in Request Payment (`tds_by_company`): the cheque is then the whole
 amount, and that is the only way Rule 1 takes a whole cheque on a vendor-borne Work Order. A gap of â‚¹2 or less is
-the whole request. Approval and every preview read one figure, `tds_forecast.cheque_figures`.
+the whole request. Approval and every preview read one figure, `tds_forecast.cheque_figures`. When the bank
+pays such a cheque before approval, the import's bring-forward checks the line against the cheque line, not the
+request (`status._payments_total_problem`), then approves it through the same Rule 2.
 
 **Unchanged by this:** the bulk-approval exemption (`bulk_actions._record_bulk_deductions` deducts
 post-commit, and bulk approve is itself an earlier-step approval), the `from_adjustment` exemption, and

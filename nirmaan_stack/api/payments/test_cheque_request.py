@@ -17,6 +17,7 @@ of theirs is born Approved and never waits for the approval these tests drive.
 """
 
 import json
+from datetime import datetime
 from unittest.mock import patch
 
 import frappe
@@ -25,6 +26,8 @@ from frappe.utils import flt, nowdate
 
 from nirmaan_stack.api.cheques.cheque_fixture import ChequeFixture
 from nirmaan_stack.api.cheques.find_cheque import find_cheque
+from nirmaan_stack.api.outflow_import.review import match_batch
+from nirmaan_stack.api.outflow_import.test_review import _stage_icici_statement
 from nirmaan_stack.api.payments import bulk_actions
 from nirmaan_stack.api.payments.cheque_approval import get_cheque_approval
 from nirmaan_stack.api.payments.project_payments import (
@@ -415,6 +418,62 @@ class TestChequeRequest(FrappeTestCase):
         pay = self._payment(name)
         self.assertEqual((pay.status, pay.mode_of_payment, flt(pay.amount)), (RECON, "Cheque", 58800.0))
         self.assertEqual(self._tds(name), [1200.0])
+
+    # -- the bank pays a Work Order cheque (Bulk Import Transactions, ADR-0035 Amendment D) -------------
+    @staticmethod
+    def _digits():
+        """A cheque number the ICICI statement's cheque column can carry: digits only, nothing else has it."""
+        return "00" + str(int(frappe.generate_hash(length=10), 16))[-7:].rjust(7, "1")
+
+    def _bank_pays(self, cheque_no, amount):
+        """The Accountant imports an ICICI statement with one debit paying cheque `cheque_no`, and the match
+        runs (`review.match_batch`, what the Import statement dialog runs). Returns the line."""
+        tid = f"TWOCHQ{frappe.generate_hash(length=6).upper()}"
+        filename = f"test-wo-cheque-{tid}.csv"
+        batch = _stage_icici_statement([{
+            "tid": tid, "day": datetime.strptime(nowdate(), "%Y-%m-%d"), "cheque": cheque_no.lstrip("0"),
+            "narration": "CLG/TEST CHEQUE VENDOR/HSB", "amount": flt(amount), "credit": False,
+        }], filename).name
+        frappe.db.commit()
+        self.addCleanup(ChequeFixture.purge_rows, [
+            ("Outflow Row Match", {"import_batch": batch}),
+            ("File", {"file_url": f"/private/files/{filename}"}),
+            ("Outflow Import Row", {"import_batch": batch}),
+            ("Outflow Import Batch", {"name": batch}),
+        ])
+        match_batch(batch)
+        return frappe.db.get_value("Outflow Import Row", {"import_batch": batch},
+                                   ["name", "row_status", "outcome_note"], as_dict=True)
+
+    def _cleared(self, cheque):
+        return frappe.db.get_value("Cheques", cheque, ["status", "cleared_by"], as_dict=True)
+
+    def test_a_wo_cheque_the_bank_pays_before_approval_is_approved_taxed_from_its_cheque_and_paid(self):
+        """G1: ₹30,000 requested at 2%, a ₹29,400 cheque, still Requested when the bank pays ₹29,400. The import
+        approves it as for a PO cheque: ₹600 Borne By Vendor, payment ₹29,400 Paid, cheque Cleared."""
+        out = self._request_wo(30000, **self._cheque_fields(29400, cheque_no=self._digits()))
+        self.assertEqual(self._payment(out["name"]).status, "Requested")
+
+        line = self._bank_pays(self._payment(out["name"]).cheque_no, 29400)
+
+        self.assertEqual(line.row_status, "Settled", line.outcome_note)
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), ("Paid", 29400.0))
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
+        self.assertEqual(tuple(self._cleared(out["cheque"]).values()), ("Cleared", "Bank import"))
+
+    def test_a_company_wo_cheque_the_bank_pays_before_approval_is_paid_whole(self):
+        """G1, Company chosen: the ₹30,000 cheque is paid before approval; the payment stays ₹30,000 and
+        Paid, ₹600 Borne By Company."""
+        out = self._request_wo(30000, tds_by_company=1, **self._cheque_fields(30000, cheque_no=self._digits()))
+
+        line = self._bank_pays(self._payment(out["name"]).cheque_no, 30000)
+
+        self.assertEqual(line.row_status, "Settled", line.outcome_note)
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), ("Paid", 30000.0))
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+        self.assertEqual(self._cleared(out["cheque"]).status, "Cleared")
 
     # -- the Cheque starts Pending and is Issued on approval (#1479, spec #1477) ----------------
     def test_a_cheque_waiting_for_approval_is_pending_with_no_issue_date(self):

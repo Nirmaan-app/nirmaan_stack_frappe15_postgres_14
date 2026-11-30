@@ -198,6 +198,11 @@ payment existed on the local copy of production data when this was written.
    record. A gap of ₹2 or less is the whole request (`tds_left_off_cheque`), so it is Company, never ₹1 of Vendor
    TDS. Every preview (the request, the approve dialogs, the Work Order page) reads the figure approval records,
    `tds_forecast.cheque_figures`.
+6. **The bank may pay a Work Order cheque before its payment is approved** (the import's bring-forward, as for a
+   PO cheque). The import checks the line against what approval will leave each payment, its cheque line
+   (`status._payments_total_problem` reads `payment_mode.wo_cheque_amounts`), not the request still on it. A
+   ₹30,000 request on a ₹29,400 cheque, still Requested, is approved by the import (₹600 Borne By Vendor, Rule 2),
+   paid ₹29,400, and the cheque Cleared. A PO payment is checked at its own amount, as before.
 
 Worked example, vendor at 2%: a ₹30,000 request is written as a ₹29,400 cheque; L1 approves, ₹600 is withheld
 (Borne By Vendor), the payment becomes ₹29,400 and moves to Reconciliation Pending, the cheque is Issued, and the
