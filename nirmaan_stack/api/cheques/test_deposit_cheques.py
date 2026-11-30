@@ -252,6 +252,18 @@ class TestSecurityDepositCheques(FrappeTestCase):
         self.assertEqual(self._lines(name), [("Secured PO/WO", PO, self.po, self.project, None, 0.0)])
         self._refused("already Cancelled", cancel_cheque, name, "again")
 
+    def test_an_undated_deposit_is_recorded_and_marked_returned(self):
+        # A deposit is often handed over undated (owner, 2026-11-30): it needs no Cheque/Payment Date to be
+        # recorded, and none to be marked returned.
+        name = self._save(cheque_date="", lines=self._secures((PO, self.po)))
+        self.assertIsNone(frappe.db.get_value("Cheques", name, "cheque_date"))
+
+        out = cancel_cheque(name, "Returned by vendor at handover")
+
+        self.assertEqual(out["status"], "Cancelled")
+        self.assertEqual(frappe.db.get_value("Cheques", name, ["status", "cheque_date"]), ("Cancelled", None))
+        self.assertEqual(self._history(name)[-1], ("Issued", "Cancelled", U, "Returned by vendor at handover"))
+
     def test_a_deposit_is_never_cleared_even_by_a_line_with_its_number_and_amount(self):
         number = f"{self.cheques.number()}0760"
         name = self._save(cheque_no=number)
