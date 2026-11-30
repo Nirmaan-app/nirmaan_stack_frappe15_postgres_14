@@ -39,7 +39,9 @@
 #                                     exit code to the .exit beside the log
 #   ./devenv.sh test-wait [task] [--timeout <s>]  wait for the newest detached run, up to <s> (default 540, inside one
 #                                     tool call's limit). Ended: its last 60 lines and verdict, and its own exit code.
-#                                     Still running: modules done and time so far, exit 75; call it again. None: exit 2
+#                                     Still running: modules done and time so far, exit 75; call it again. None: exit 2.
+#                                     The newest is the last --detach that was not refused as busy, even one that ended
+#                                     at once (nothing to run, a bad base ref). It waits for no other holder of the lock
 #   ./devenv.sh affected <base-ref>   print those affected modules, one per line, without running them
 #   ./devenv.sh run [task] <args>     any frappe command on the task site, e.g. migrate, console,
 #                                     set-admin-password <pw>, set-password <email> <pw>
@@ -718,10 +720,15 @@ run_holder() {   # $1 = a bench folder: print "<pid> <what> <since>" of the live
   [ -n "$pid" ] && is_devenv "$pid" || return 1
   echo "$pid $what $since"
 }
+# The pid of the newest detached run (benches/<task>/logs/test-last), else nothing.
+detached_pid() { local s; s="$(cat "$B/logs/test-last" 2>/dev/null)" && cut -d' ' -f1 "$s.pid" 2>/dev/null || true; }
 busy() {   # $1 = "<pid> <what> <since>"
+  local hint="wait for it to end, then run yours again"
   set -- $1
+  # test-wait reports only the newest detached run, so it is the way to wait only when that run is the holder.
+  [ "$1" != "$(detached_pid)" ] || hint="it is the newest detached run: wait for it with devenv.sh test-wait $TASK"
   echo "ERROR: env $TASK is busy: pid $1 has run '$2' on it since $3 (benches/$TASK/.run.lock). Two runs on one DB fail" \
-    "each other. Wait for it (a detached run: devenv.sh test-wait $TASK), or stop pid $1." >&2
+    "each other. Either $hint, or stop pid $1." >&2
   exit $BUSY
 }
 drop_run_lock() { rm -f "$1/.run.lock/owner"; rmdir "$1/.run.lock/takeover" "$1/.run.lock" 2>/dev/null || true; }
@@ -784,7 +791,11 @@ PY
     sleep 0.2
   done
   if [ -f "$stem.exit" ] && ! grep -q "^  run lock: held by pid $pid " "$stem.log"; then
-    rc="$(cat "$stem.exit")"; cat "$stem.log"; exit "$rc"   # refused or failed before it held the lock
+    # It ended before it held the lock. Nothing to run, or a failure (a bad base ref): its result is the newest one,
+    # and test-wait reports it. Refused as busy (75): it never ran, and test-last stays on the run that did.
+    rc="$(cat "$stem.exit")"
+    [ "$rc" = "$BUSY" ] || echo "$stem" > "$B/logs/test-last"
+    cat "$stem.log"; exit "$rc"
   fi
   echo "$stem" > "$B/logs/test-last"
   echo "devenv: test run started in the background as pid $pid, $state"
@@ -793,13 +804,18 @@ PY
 }
 
 test_wait() {   # $1 = seconds: wait that long at most for the newest detached run (benches/<task>/logs/test-last)
-  local stem pid t_start rc waited=0 last now
+  local stem pid t_start rc waited=0 last now held hp hw hs
   stem="$(cat "$B/logs/test-last" 2>/dev/null)" && [ -f "$stem.log" ] \
     || { echo "devenv: no detached test run of $TASK (start one: devenv.sh test $TASK <args> --detach)"; exit 2; }
   read -r pid t_start < "$stem.pid"
   while :; do
     if [ -f "$stem.exit" ]; then
       rc="$(cat "$stem.exit")"
+      if held="$(run_holder "$B")" && [ "${held%% *}" != "$pid" ]; then
+        read -r hp hw hs <<<"$held"
+        echo "devenv: note: env $TASK is held now by pid $hp ('$hw' since $hs), which is not this detached run;" \
+          "the result below is of the newest detached run, which has ended"
+      fi
       echo "devenv: the detached run (pid $pid) ended with exit $rc. Its last 60 lines ($stem.log):"
       tail -60 "$stem.log"
       echo "== verdict"

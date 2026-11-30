@@ -129,7 +129,7 @@ DP="$(echo "$OUT" | sed -n 's/.*in the background as pid \([0-9]*\).*/\1/p' | he
 [ -n "$DP" ] && held_by "$DP" && pass "the detached run holds the lock under its own pid" || fail "the detached run holds the lock under its own pid"
 KIDS="$KIDS $DP"
 dv test e1 --module c.test_z
-rc_is 75 "a test while a detached run holds the env exits 75"
+rc_is 75 "a test while a detached run holds the env exits 75"; has "test-wait e1" "and is told to wait with test-wait"
 dv test e1 --module c.test_z --detach
 rc_is 75 "a second --detach on the held env exits 75 at once"
 dv test-wait e1 --timeout 1
@@ -151,6 +151,32 @@ rc_is 0 "a failing run detaches"
 dv test-wait e1 --timeout 30
 rc_is 3 "test-wait exits with a failing run's code"; has "devenv: FAIL" "and prints its verdict"
 gone "$L" "the failing detached run released the lock"
+
+# ---- a detached run that ends before it holds the lock is still the newest: test-wait reports it, not an older run
+cp "$HERE/devenv_affected.py" "$S/"
+git -C "$B/apps/nirmaan_stack" init -q
+git -C "$B/apps/nirmaan_stack" -c user.email=t@t -c user.name=t commit -q --allow-empty -m base
+dv test e1 --affected HEAD --detach
+rc_is 0 "--affected with no module affected detaches and exits 0"; has "nothing to run" "and says there is nothing to run"
+dv test-wait e1 --timeout 5
+rc_is 0 "test-wait reports that run's 0, not the older run's 3"; has "no backend test module" "with that run's verdict"
+lacks "devenv: FAIL" "and not the older run's FAIL"
+dv test e1 --affected no-such-ref --detach; BAD=$RC
+[ "$BAD" != 0 ] && pass "a bad base ref fails the detached run ($BAD)" || fail "a bad base ref fails the detached run"
+dv test-wait e1 --timeout 5
+rc_is "$BAD" "test-wait reports the failed run's own code, not the older run's 0"; lacks "no backend test module" "nor its verdict"
+
+# ---- a refused caller is sent to test-wait only when the holder is the newest detached run
+STUB_SLEEP=3 bg "$T/script2.out" script e1 "$T/check.py"; P3=$BG
+until_true 5 held_by "$P3" || true
+dv test e1 --module a.test_x
+rc_is 75 "a test while a script runs exits 75"; lacks "test-wait" "and is not sent to test-wait, which cannot wait for a script"
+has "wait for it to end" "it is told to wait for the holder"
+dv test e1 --module a.test_x --detach
+rc_is 75 "a --detach while a script runs exits 75"; lacks "test-wait" "and is not sent to test-wait either"
+dv test-wait e1 --timeout 0
+rc_is "$BAD" "test-wait still reports the newest detached run"; has "held now by pid $P3" "and says the env is held by another run now"
+wait "$P3" 2>/dev/null; gone "$L" "the script released the lock"
 
 # ---- the detached run outlives the shell that started it, even when its whole process group is killed
 GRP_OUT="$T/group.out"
