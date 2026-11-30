@@ -423,6 +423,52 @@ class TestChequeRequest(FrappeTestCase):
         self.assertEqual(self._tds(out["name"]), [400.0])
         self.assertEqual(self._issued(out["cheque"])[0], "Issued")
 
+    def test_bulk_approve_keeps_a_company_wo_cheque_whole_with_company_tds(self):
+        """Company chosen, ₹30,000 at 2%, a ₹30,000 cheque. L1's bulk approve finishes it (₹15k-50k): the
+        payment stays ₹30,000, the ₹600 is recorded as the company's, and it moves on with its cheque Issued."""
+        out = self._request_wo(30000, tds_by_company=1, **self._cheque_fields(30000))
+        with patch.object(bulk_actions, "_emit_approve_summary"):
+            res = bulk_actions.bulk_lead_approve_payments([out["name"]], "approve")["data"]
+        self.assertEqual((res["succeeded"], res["failed"], res["tds_failed"]), ([out["name"]], [], []))
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), (RECON, 30000.0))
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+        self.assertEqual(self._issued(out["cheque"])[0], "Issued")
+
+    def test_bulk_l1_forwards_wo_cheques_above_50k_untaxed_and_bulk_ceo_takes_tds_from_each_cheque(self):
+        """Two ₹60,000 requests at 2% on one Work Order: Vendor (a ₹58,800 cheque) and Company (₹60,000).
+        Both cheques are above ₹50,000, so L1's bulk approve forwards them to the CEO with nothing withheld
+        and the cheques still Approval Pending. The CEO's bulk approve then takes each one's TDS from its
+        cheque in the same run: ₹1,200 Vendor (payment ₹58,800), ₹1,200 Company (payment ₹60,000), both
+        moved on with their cheques Issued."""
+        vendor = self._request_wo(60000, **self._cheque_fields(58800))
+        company = self._request_wo(60000, tds_by_company=1, **self._cheque_fields(60000))
+        both = [vendor["name"], company["name"]]
+
+        with patch.object(bulk_actions, "_emit_approve_summary"):
+            res = bulk_actions.bulk_lead_approve_payments(both, "approve")["data"]
+        self.assertEqual((sorted(res["succeeded"]), res["failed"]), (sorted(both), []))
+        for out, gross in ((vendor, 60000.0), (company, 60000.0)):
+            pay = self._payment(out["name"])
+            self.assertEqual((pay.status, flt(pay.amount)), ("CEO Pending", gross))
+            self.assertEqual(self._deductions(out["name"]), [])
+            self.assertEqual(self._issued(out["cheque"])[0], "Approval Pending")
+
+        frappe.set_user(CEO_AUTHORIZED_USER)
+        try:
+            with patch.object(bulk_actions, "_emit_approve_summary"):
+                res = bulk_actions.bulk_ceo_approve_payments(both, "approve")["data"]
+        finally:
+            frappe.set_user(U)
+        self.assertEqual((sorted(res["succeeded"]), res["failed"], res["tds_failed"]), (sorted(both), [], []))
+        for out, net, borne_by in ((vendor, 58800.0, payment_tds.BORNE_BY_VENDOR),
+                                   (company, 60000.0, payment_tds.BORNE_BY_COMPANY)):
+            pay = self._payment(out["name"])
+            self.assertEqual((pay.status, flt(pay.amount)), (RECON, net))
+            self.assertEqual(flt(pay.amount), self._line_amount(out["cheque"]))
+            self.assertEqual(self._deductions(out["name"]), [(1200.0, 2.0, borne_by)])
+            self.assertEqual(self._issued(out["cheque"])[0], "Issued")
+
     def test_a_wo_cheque_payment_already_in_flight_finishes_as_it_is(self):
         """One requested before the rule keeps saving and moving: CEO approval takes it on."""
         name = self.cheques.plant_payment(

@@ -16,6 +16,7 @@
  ["G1 / G3 / G5 / G8 / G9", "Fixes on the branch: G1 a cheque the bank paid before approval is approved by the import; G3 a cancelled cheque the bank pays warns of double payment; G5 the forecast failing says so with Retry; G8 a born-Approved cheque records exactly what it left off; G9 a whole-amount cheque must be exact."],
  ["Forecast", "The server's preview of the TDS a payment's approval will withhold, shown in Request Payment and on the WO page's waiting rows."],
  ["PO-term endpoint", "The server call the PO page's payment terms use to request a payment. It now refuses a Work Order cheque; no screen calls it for a Work Order."],
+ ["GST request", "Pay for GST on a GST Work Order: sent to the Accountant with no Mode of Payment, for everyone. The Accountant's Approve in Project Payment & Expense › GST Requests makes the GST payment, Online. Only the Administrator system account can raise a GST payment directly, and only through the server, not a screen."],
  ["Before / After", "Before is GitHub develop at e8a79f6bf. After is the branch feat/wo-cheque-payments (the commit walked is in the header). Both run on copies of the same backup."],
  ["Must / Should / Nit / Note", "How serious a pinned point is: must fix before merge, should fix, small polish, or just worth knowing."]
 ]

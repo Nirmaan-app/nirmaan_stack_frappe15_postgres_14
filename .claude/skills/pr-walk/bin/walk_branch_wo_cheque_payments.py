@@ -2,7 +2,13 @@
 Amendment D) on its env and on an env of develop, before vs after. The branch has no PR.
 
     python3 .claude/skills/pr-walk/bin/walk_branch_wo_cheque_payments.py <out dir> --after <env> --before <env> \
-        [--password <pw>] [--sides before after]
+        [--password <pw>] [--sides before after] [--only c16] [--dry] [--recheck]
+    python3 .claude/skills/pr-walk/bin/walk_branch_wo_cheque_payments.py <merged dir> --after <env> --before <env> \
+        --merge <first walk dir> <c16 walk dir>
+
+`--only c16` walks claim 16 alone (the Administrator system account's, a Procurement Executive's and the
+Accountant's GST screens, and a rolled-back DB script of the server's direct GST cheque). `--merge` puts that run's
+c16 into a copy of a full run, keeping the full run's step numbers.
 
 Run it from the checkout root with both envs served (`devenv.sh serve <env>`), with plain `python3` where Playwright
 sits in the user's site-packages. The users are read at run time with the verify skill's `free_users.py`: the first
@@ -29,6 +35,7 @@ import json
 import os
 import random
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -49,6 +56,7 @@ DEVENV = str(ROOT / "scripts/devenv/devenv.sh")
 FORECAST = "**/api/method/nirmaan_stack.api.payments.tds_forecast.forecast_work_order_tds*"
 PHOTO_READ = "**/api/method/nirmaan_stack.api.payment_autofill.extract_payment_fields*"
 PE, ADMIN, ACC = "Procurement Executive", "Admin", "Accountant"
+SYS = "Administrator"   # the system account: the one user the server lets raise a GST payment directly
 PROFILES = {PE: "Nirmaan Procurement Executive Profile", ADMIN: "Nirmaan Admin Profile",
             ACC: "Nirmaan Accountant Profile"}
 AMOUNT = 30_000
@@ -63,6 +71,10 @@ ap.add_argument("--dry", action="store_true", help="pick the records and print t
 ap.add_argument("--recheck", action="store_true",
                 help="re-read the DB checks of an earlier run in <out dir> (its walk.json and state.json): c10 by "
                      "cheque number and the before side's PO-term endpoint on a term still Created; no screen")
+ap.add_argument("--only", choices=["c16"], help="walk this one claim alone into <out dir>")
+ap.add_argument("--merge", nargs=2, metavar=("FIRST_WALK", "C16_WALK"),
+                help="no screen: copy FIRST_WALK into <out dir> and put C16_WALK's c16 in it (its steps numbered on "
+                     "after FIRST_WALK's last); FIRST_WALK is only read")
 a = ap.parse_args()
 ENVS = {"after": a.after, "before": a.before}
 out = Path(a.out).expanduser()
@@ -119,7 +131,10 @@ w.change("c14", "14 · PO payments unchanged",
 w.change("c15", "15 · Online Work Order payments unchanged",
          "The same TDS line in the dialog, the approval-day rate, and Company Bears TDS still offered.")
 w.change("c16", "16 · A GST payment by cheque: the whole amount, no TDS",
-         "A GST payment on a GST Work Order is not taxed, so its cheque is the whole amount.")
+         "A GST payment is never taxed, so a GST cheque is the whole amount, exactly. No screen makes one, before or "
+         "after: Pay for GST sends a GST request to the Accountant with no Mode of Payment, for everyone, the "
+         "Administrator system account included, and the Accountant's Approve makes an Online GST payment. Only the "
+         "server lets the Administrator account raise a GST payment directly, by cheque (a rolled-back DB script).")
 w.change("c17", "17 · Bulk approve of a Work Order cheque",
          "Bulk approve takes its TDS from the cheque and moves it on.")
 
@@ -1363,6 +1378,266 @@ def gst_check(side: str) -> None:
             "whole amount", json.dumps(res), "forecast" in answer and answer["forecast"] is None)
 
 
+# ---------------------------------------------------------------- c16 alone (--only c16)
+
+# A GST-on Work Order the Procurement Executive sees, with GST left to pay, no GST request waiting, a Payee, and a
+# vendor with a TDS rate (so "no TDS" differs from a base payment). gst is stored as the text "true".
+GST_PICK = r'''
+import json, sys
+import frappe
+from nirmaan_stack.api.payments.payment_summary import get_payment_summary
+from nirmaan_stack.api.payees.vendor_payee import get_vendor_account
+from nirmaan_stack.services import payment_tds
+pe, acc, need = sys.argv[1], sys.argv[2], float(sys.argv[3])
+frappe.set_user(pe)
+mine = frappe.get_list("Service Requests", filters={"status": "Approved", "gst": "true"}, pluck="name",
+                       order_by="name asc", limit_page_length=0)
+frappe.set_user(acc)
+theirs = set(frappe.get_list("Service Requests", filters={"name": ["in", mine or [""]]}, pluck="name",
+                             limit_page_length=0))
+frappe.set_user("Administrator")
+for name in mine:
+    wo = frappe.db.get_value("Service Requests", name, ["vendor", "project"], as_dict=True)
+    if name not in theirs or frappe.db.get_value("Projects", wo.project, "status") == "CEO Hold":
+        continue
+    if frappe.db.count("GST Payment Request", {"work_order": name, "status": "Pending"}):
+        continue
+    rate = payment_tds.vendor_rate(wo.vendor)
+    try:
+        if not rate or not (get_vendor_account(wo.vendor) or {}).get("payee"):
+            continue
+        limit = get_payment_summary("Service Requests", name).get("limit") or {}
+    except Exception:
+        continue
+    left = ((limit.get("caps") or {}).get("gst") or {}).get("cap", 0)
+    if limit.get("gst_on") and left >= need:
+        print(json.dumps({"wo": name, "vendor": wo.vendor, "rate": rate, "gst_left": left}))
+        break
+else:
+    print(json.dumps({}))
+'''
+
+# The server's one direct GST path: the Administrator account raises a GST payment by cheque. A cheque ₹1 short,
+# then the whole GST left. Rolled back each time (frappe.db.commit is a no-op here): the env's DB keeps nothing. The
+# made-up cheque photo is a File, as the server needs one; a rollback drops only its row, so any bytes the env's file
+# storage wrote would stay (none were left in the envs' private/files on the first runs).
+GST_DIRECT = r'''
+import json, sys
+import frappe
+from frappe.utils import nowdate
+from nirmaan_stack.api.payments.project_payments import create_payment_request_for_service
+frappe.db.commit = lambda *a, **k: None
+wo, amount = sys.argv[1], float(sys.argv[2])
+frappe.set_user("Administrator")
+def attempt(cheque):
+    no = "9" + frappe.generate_hash(length=8).translate(str.maketrans("abcdef", "123456"))[:8]
+    f = frappe.get_doc({"doctype": "File", "file_name": f"walk-made-up-cheque-{no}.png", "is_private": 1,
+                        "content": b"\x89PNG\r\n\x1a\n" + no.encode()}).insert(ignore_permissions=True)
+    try:
+        res = json.loads(create_payment_request_for_service(json.dumps({
+            "doctype": "Service Requests", "docname": wo, "amount": amount, "is_gst_payment": 1,
+            "mode_of_payment": "Cheque", "bank": "ICICI Bank", "cheque_no": no, "cheque_date": nowdate(),
+            "cheque_amount": cheque, "cheque_attachment": f.file_url})))
+    except Exception as e:
+        frappe.db.rollback()
+        return {"refused": True, "message": str(e)[:300]}
+    p = frappe.db.get_value("Project Payments", res["name"], ["name", "status", "amount", "is_gst_payment",
+                                                              "mode_of_payment", "cheque"], as_dict=True)
+    c = frappe.db.get_value("Cheques", p.cheque, ["status", "cheque_no"], as_dict=True) if p.cheque else {}
+    lines = frappe.get_all("Cheque Line", filters={"parent": p.cheque}, fields=["payment_name", "amount"]) if p.cheque else []
+    out = {"refused": False, "payment": p, "cheque": c, "lines": lines,
+           "tds_rows": frappe.db.count("Payment TDS Deduction", {"project_payment": p.name})}
+    frappe.db.rollback()
+    return out
+print(json.dumps({"short": attempt(amount - 1), "whole": attempt(amount)}, default=str))
+'''
+
+GST_STATE = r'''
+import json, sys
+import frappe
+wo = sys.argv[1]
+req = frappe.get_all("GST Payment Request", filters={"work_order": wo}, order_by="creation desc", limit=1,
+                     fields=["name", "status", "amount", "owner", "project_payment"])
+req = req[0] if req else {}
+pay = {}
+if req.get("project_payment"):
+    pay = frappe.db.get_value("Project Payments", req["project_payment"], ["name", "status", "amount",
+                              "is_gst_payment", "mode_of_payment", "cheque"], as_dict=True)
+    pay["tds_rows"] = frappe.db.count("Payment TDS Deduction", {"project_payment": pay["name"]})
+print(json.dumps({"request": req, "payment": pay}, default=str))
+'''
+
+GST_ASK = 1000   # the Procurement Executive's GST request: small, so the Work Order keeps GST left for a rerun
+
+
+def gst_pick(side: str) -> None:
+    st = state[side]
+    task = ENVS[side]
+    st["users"] = u = users(task)
+    r = py(task, f"gst-pick-{side}", GST_PICK, u[PE], u[ACC], str(GST_ASK * 2))
+    if not r:
+        raise RuntimeError(f"{side}: no GST Work Order with GST left that the Procurement Executive and the "
+                           "Accountant see")
+    st["slots"] = {"GST": r}
+    (out / f"slots-{side}.json").write_text(json.dumps(st["slots"], indent=1, default=str))
+    print(side, r)
+
+
+def gst_dialog(page, side, role, user, wo, why):
+    """Work Orders › the WO › Request Payment › Pay for GST: the open dialog."""
+    open_wo(page, "c16", side, role, user, wo, why)
+    dlg = request_dialog(page, "c16", side, role, user, wo, f"{wo}: Request Payment.")
+    wstep(page, "c16", side, role, user, "Pay for: choose GST.", click=dlg.get_by_text("GST", exact=True).first)
+    settle(page)
+    return dlg
+
+
+def no_mode(dlg) -> bool:
+    return dlg.get_by_text("Mode of Payment").count() == 0 and dlg.locator("#pay-mode-cheque").count() == 0
+
+
+def gst_admin(side: str) -> None:
+    """The Administrator system account: Pay for GST › Full Amount (the whole GST left) shows no Mode of Payment; Cancel."""
+    r = state[side]["slots"]["GST"]
+    wo = r["wo"]
+    subprocess.run([DEVENV, "run", ENVS[side], "set-admin-password", a.password], check=True, capture_output=True)
+    with session(ENVS[side], SYS, a.password) as (page, _):
+        tall(page)
+        dlg = gst_dialog(page, side, SYS, SYS, wo, f" (GST on, {rs(r['gst_left'])} GST left; vendor rate "
+                         f"{pct(r['rate'])}%)")
+        full = dlg.get_by_text("Full Amount (GST)", exact=True)
+        wstep(page, "c16", side, SYS, SYS, f"Full Amount (GST): the whole GST left, {rs(r['gst_left'])}.", click=full)
+        settle(page)
+        send = dlg.get_by_role("button", name="Send to Accountant")
+        shown = no_mode(dlg)
+        w.check("c16", SYS, f"{side}: the Administrator's Pay for GST offers no Cheque (no Mode of Payment) and its "
+                "button is Send to Accountant", f"no Mode of Payment: {shown}; Send to Accountant: {send.count() > 0}",
+                shown and send.count() > 0, kind="info")
+        wstep(page, "c16", side, SYS, SYS, f"{'Before' if side == 'before' else 'After'}: GST chosen as the "
+              "Administrator system account: \"Goes to the Accountant first\", no Mode of Payment, no Cheque. The "
+              "dialog sends every GST payment to the Accountant, this account's too, so no screen makes a GST cheque.",
+              pins=[pin(dlg.get_by_text(re.compile(r"^Goes to the Accountant first")), "no Mode of Payment: no "
+                        "Cheque, Online once approved", "info"),
+                    pin(send, "Send to Accountant", "info")])
+        dlg.get_by_role("button", name="Cancel").click()
+
+
+def gst_server(side: str) -> None:
+    """The server's direct GST path as the Administrator account (rolled back): the checks c16 claims."""
+    r = state[side]["slots"]["GST"]
+    left = r["gst_left"]
+    res = py(ENVS[side], f"gst-direct-{side}", GST_DIRECT, r["wo"], str(left))
+    short, whole = res["short"], res["whole"]
+    if side == "before":
+        w.check("c16", SYS, "before, DB script (rolled back): develop refuses any Work Order cheque, GST or not",
+                json.dumps(res)[:400], short.get("refused") and whole.get("refused"), kind="info")
+        return
+    w.check("c16", SYS, f"DB script (rolled back), Administrator: a GST cheque ₹1 short ({rs(left - 1)} on "
+            f"{rs(left)}) is refused, the whole amount exactly", json.dumps(short)[:300],
+            bool(short.get("refused")) and "the whole amount requested" in short.get("message", ""))
+    p, c = whole.get("payment") or {}, whole.get("cheque") or {}
+    lines = whole.get("lines") or []
+    w.check("c16", SYS, f"DB script (rolled back), Administrator: the GST cheque payment is the whole {rs(left)}, "
+            "is_gst_payment 1, no Payment TDS Deduction row (vendor rate " + pct(r["rate"]) + "%)",
+            json.dumps({k: whole.get(k) for k in ("refused", "payment", "tds_rows")}, default=str)[:300],
+            not whole.get("refused") and p.get("amount") == left and p.get("is_gst_payment") == 1
+            and whole.get("tds_rows") == 0)
+    w.check("c16", SYS, "DB script (rolled back): the cheque line is the payment, the cheque Issued, the payment "
+            "born Approved and moved to Reconciliation Pending (the Administrator holds every approval)",
+            json.dumps({"lines": lines, "cheque": c, "status": p.get("status")}, default=str)[:300],
+            len(lines) == 1 and lines[0].get("payment_name") == p.get("name") and lines[0].get("amount") == left
+            and c.get("status") == "Issued" and p.get("status") == "Reconciliation Pending")
+
+
+def gst_pe(side: str) -> None:
+    """Context: a Procurement Executive's GST payment is a request to the Accountant, with no Mode of Payment."""
+    st = state[side]
+    r = st["slots"]["GST"]
+    u = st["users"][PE]
+    with session(ENVS[side], u, a.password) as (page, _):
+        tall(page)
+        dlg = gst_dialog(page, side, PE, u, r["wo"], " (context: why no person makes a GST cheque)")
+        type_amount(page, dlg, GST_ASK)
+        send = dlg.get_by_role("button", name="Send to Accountant")
+        shown = no_mode(dlg)
+        w.check("c16", PE, f"{side}: the Procurement Executive's GST payment has no Mode of Payment and is sent to "
+                "the Accountant", f"no Mode of Payment: {shown}", shown, kind="info")
+        wstep(page, "c16", side, PE, u, f"GST, {rs(GST_ASK)}: no Mode of Payment. Send to Accountant.", click=send,
+              pins=[pin(dlg.get_by_text(re.compile(r"^Goes to the Accountant first")), "a GST request, no mode",
+                        "info")])
+        dlg.wait_for(state="hidden", timeout=30_000)
+        settle(page)
+    got = py(ENVS[side], "gst-state", GST_STATE, r["wo"])["request"]
+    st["gst_request"] = got.get("name")
+    w.check("c16", PE, f"{side}, DB: a Pending GST Payment Request of {rs(GST_ASK)} by the Procurement Executive, "
+            "no payment yet", json.dumps(got, default=str),
+            got.get("status") == "Pending" and got.get("amount") == GST_ASK and got.get("owner") == u
+            and not got.get("project_payment"), kind="info")
+
+
+def gst_acc(side: str) -> None:
+    """Context: the Accountant's Approve in GST Requests makes the GST payment, Online."""
+    st = state[side]
+    r = st["slots"]["GST"]
+    u = st["users"][ACC]
+    gpr = st["gst_request"]
+    with session(ENVS[side], u, a.password) as (page, _):
+        tall(page)
+        sidebar(page, "Project Payment & Expense")
+        settle(page, 2000)
+        wstep(page, "c16", side, ACC, u, "Project Payment & Expense: open GST Requests.",
+              click=page.get_by_role("button", name=re.compile(r"^GST Requests")).first)
+        settle(page, 2500)
+        approve = page.get_by_role("button", name=f"Approve {gpr}")
+        approve.wait_for(timeout=30_000)
+        wstep(page, "c16", side, ACC, u, f"GST Requests › Pending: {gpr} on {r['wo']}, {rs(GST_ASK)}. Approve.",
+              click=approve)
+        dlg = page.get_by_role("alertdialog")
+        dlg.wait_for()
+        settle(page)
+        wstep(page, "c16", side, ACC, u, "Approve GST payment: the amount asked, no mode to choose. Approve.",
+              click=dlg.get_by_role("button", name=re.compile(r"^Approve ₹")))
+        dlg.wait_for(state="hidden", timeout=30_000)
+        settle(page)
+    got = py(ENVS[side], "gst-state", GST_STATE, r["wo"])
+    q, p = got["request"], got["payment"]
+    w.check("c16", ACC, f"{side}, DB: the approval made an Approved GST payment of {rs(GST_ASK)}, Online (no cheque), "
+            "no Payment TDS Deduction row", json.dumps(got, default=str)[:400],
+            q.get("status") == "Approved" and p.get("amount") == GST_ASK and p.get("is_gst_payment") == 1
+            and (p.get("mode_of_payment") or "Online") == "Online" and not p.get("cheque") and p.get("tds_rows") == 0,
+            kind="info")
+
+
+C16_PLAN = [(("c16",), gst_pick), (("c16",), gst_admin), (("c16",), gst_server), (("c16",), gst_pe),
+            (("c16",), gst_acc)]
+# Shown in the claim's card in the page's claim row, which is 200 px wide on a phone: kept short so the row stays
+# low. The detail is in the claim, its steps and its checks.
+C16_NOT_WALKED = ("No screen makes a GST cheque, before or after: every GST payment, the Administrator's too, goes to "
+                  "the Accountant and is paid Online. The server's own path meets the claim (DB checks).")
+
+
+def merge(first: Path, c16: Path) -> None:
+    """The first run's walk with c16 put in from the c16 run. Every step and pin of the first run keeps its number;
+    the c16 run's steps are numbered on after the first run's last. Its c16 checks are added to the first run's. The
+    first run's own c16 steps and checks stay: dropping them would renumber every later step."""
+    if out.resolve() in (first.resolve(), c16.resolve()):
+        raise SystemExit("--merge writes into <out dir>, which must be a new folder, not FIRST_WALK or C16_WALK")
+    base, extra = json.loads((first / "walk.json").read_text()), json.loads((c16 / "walk.json").read_text())
+    shutil.copytree(first / "shots", out / "shots", dirs_exist_ok=True)
+    n = len(base["steps"])
+    for k, s_ in enumerate(x for x in extra["steps"] if x["change"] == "c16"):
+        sid = f"s{n + k + 1:02d}"
+        shutil.copyfile(c16 / s_["shot"], out / "shots" / f"{sid}.jpg")
+        base["steps"].append(dict(s_, id=sid, shot=f"shots/{sid}.jpg"))
+    base["checks"] += [k for k in extra["checks"] if k["change"] == "c16"]
+    mine = next(c for c in extra["changes"] if c["id"] == "c16")
+    base["changes"] = [mine if c["id"] == "c16" else c for c in base["changes"]]
+    base["data_note"] += (f"; c16 walked {extra['walked_at']} on envs {extra['envs']['after']} (after) and "
+                          f"{extra['envs']['before']} (before), {extra['data_note']}")
+    (out / "walk.json").write_text(json.dumps(base, indent=1))
+    print(out / "walk.json", len(base["steps"]), "steps")
+
+
 def restore(side: str) -> None:
     for vendor, rate in state[side].get("rates", {}).items():
         py(ENVS[side], "restore-rate", SET_RATE, vendor, str(rate))
@@ -1426,15 +1701,21 @@ PLAN = {
               (("c4", "c5", "c6", "c7", "c8", "c11", "c13", "c15", "c17"), admin_after),
               (("c4", "c10", "c11"), acc_after), (("c14",), po_part), (("c16",), gst_check)],
 }
+if a.merge:
+    merge(*(Path(p).expanduser() for p in a.merge))
+    sys.exit(0)
+if a.only:
+    w.data["changes"] = [c for c in w.data["changes"] if c["id"] == a.only]
+    PLAN = {"before": C16_PLAN, "after": C16_PLAN}
 for side in ("before", "after"):
     if side not in a.sides or a.recheck:
         continue
     if a.dry:
-        pick(side)
+        gst_pick(side) if a.only else pick(side)
         continue
     for cids, fn in PLAN[side]:
         if not guarded(cids, fn, side):
-            if fn in (pick, pe_after, pe_before):
+            if fn in (pick, pe_after, pe_before, gst_pick, gst_pe):
                 break
     try:
         restore(side)
@@ -1447,16 +1728,17 @@ if a.dry:
 if a.recheck:
     recheck()
 NOT_WALKED = {
-    "c16": "A GST payment is sent to the Accountant as a GST request with no Mode of Payment (step shows it); only "
+    "c16": C16_NOT_WALKED if a.only else (
+           "A GST payment is sent to the Accountant as a GST request with no Mode of Payment (step shows it); only "
            "the Administrator system account raises a GST payment directly, so no screen makes a GST cheque. DB: the "
            "server's forecast for a GST cheque is no TDS; pinned by api/payments/test_cheque_request."
-           "test_a_wo_gst_payment_cheque_is_written_for_the_whole_amount_untaxed.",
+           "test_a_wo_gst_payment_cheque_is_written_for_the_whole_amount_untaxed."),
 }
-if "D" not in state["after"].get("slots", {}):
+if not a.only and "D" not in state["after"].get("slots", {}):
     NOT_WALKED["c8"] = ("No Work Order the Procurement Executive sees has a vendor with no rate and room for a request "
                         "of ₹15,000 or more (below that it is auto-approved at once). Pinned by "
                         "api/payments/test_cheque_request (rate added later).")
-if "M" not in state["after"].get("slots", {}):
+if not a.only and "M" not in state["after"].get("slots", {}):
     NOT_WALKED["c6"] = "No Misc / Transport-only Work Order with room was found."
 for c in w.data["changes"]:
     if c["status"] == "failed" and " walk stopped in " in c["reason"]:
