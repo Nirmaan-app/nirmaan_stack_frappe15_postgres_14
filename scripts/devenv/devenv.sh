@@ -29,7 +29,17 @@
 #                                     hooks.py differ from what the env's last migrate saw (each migrate records them
 #                                     in benches/<task>/.migrated-schema; an env with no record migrates once), and
 #                                     prints that it did, or that none was needed. --no-migrate skips this and runs on
-#                                     the DB as it is
+#                                     the DB as it is.
+#                                     One test or script per env at a time: each holds benches/<task>/.run.lock (its
+#                                     owner file says pid, what, since) while it runs. A second is refused at once
+#                                     with exit 75, naming the holder; so is one while a run of the env still goes on
+#                                     inside the container. A lock whose holder is gone is taken over, and said so.
+#                                     --detach starts the run in the background (it outlives the caller), prints its
+#                                     log benches/<task>/logs/test-<UTC>.log and returns; at its end the run writes its
+#                                     exit code to the .exit beside the log
+#   ./devenv.sh test-wait [task] [--timeout <s>]  wait for the newest detached run, up to <s> (default 540, inside one
+#                                     tool call's limit). Ended: its last 60 lines and verdict, and its own exit code.
+#                                     Still running: modules done and time so far, exit 75; call it again. None: exit 2
 #   ./devenv.sh affected <base-ref>   print those affected modules, one per line, without running them
 #   ./devenv.sh run [task] <args>     any frappe command on the task site, e.g. migrate, console,
 #                                     set-admin-password <pw>, set-password <email> <pw>
@@ -37,7 +47,7 @@
 #                                     benches/<task>/tmp/, run under `python -I` (no stray /tmp module can shadow the
 #                                     stdlib) with the task's code first; sys.argv = [file, args...]. Do not call
 #                                     frappe.init/connect. Nothing is committed unless the file calls frappe.db.commit(),
-#                                     and a commit lands in the task DB only.
+#                                     and a commit lands in the task DB only. Holds the run lock, as test does.
 #   ./devenv.sh serve [task] [--wait] serve the env for a browser walk: takes a free walk lane (backend + vite port
 #                                     pair; one lane per published vite port 8081-8083), starts both in the background,
 #                                     prints the URL http://t-<task>.localhost:<vite>/ (its own host, so its own login
@@ -50,20 +60,24 @@
 #   ./devenv.sh reset [task]          re-clone the task DB from the template, then migrate
 #   ./devenv.sh destroy [task] [--shared]  drop DB + role + redis keys, remove bench dir; removes the worktree
 #                                     only if `create` made it (an `up` worktree is left alone). reset and destroy
-#                                     refuse a task name with no env; destroy refuses dev/master/lab without --shared
+#                                     refuse a task name with no env, and an env whose run lock is held (exit 75);
+#                                     destroy refuses dev/master/lab without --shared
 #   ./devenv.sh list                  show task benches, which one is serving, their DBs and Postgres disk free
 #   ./devenv.sh gc [--yes]            find envs whose worktree is gone and DBs with no bench; --yes removes them
 #   ./devenv.sh prune [--yes] [--quiet]  every env and worktree of this machine, one line each: PRUNE when a ref
 #                                     already holds its work (landed.sh: master, upstream/ or origin/ develop and main)
 #                                     and nothing holds it, else KEEP with the holds: shared (dev, master, lab, the
-#                                     main worktree), here (your cwd), missing, no-worktree, locked, serving, agent
+#                                     main worktree), here (your cwd), missing, no-worktree, locked, serving, running
+#                                     (a test or script holds its run lock), agent
 #                                     (a process works in it), new (its worktree is under a day old and has no
 #                                     commit of its own), bench-files (files destroy would not remove),
 #                                     tracked-changes, untracked, status-failed (git status failed). It stops when
 #                                     it cannot list the processes. --yes destroys each PRUNE env and removes each PRUNE
 #                                     worktree (git worktree remove, never forced); branches stay. --quiet, for the
 #                                     post-merge hook: only the PRUNE lines (nothing when there are none), and landed by
-#                                     ancestry only, which is fast
+#                                     ancestry only, which is fast. Each row shows what --yes would free: its folders
+#                                     (bench, and a worktree outside it) + db <its DB> ("db ?" when docker cannot
+#                                     tell; "-" for a shared or missing row), and "to prune" sums the PRUNE rows
 #
 # [task] may be left out when you run the command from inside the task's worktree.
 #
@@ -501,7 +515,11 @@ PY
       VERBOSE=(); [ -n "$SKIPS" ] && VERBOSE=(--verbose)
       LOG="$B/logs/last-test.log"; : > "$LOG"; FAILED_MODS=()
       if [ ${#MODS[@]} -eq 0 ]; then MODS=(""); fi
+      # The progress lines test-wait counts.
+      [ ${#MODS[@]} -gt 1 ] && echo "devenv: running ${#MODS[@]} modules"
+      i=0
       for m in "${MODS[@]}"; do
+        i=$((i + 1))
         one="$B/logs/last-test-one.log"
         # `|| true`: a module that fails to import exits non-zero; judge it by its log and run the rest.
         args=(${VERBOSE[@]+"${VERBOSE[@]}"} run-tests ${REST[@]+"${REST[@]}"}); [ -n "$m" ] && args+=(--module "$m")
@@ -510,7 +528,8 @@ PY
           grep -E "skipped '|^(FAIL|ERROR):|^Ran |^OK|^FAILED" "$one" || true
         else frappe_cmd "${args[@]}" 2>&1 | tee "$one" || true; fi
         cat "$one" >> "$LOG"
-        grep -qE '^OK( |$)' "$one" && ! grep -qE '^FAILED' "$one" || FAILED_MODS+=("${m:-<all>}")
+        if grep -qE '^OK( |$)' "$one" && ! grep -qE '^FAILED' "$one"; then v=PASS; else v=FAIL; FAILED_MODS+=("${m:-<all>}"); fi
+        [ ${#MODS[@]} -gt 1 ] && echo "devenv: module $i/${#MODS[@]} $v: ${m:-<all>}"
       done
       # The verdict is always the last line, so `| tail -1` answers "did it pass?" whatever the tests printed.
       [ ${#MODS[@]} -gt 1 ] && echo "devenv: ran ${#MODS[@]} modules: ${MODS[*]}"
@@ -662,6 +681,11 @@ PY
       ;;
     dbs)   # task DBs, one per line
       psql -Atc "select datname from pg_database where datname like 't\_%'" ;;
+    db-sizes)   # "<task DB> <bytes>", one per line
+      psql -Atc "select datname || ' ' || pg_database_size(datname) from pg_database where datname like 't\_%'" ;;
+    busy)   # pids of a test or script of this env still running in the container, whatever devenv.sh copy started it
+      check_task "$1"
+      pgrep -f -- "devenv\.sh _in (test|script) $TASK( |\$)|-I - $B $SITE( |\$)" | tr '\n' ' ' || true ;;
     template-age)
       psql -Atc "select coalesce(shobj_description(oid, 'pg_database'), 'build date unknown') from pg_database where datname = '$TPL_DB'" ;;
     *) die "unknown internal command $CMD" ;;
@@ -671,6 +695,135 @@ fi
 
 # ---------------------------------------------------------------- on the host
 in_container && die "run this on the host, not inside the container"
+
+# The run lock. Two runs on one env DB fail each other (lock timeouts, rows one deletes under the other), so a test or
+# script holds benches/<task>/.run.lock (mkdir is atomic) while it runs. Its file "owner" says "<pid> <what> <since>".
+# A second one is refused at once with exit 75 (EX_TEMPFAIL: try again later), naming the holder.
+BUSY=75
+RUN_LOCK="" RUN_EXIT="${DEVENV_RUN_EXIT:-}"   # DEVENV_RUN_EXIT: set by test --detach for the run it starts
+unset DEVENV_RUN_EXIT
+on_exit() {   # $1 = exit status: release the run lock this process holds; a detached run records its status
+  if [ -n "$RUN_LOCK" ] && [ "$(cut -d' ' -f1 "$RUN_LOCK/owner" 2>/dev/null)" = "$$" ]; then
+    rm -f "$RUN_LOCK/owner"; rmdir "$RUN_LOCK" 2>/dev/null || true
+  fi
+  [ -z "$RUN_EXIT" ] || { echo "$1" > "$RUN_EXIT.tmp" && mv "$RUN_EXIT.tmp" "$RUN_EXIT"; }
+}
+trap 'on_exit $?' EXIT
+# A pid is a holder only while it still runs devenv.sh: after a crash or a reboot the pid may name another process.
+is_devenv() { case "$(ps -p "$1" -o command= 2>/dev/null)" in *devenv*) return 0 ;; *) return 1 ;; esac; }
+run_holder() {   # $1 = a bench folder: print "<pid> <what> <since>" of the live holder of its run lock, else return 1
+  local pid="" what="" since=""
+  [ -f "$1/.run.lock/owner" ] || return 1
+  read -r pid what since <"$1/.run.lock/owner" || true
+  [ -n "$pid" ] && is_devenv "$pid" || return 1
+  echo "$pid $what $since"
+}
+busy() {   # $1 = "<pid> <what> <since>"
+  set -- $1
+  echo "ERROR: env $TASK is busy: pid $1 has run '$2' on it since $3 (benches/$TASK/.run.lock). Two runs on one DB fail" \
+    "each other. Wait for it (a detached run: devenv.sh test-wait $TASK), or stop pid $1." >&2
+  exit $BUSY
+}
+drop_run_lock() { rm -f "$1/.run.lock/owner"; rmdir "$1/.run.lock/takeover" "$1/.run.lock" 2>/dev/null || true; }
+run_lock() {   # $1 = what: hold $B/.run.lock until this process exits, else exit 75 naming the holder
+  local lock="$B/.run.lock" held n=0 inner
+  until mkdir "$lock" 2>/dev/null; do
+    if held="$(run_holder "$B")"; then busy "$held"; fi
+    n=$((n + 1)); [ $n -le 600 ] || die "could not take $lock"
+    # Its taker writes owner right after its mkdir, and a holder that ends removes owner just before its rmdir.
+    if [ ! -s "$lock/owner" ] && [ $n -le 20 ]; then sleep 0.1; continue; fi
+    # Stale: its holder died without releasing it (kill -9, a reboot). Takers race for takeover/, and the winner asks
+    # again whether a live holder has the lock, so two takers never both win.
+    if mkdir "$lock/takeover" 2>/dev/null; then
+      if held="$(run_holder "$B")"; then rmdir "$lock/takeover"; busy "$held"; fi
+      echo "  run lock: took over from '$(cat "$lock/owner" 2>/dev/null || echo 'no owner')', which no longer runs"
+      break
+    fi
+    # A taker killed inside its takeover leaves takeover/; nothing holds it longer than a second.
+    [ -z "$(find "$lock/takeover" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$lock/takeover" 2>/dev/null || true
+    sleep 0.1
+  done
+  printf '%s %s %s\n' "$$" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$lock/owner"
+  rmdir "$lock/takeover" 2>/dev/null || true
+  RUN_LOCK="$lock"
+  # A trapped signal waits for the running docker exec to end, so the lock stays held while its run goes on.
+  trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
+  # A run an older devenv.sh copy started, or one whose host side was killed, still writes to the DB.
+  inner="$(inside busy "$TASK" </dev/null 2>/dev/null || true)"
+  [ -z "${inner// /}" ] || { echo "ERROR: env $TASK is busy: a test or script of it still runs inside the container" \
+    "(pid ${inner% }). Wait for it, or stop it: docker exec $CONTAINER kill ${inner% }" >&2; exit $BUSY; }
+  echo "  run lock: held by pid $$ ($1; benches/$TASK/.run.lock)"
+}
+
+# test --detach: the same run in its own session (it outlives the caller's shell and process group), its output in
+# benches/<task>/logs/test-<UTC>.log and, once it ends, its exit status in the .exit beside it. Returns once the run
+# holds the run lock, or has already ended.
+detach_test() {   # $@ = the test arguments, without --detach
+  local held started stem pid n=0 rc
+  if held="$(run_holder "$B")"; then busy "$held"; fi
+  mkdir -p "$B/logs"
+  started="$(python3 -I - "$B/logs/test-$(date -u +%Y%m%dT%H%M%SZ)" "$SELF_DIR/devenv.sh" "$TASK" "$@" <<'PY'
+import os, subprocess, sys
+stem, script, *args = sys.argv[1:]
+n = 1
+while True:   # two runs started in one second get their own files; the second is refused by the lock
+    try:
+        log = open(stem + ".log", "xb"); break
+    except FileExistsError:
+        n += 1; stem = f"{sys.argv[1]}-{n}"
+p = subprocess.Popen(["bash", script, "test", *args], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                     start_new_session=True, env=dict(os.environ, DEVENV_RUN_EXIT=stem + ".exit"))
+print(p.pid, stem)
+PY
+)"
+  read -r pid stem <<<"$started"
+  echo "$pid $(date +%s)" > "$stem.pid"
+  local state="holding the run lock of $TASK"
+  until grep -q "^  run lock: held by pid $pid " "$stem.log" 2>/dev/null || [ -f "$stem.exit" ]; do
+    n=$((n + 1)); [ $n -le 300 ] || { state="not yet holding the run lock after 60 s"; break; }
+    sleep 0.2
+  done
+  if [ -f "$stem.exit" ] && ! grep -q "^  run lock: held by pid $pid " "$stem.log"; then
+    rc="$(cat "$stem.exit")"; cat "$stem.log"; exit "$rc"   # refused or failed before it held the lock
+  fi
+  echo "$stem" > "$B/logs/test-last"
+  echo "devenv: test run started in the background as pid $pid, $state"
+  echo "  log : $stem.log"
+  echo "  wait: devenv.sh test-wait $TASK   (up to 9 min per call; exit 75 = still running, call it again)"
+}
+
+test_wait() {   # $1 = seconds: wait that long at most for the newest detached run (benches/<task>/logs/test-last)
+  local stem pid t_start rc waited=0 last now
+  stem="$(cat "$B/logs/test-last" 2>/dev/null)" && [ -f "$stem.log" ] \
+    || { echo "devenv: no detached test run of $TASK (start one: devenv.sh test $TASK <args> --detach)"; exit 2; }
+  read -r pid t_start < "$stem.pid"
+  while :; do
+    if [ -f "$stem.exit" ]; then
+      rc="$(cat "$stem.exit")"
+      echo "devenv: the detached run (pid $pid) ended with exit $rc. Its last 60 lines ($stem.log):"
+      tail -60 "$stem.log"
+      echo "== verdict"
+      grep -E '^devenv: (ran |PASS|FAIL|no backend)' "$stem.log" || echo "(no devenv verdict line: the run stopped before it; see the log)"
+      exit "$rc"
+    fi
+    if ! is_devenv "$pid"; then
+      [ -f "$stem.exit" ] && continue   # it wrote its status and ended between the two checks
+      tail -60 "$stem.log"
+      echo "devenv: the detached run (pid $pid) is gone and left no exit code: it was killed. Count it as failed."
+      exit 1
+    fi
+    [ "$waited" -lt "$1" ] || break
+    sleep 1; waited=$((waited + 1))
+  done
+  now=$(date +%s)
+  last="$(grep -E '^devenv: module [0-9]+/[0-9]+ ' "$stem.log" | tail -1 || true)"
+  echo "devenv: still running (pid $pid, $(( (now - t_start) / 60 ))m $(( (now - t_start) % 60 ))s so far):" \
+    "$( [ -n "$last" ] && echo "$last" | sed -E 's|^devenv: module ([0-9]+)/([0-9]+) .*|\1/\2 modules done|' || echo "no module done yet")"
+  [ -z "$last" ] || echo "  last: $last"
+  echo "  log : $stem.log"
+  echo "devenv: still running; call devenv.sh test-wait $TASK again"
+  exit $BUSY
+}
 
 reserve_slot() {   # claim the first unused web-port slot 2..5 for $B (0 = test-only) and print it
   local lock="$BENCHES/.slot.lock" used s n=0
@@ -738,7 +891,7 @@ pick_task() {   # task from the first argument, else from the worktree we are st
 # R_STATUS (git status --porcelain) and R_STATUS_RC (its exit status). PRUNE iff landed.sh finds a ref holding R_SHA
 # and no hold in PRUNE_HOLDS applies.
 # hold_<name> prints the hold, with a detail after a colon, when it applies to the row.
-PRUNE_HOLDS="shared here missing no-worktree locked serving agent new bench-files tracked-changes untracked status-failed"
+PRUNE_HOLDS="shared here missing no-worktree locked serving running agent new bench-files tracked-changes untracked status-failed"
 
 hold_shared() {
   local p; case "$R_TASK" in dev|master|lab) echo shared; return ;; esac
@@ -753,6 +906,10 @@ hold_missing() { [ -z "$R_GONE" ] || echo "missing:git-worktree-prune"; }
 hold_no_worktree() { [ -n "$R_WT$R_GONE" ] || echo no-worktree; }
 hold_locked() { [ -z "$R_LOCKED" ] || echo locked; }
 hold_serving() { [ -z "$R_BENCH" ] || [ ! -f "$R_BENCH/.serve" ] || echo serving; }
+hold_running() {   # a live test or script holds the env's run lock: "running:<pid>/<what>"
+  local h; [ -n "$R_BENCH" ] && h="$(run_holder "$R_BENCH")" || return 0
+  set -- $h; echo "running:$1/$2"
+}
 hold_agent() {
   local who
   who="$(printf '%s\n' "$PROCS" | awk -F'\t' -v a="$R_WT" -v b="$R_BENCH" \
@@ -777,7 +934,7 @@ hold_bench_files() {
   for f in "$R_BENCH"/* "$R_BENCH"/.[!.]* "$R_BENCH"/apps/* "$R_BENCH"/apps/.[!.]*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     case "${f#"$R_BENCH"/}" in
-      sites|logs|config|env|Procfile|.vite-cache|tmp|.migrated-schema|.migrated-schema.next|.slot|.serve|apps) ;;
+      sites|logs|config|env|Procfile|.vite-cache|tmp|.migrated-schema|.migrated-schema.next|.slot|.serve|.run.lock|apps) ;;
       apps/nirmaan_stack) ;;
       apps/*) [ -L "$f" ] || extra="$extra,${f#"$R_BENCH"/}" ;;
       *) extra="$extra,${f#"$R_BENCH"/}" ;;
@@ -797,6 +954,30 @@ hold_untracked() {
 hold_status_failed() { [ "$R_STATUS_RC" = 0 ] || echo status-failed; }
 
 phys() { (cd "$1" 2>/dev/null && pwd -P) || echo "$1"; }
+
+kb_human() { awk -v k="$1" 'BEGIN { if (k >= 1048576) printf "%.1fG", k / 1048576; else if (k >= 1024) printf "%.0fM", k / 1024; else printf "%dK", k }'; }
+# What --yes frees for the row: its bench folder (a create worktree lies inside it), a worktree outside it, and the
+# env's DB. Sets R_FILES_KB, R_DB_KB (empty: no DB; ?: docker could not tell) and R_SIZE, "-" for a shared or
+# missing row. The DB sizes come from one docker exec per prune, made only when a row with an env is printed.
+row_size() {
+  local p k
+  R_FILES_KB=0 R_DB_KB="" R_SIZE=-
+  case " $R_HOLDS " in *" shared "*|*" missing:"*) return 0 ;; esac
+  for p in "$R_BENCH" "$R_WT"; do
+    [ -n "$p" ] && [ -d "$p" ] || continue
+    if [ "$p" = "$R_WT" ] && [ -n "$R_BENCH" ]; then case "$R_WT/" in "$R_BENCH"/*) continue ;; esac; fi
+    k="$(du -sk "$p" 2>/dev/null | awk '{print $1}')"; R_FILES_KB=$((R_FILES_KB + ${k:-0}))
+  done
+  R_SIZE="$(kb_human "$R_FILES_KB")"
+  [ -n "$R_TASK" ] || return 0
+  [ -n "${DB_SIZES+x}" ] || DB_SIZES="$(inside db-sizes </dev/null 2>/dev/null)" || DB_SIZES="?"
+  if [ "$DB_SIZES" = "?" ]; then
+    R_DB_KB="?"
+  else
+    R_DB_KB="$(printf '%s\n' "$DB_SIZES" | awk -v d="t_${R_TASK//-/_}" '$1 == d {print int($2 / 1024)}')"
+  fi
+  [ -z "$R_DB_KB" ] || R_SIZE="$R_SIZE+db $([ "$R_DB_KB" = "?" ] && echo "?" || kb_human "$R_DB_KB")"
+}
 
 # "<pid>\t<command>\t<cwd>" per process this user can see, except this shell and its parents (the caller's own
 # shell is the `here` hold). Call it in $(...): it moves to /, so the listing's own processes match no row.
@@ -849,6 +1030,7 @@ prune_rows() {
 # then git worktree remove for a worktree still there. Never forced and never rm -rf, so a second run finds nothing.
 prune() {
   local yes="$1" quiet="$2" HP rows h d line rel prune_lines="" keep_lines="" todo="" n_env=0 n_wt=0 failed=0
+  local files_kb=0 db_kb=0 db_unknown="" total=""
   HP="$(phys "$HERE")"; CALLER="$(pwd -P)"
   SHARED_WTS="$(phys "$HERE/nirmaan_stack_variants/dev") $(phys "$HERE/nirmaan_stack_variants/master")"
   SHARED_WTS="$SHARED_WTS $(phys "$HERE/nirmaan_stack_variants/lab") $(phys "$(git -C "$MAIN_GIT" worktree list --porcelain | sed -n '1s/^worktree //p')")"
@@ -871,12 +1053,16 @@ prune() {
     fi
     rel="${R_WT:-$R_BENCH}"; rel="${rel#"$HP"/}"
     if [ -n "$R_LANDED" ] && [ -z "$R_HOLDS" ]; then
-      line="$(printf 'PRUNE  %-8s %-34s %-52s landed:%s' "$R_KIND" "$R_NAME" "$rel" "$R_LANDED")"
+      row_size
+      line="$(printf 'PRUNE  %-8s %-34s %-52s %-16s landed:%s' "$R_KIND" "$R_NAME" "$rel" "$R_SIZE" "$R_LANDED")"
       prune_lines="$prune_lines$line"$'\n'
       todo="$todo$R_TASK$US$R_WT"$'\n'
       if [ -n "$R_TASK" ]; then n_env=$((n_env + 1)); else n_wt=$((n_wt + 1)); fi
-    else
-      line="$(printf 'KEEP   %-8s %-34s %-52s landed:%-18s%s' "$R_KIND" "$R_NAME" "$rel" "${R_LANDED:--}" "$R_HOLDS")"
+      files_kb=$((files_kb + R_FILES_KB))
+      case "$R_DB_KB" in "") ;; "?") db_unknown=1 ;; *) db_kb=$((db_kb + R_DB_KB)) ;; esac
+    elif [ "$quiet" = 0 ]; then
+      row_size
+      line="$(printf 'KEEP   %-8s %-34s %-52s %-16s landed:%-18s%s' "$R_KIND" "$R_NAME" "$rel" "$R_SIZE" "${R_LANDED:--}" "$R_HOLDS")"
       keep_lines="$keep_lines$line"$'\n'
     fi
   done <<<"$rows"
@@ -884,7 +1070,11 @@ prune() {
   echo "== prune on $(hostname -s): envs and worktrees whose work has landed in a ref"
   printf '%s' "$prune_lines"
   [ "$quiet" = 1 ] || printf '%s' "$keep_lines"
-  echo "to prune: $n_env envs, $n_wt worktrees$([ "$yes" = 1 ] || [ -z "$prune_lines" ] || echo " (devenv.sh prune --yes removes them; branches stay)")"
+  if [ -n "$prune_lines" ]; then
+    if [ -n "$db_unknown" ]; then total=", $(kb_human "$((files_kb + db_kb))")+? (files $(kb_human "$files_kb"), DBs ?)"
+    else total=", $(kb_human "$((files_kb + db_kb))") (files $(kb_human "$files_kb"), DBs $(kb_human "$db_kb"))"; fi
+  fi
+  echo "to prune: $n_env envs, $n_wt worktrees$total$([ "$yes" = 1 ] || [ -z "$prune_lines" ] || echo " (devenv.sh prune --yes removes them; branches stay)")"
   [ "$yes" = 1 ] || return 0
   while IFS="$US" read -r t wt; do
     [ -n "$t$wt" ] || continue
@@ -962,7 +1152,11 @@ case "$CMD" in
     [ "$CMD" = reset ] && STRICT_TASK=1
     pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
     [ -d "$B/sites" ] || die "no env named $TASK"
+    if [ "$CMD" = reset ] && held="$(run_holder "$B")"; then busy "$held"; fi
     if [ "$CMD" = test ]; then
+      ARGS=(); DETACH=0
+      for a in "$@"; do [ "$a" = --detach ] && DETACH=1 || ARGS+=("$a"); done
+      if [ "$DETACH" = 1 ]; then detach_test ${ARGS[@]+"${ARGS[@]}"}; exit 0; fi
       # --affected <base>: expand here, on the host, where git works for every worktree.
       ARGS=(); AFFECTED=0; AFF_BASE=""
       while [ $# -gt 0 ]; do
@@ -982,6 +1176,7 @@ case "$CMD" in
         echo "devenv: no backend test module is affected; nothing to run"
         proof "$B/apps/nirmaan_stack" test 0 "{\"affected_base\": \"$AFF_BASE\", \"modules\": 0}"; exit 0
       fi
+      run_lock test
       rc=0; inside "$CMD" "$TASK" ${ARGS[@]+"${ARGS[@]}"} < /dev/null || rc=$?   # never swallow the caller's stdin
       proof "$B/apps/nirmaan_stack" test "$rc" "{\"affected_base\": \"${AFF_BASE:-}\"}"
       exit $rc
@@ -990,11 +1185,24 @@ case "$CMD" in
     else
       inside "$CMD" "$TASK" "$@"
     fi ;;
+  test-wait)
+    pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
+    [ -d "$B/sites" ] || die "no env named $TASK"
+    TIMEOUT=540
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --timeout) TIMEOUT="${2:-}"; shift; [ $# -eq 0 ] || shift ;;
+        *) die "usage: $0 test-wait [task] [--timeout <seconds>]" ;;
+      esac
+    done
+    [[ "$TIMEOUT" =~ ^[0-9]+$ ]] || die "--timeout takes whole seconds, e.g. --timeout 540"
+    test_wait "$TIMEOUT" ;;
   script)
     pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
     [ -d "$B/sites" ] || die "no env named $TASK"
     [ -f "${1:-}" ] || die "give a Python file, e.g. $0 script $TASK ./check.py"
     mkdir -p "$B/tmp"; F="$(basename "$1")"; cp "$1" "$B/tmp/$F"; shift
+    run_lock "script:$F"
     inside script "$TASK" "$F" "$@" ;;
   destroy)
     SHARED=0; ARGS=()
@@ -1004,6 +1212,7 @@ case "$CMD" in
     case "$TASK" in dev|master|lab)
       [ "$SHARED" = 1 ] || die "'$TASK' is the user's own env for that checkout. Leave it, or pass --shared if the user asked." ;;
     esac
+    if held="$(run_holder "$B")"; then busy "$held"; fi
     if [ -L "$B/apps/nirmaan_stack" ]; then        # made by `up`: leave the worktree alone
       inside destroy "$TASK"; rm "$B/apps/nirmaan_stack"
     else
@@ -1012,7 +1221,7 @@ case "$CMD" in
       inside destroy "$TASK"
       git -C "$MAIN_GIT" worktree remove "$B/apps/nirmaan_stack"
     fi
-    rm -f "$B/.slot"; rmdir "$B/apps" "$B"
+    drop_run_lock "$B"; rm -f "$B/.slot"; rmdir "$B/apps" "$B"
     echo "Destroyed env $TASK. Commits stay in git."
     ;;
   list)
@@ -1031,7 +1240,7 @@ case "$CMD" in
       t="$(basename "$d")"; l="$d/apps/nirmaan_stack"
       if [ -L "$l" ] && [ ! -e "$l" ]; then
         found=1; echo "env $t: its worktree is gone"
-        if [ $YES = 1 ]; then check_task "$t"; inside destroy "$t"; rm -f "$l" "$B/.slot"; rmdir "$B/apps" "$B"; fi
+        if [ $YES = 1 ]; then check_task "$t"; inside destroy "$t"; drop_run_lock "$B"; rm -f "$l" "$B/.slot"; rmdir "$B/apps" "$B"; fi
       fi
     done
     for db in $(inside dbs); do
@@ -1051,7 +1260,7 @@ case "$CMD" in
     done
     . "$SELF_DIR/landed.sh"
     prune "$YES" "$QUIET" ;;
-  *) sed -n '2,67p' "$0"; exit 1 ;;
+  *) sed -n '2,/^# \[task\] may be left out/p' "$0"; exit 1 ;;
 esac
 exit
 }

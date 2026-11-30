@@ -73,12 +73,11 @@ t0=$(date +%s); dv test e1 --module b.test_y
 rc_is 75 "a second test on the held env exits 75"
 [ $(( $(date +%s) - t0 )) -le 2 ] && pass "the refusal is at once" || fail "the refusal is at once"
 has "busy" "the refusal says the env is busy"; has "pid $P1" "the refusal names the holder's pid"; has "'test'" "and what it runs"
-same "$(calls test)" 1 "the refused run never reached the container"
 dv script e1 "$T/check.py"
 rc_is 75 "a script on the held env exits 75"; has "pid $P1" "the script's refusal names the holder"
-same "$(calls script)" 0 "the refused script never reached the container"
 RC=0; wait "$P1" || RC=$?; OUT="$(cat "$T/first.out")"
 rc_is 0 "the holding run ends with its own exit code"
+same "$(calls test) $(calls script)" "1 0" "the refused test and script never reached the container"
 gone "$L" "the lock is released when the run ends"
 
 # ---- a script holds the lock too
@@ -102,7 +101,7 @@ sleep 600 & SLEEPER=$!; KIDS="$KIDS $SLEEPER"
 mkdir -p "$L"; echo "$SLEEPER test 2026-11-29T00:00:00Z" > "$L/owner"
 dv test e1 --module a.test_x
 rc_is 0 "a run takes over a lock whose pid now runs something else"; has "took over" "and says so"
-kill "$SLEEPER" 2>/dev/null
+kill "$SLEEPER" 2>/dev/null; wait "$SLEEPER" 2>/dev/null
 
 # ---- a run still going inside the container refuses, though no host process holds the lock
 echo "4242" > "$STUB_BUSY"
