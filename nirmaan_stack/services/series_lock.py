@@ -40,7 +40,6 @@ class SeriesBusy(Exception):
     """The series lock was not granted within the caller's `wait_s`."""
 
 
-@contextmanager
 def series_lock(series: str, wait_s: int | None = None):
     """Hold `series`'s lock for the `with` block, inside a transaction that started after it was granted. Commits on
     a clean exit and rolls back on an exception, both before unlocking.
@@ -49,7 +48,16 @@ def series_lock(series: str, wait_s: int | None = None):
     for its whole run, longer than a request may wait). None waits without limit (a worker).
 
     ⚠️ Commits the caller's open transaction first."""
-    key = f"naming_series:{series}"
+    return session_lock(f"naming_series:{series}", wait_s)
+
+
+@contextmanager
+def session_lock(key: str, wait_s: int | None = None):
+    """`series_lock` for any `key`: one holder of `key` at a time, each in a transaction that started after it was
+    granted, so it reads every row the previous holder committed. The project action-item reconcile holds
+    `project_action_items:<project>` (#1651).
+
+    ⚠️ Commits the caller's open transaction first."""
     held = False
     frappe.db.commit()
     try:
