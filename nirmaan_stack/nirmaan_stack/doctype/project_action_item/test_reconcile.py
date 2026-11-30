@@ -837,21 +837,41 @@ class TestReconciler(FrappeTestCase):
         self.assertEqual(frappe.db.count("Project Action Item", {"dedup_key": key}), 1)
         self.assertEqual(self._row(po, ACTION_DN_PENDING)["status"], "Resolved")
 
-    def _run_two_overlapping_reconciles(self):
+    def test_a_reconcile_that_overlaps_another_still_runs(self):
+        """The PO is delivered while the first reconcile works from its older read; only the second sees it."""
+        po = self._make_po(status="Dispatched")
+        reconcile_project_action_items(self.project_name)
+
+        def deliver_the_po():
+            frappe.db.set_value("Procurement Orders", po, "status", "Delivered", update_modified=False)
+            frappe.db.commit()
+
+        self._run_two_overlapping_reconciles(while_first_paused=deliver_the_po)
+        key = _dedup_key(self.project_name, po, ACTION_DN_PENDING)
+        self.assertEqual(frappe.db.count("Project Action Item", {"dedup_key": key}), 1)
+        self.assertEqual(
+            self._row(po, ACTION_DN_PENDING)["status"],
+            "Resolved",
+            "the second reconcile did not run after the first, so the delivered PO's row stayed Open",
+        )
+
+    def _run_two_overlapping_reconciles(self, while_first_paused=None):
         """Two reconciles of this project, each on its own connection, as two workers run them.
 
-        The first pauses once it is inside the reconcile (at its desired-set read). The second then starts and
-        runs until it ends or waits on a lock; only then does the first go on. Both must end without an error."""
+        The first pauses once it is inside the reconcile, just after its desired-set read. `while_first_paused`
+        then runs on this connection, and the second starts and runs until it ends or waits on a lock; only then
+        does the first go on. Both must end without an error."""
         site, sites_path = frappe.local.site, frappe.local.sites_path
         first_inside, first_go = threading.Event(), threading.Event()
         first_out, second_out = {}, {}
         real_compute_desired = reconcile_module._compute_desired
 
         def compute_desired(project_name):
+            desired = real_compute_desired(project_name)
             if threading.current_thread() is first and not first_inside.is_set():
                 first_inside.set()
                 first_go.wait(60)
-            return real_compute_desired(project_name)
+            return desired
 
         first = threading.Thread(
             target=_reconcile_on_own_connection, args=(site, sites_path, self.project_name, first_out)
@@ -863,6 +883,8 @@ class TestReconciler(FrappeTestCase):
             first.start()
             try:
                 self.assertTrue(first_inside.wait(60), first_out.get("error"))
+                if while_first_paused:
+                    while_first_paused()
                 second.start()
                 self.assertTrue(
                     _ends_or_waits_on_a_lock(second, second_out),
