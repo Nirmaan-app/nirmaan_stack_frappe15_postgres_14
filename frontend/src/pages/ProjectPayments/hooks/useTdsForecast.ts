@@ -52,12 +52,13 @@ export const useTdsForecast = (
 
 	const answer = data?.message;
 	const forAmount = !!workOrder && amount > 0 && answer?.asked.amount === amount && answer.asked.is_gst_payment === gst;
-	const failed = !!workOrder && amount > 0 && !forAmount && !!error;
+	const awaiting = !!workOrder && amount > 0 && !forAmount;
+	const failed = awaiting && !!error;
 	return {
 		forecast: forAmount ? answer.forecast : null,
 		cutNow: forAmount && answer.asked.cheque_amount === cheque ? answer.cut_now : false,
 		/** No answer yet for the amount on screen, and the call has not failed. */
-		isLoading: !!workOrder && amount > 0 && !forAmount && !failed,
+		isLoading: awaiting && !failed,
 		/** The call failed (G5): nothing will arrive until `retry` asks again. A cheque waits for it; Online does not. */
 		failed,
 		/** Ask the server again for the figures on screen. */

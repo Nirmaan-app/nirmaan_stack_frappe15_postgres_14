@@ -16,7 +16,7 @@ one within ₹5 of the line's amount (`bank_import_rules.pick_bank_cheque`) is c
 * Approval Pending: the import approves the payments first (approval date = the line's date, history
   `bank_import_rules.BANK_APPROVAL_NOTE`), then as Issued;
 * Cancelled: Rejected -> Paid, history `bank_import_rules.BANK_REVIVAL_NOTE`, and the review names any payment on its
-  POs raised after the cancel (`double_payment_suspects`);
+  POs and Work Orders raised after the cancel (`double_payment_suspects`);
 * Cleared by hand before #1516 with no line yet: the line is linked to it and its payments, nothing is paid
   again (`status.link_bank_line`);
 * number found, amount differs (or two cheques fit, or another line cleared it): nothing is settled and

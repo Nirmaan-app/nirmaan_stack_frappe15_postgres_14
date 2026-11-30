@@ -129,12 +129,12 @@ CHALLAN_DOCTYPE = "TDS Challan Attachment"
 # already SENT to the government. The ordinary first split is unaffected either way: no deduction
 # exists at that moment, so each half is taxed on its own amount when it is approved.
 #
-#
 # ⚠️ `tds_from_cheque` -- A WORK ORDER CHEQUE'S OWN DEDUCTION (`_record_cheque_deduction`, ADR-0035
 # Amendment D). A payment born Approved has its tax withheld in `after_insert`, whose first `db_set` loads
 # the doc-before-save at the request (₹30,000) before the netting `db_set` (₹29,401); the insert's own
 # `on_update` then read that netting as an edit and grossed the net up at the rounded rate (2.0%):
 # ₹600.02 instead of the ₹599 the cheque left off. The figures are the cheque's, exact; nothing to restate.
+# Set only while the payment has no doc-before-save (born Approved), so no later save carries it.
 #
 # `from_adjustment` needs no entry: `controllers/project_payments.on_update` returns on that flag
 # before it ever reaches the restatement.
@@ -1142,7 +1142,10 @@ def _record_cheque_deduction(doc, cheque_amount: float, *, payment_approved_on, 
 	answer = cheque_figures(gross, cheque_amount, vendor_rate(doc.get("vendor")))
 	if not answer:
 		return None
-	doc.flags[TDS_FROM_CHEQUE_FLAG] = True  # this save's netting is the cheque's, not an edit (`NO_RESTATE_FLAGS`)
+	if doc.get_doc_before_save() is None:
+		# Born Approved, in `after_insert`: the netting below loads a doc-before-save at the request, which the
+		# insert's own `on_update` would read as an edit (`NO_RESTATE_FLAGS`). A later save loads its own.
+		doc.flags[TDS_FROM_CHEQUE_FLAG] = True
 	return write_deduction(
 		doc,
 		tds_amount=answer["tds"],

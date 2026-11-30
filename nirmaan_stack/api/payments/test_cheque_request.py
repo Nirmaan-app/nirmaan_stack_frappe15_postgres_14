@@ -483,6 +483,24 @@ class TestChequeRequest(FrappeTestCase):
         self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
         self.assertEqual(tuple(self._cleared(out["cheque"]).values()), ("Cleared", "Bank import"))
 
+    def test_a_ceo_pending_wo_cheque_the_bank_pays_is_approved_taxed_from_its_cheque_and_paid(self):
+        """G1 at CEO Pending: ₹60,000 at 2% on a ₹58,800 cheque waits for the CEO when the bank pays ₹58,800. The
+        import approves it: ₹1,200 Borne By Vendor, payment ₹58,800 Paid."""
+        out = self._request_wo(60000, **self._cheque_fields(58800, cheque_no=self._digits()))
+        # L1 approves above ₹50k as the browser does: on to the CEO, no tax yet.
+        doc = frappe.get_doc(PAYMENT, out["name"])
+        doc.update({"status": "CEO Pending", "approval_date": nowdate()})
+        doc.save()
+        frappe.db.commit()
+        self.assertEqual((self._payment(out["name"]).status, self._tds(out["name"])), ("CEO Pending", []))
+
+        line = self._bank_pays(self._payment(out["name"]).cheque_no, 58800)
+
+        self.assertEqual(line.row_status, "Settled", line.outcome_note)
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), ("Paid", 58800.0))
+        self.assertEqual(self._deductions(out["name"]), [(1200.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
+
     def test_a_company_wo_cheque_the_bank_pays_before_approval_is_paid_whole(self):
         """G1, Company chosen: the ₹30,000 cheque is paid before approval; the payment stays ₹30,000 and
         Paid, ₹600 Borne By Company."""
@@ -503,7 +521,8 @@ class TestChequeRequest(FrappeTestCase):
         out = self._request_wo(30000, **self._cheque_fields(29400, cheque_no=self._digits()))
         cancel(out["cheque"], note="Vendor lost the cheque", user=U)
         frappe.db.commit()
-        # The cancel happened an hour ago; the Work Order was then paid online.
+        # The cancel happened an hour ago; the Work Order was then paid online. Raw on purpose (test setup):
+        # a history row's time only, which no hook reads.
         frappe.db.sql(
             """UPDATE "tabCheque Status History" SET changed_at = NOW() - INTERVAL '1 hour'
                WHERE parent = %s AND to_status = 'Cancelled'""", (out["cheque"],),
@@ -514,7 +533,9 @@ class TestChequeRequest(FrappeTestCase):
         line = self._bank_pays(self._payment(out["name"]).cheque_no, 29400)
 
         self.assertEqual(line.row_status, "Settled", line.outcome_note)
-        self.assertEqual(self._payment(out["name"]).status, "Paid")
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), ("Paid", 29400.0))  # revived, taxed from its cheque (G1)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
         self.assertIn(f"Check for double payment: {self.sr} has {online} (₹9,800, Approved)", line.outcome_note)
         shown = bank_import.cheque_outcomes([line.name])[line.name]
         self.assertEqual([d["payment"] for d in shown["double_payments"]], [online])
