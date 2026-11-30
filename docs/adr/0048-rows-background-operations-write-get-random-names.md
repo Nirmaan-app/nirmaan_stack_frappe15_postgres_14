@@ -42,3 +42,28 @@ Creating a BoQ from a template takes the BoQ series lock in the web request, to 
 clone operation (`api/boq/wizard/create_from_template`, `_BOQ_LOCK_WAIT_SEC`). An upload holds that lock for its
 whole run, so the request waits at most 15 seconds for it, then refuses with "Another BoQ is being created right
 now. Try again in a minute." A worker waits without limit.
+
+## Amendment (2026-11-30): the session lock also keeps action-item reconciles of one project apart
+
+Random names did not end the action-item clash (#1651). On prod, from the 2026-11-26 deploy with 3 `long` workers,
+the reconcile failed 20 times in about 4.3 days, and none of the failures was on a name. Sixteen were
+`UniqueValidationError` on the `dedup_key` index: after its insert hit the other reconcile's row, the duplicate
+fallback could not see that row at REPEATABLE READ and inserted again. Four were `SerializationFailure` on the
+update that resolves a row both reconciles changed. Both need two reconciles of one project at once. The queued
+job's dedupe does not prevent that: the nightly sweep (`reconcile.py`) and the CEO Hold recheck
+(`tasks/ceo_hold_recheck.py`) call the reconcile directly, beside it.
+
+We decided that one reconcile runs per project at a time. `reconcile_project_action_items` holds
+`session_lock("project_action_items:<project>")`, the same session-level advisory lock taken between two commits, so
+the second reconcile waits and then reads a fresh snapshot that holds the first one's rows. `session_lock` in
+`services/series_lock.py` takes the lock for any key; `series_lock(series)` is `session_lock` on
+`naming_series:<series>` and behaves as before for its BoQ callers. Only series locks record their waits in
+`recent_waits()`.
+
+We measured two fixes with a two-connection test (`test_reconcile`) that fails both ways on the old code: this lock,
+and rerunning the whole reconcile in a fresh transaction on either error. Both passed. The lock was kept because it
+removes the overlap instead of retrying through it, so sustained overlap cannot use up a retry budget and no work is
+repeated, and a retry would also swallow a duplicate raised by a future bug.
+
+The cost: a second reconcile of the same project now holds its worker while it waits for the first. None is dropped:
+a test commits a change while the first reconcile is paused and checks the second one applies it.
