@@ -117,7 +117,7 @@ describe("Project Invoices sheet Export, an invoice past the first page", () => 
   // the inflows the sheet loaded, so the sheet loads every inflow linked to an invoice, not only
   // the visible page's (walk of 2026-11-30: INV-25-26-104, row 89 of 225, exported "--").
   it("loads every inflow that names an invoice, with no filter on the visible page's invoices", () => {
-    expect(LINKED_INFLOWS_FILTERS).toEqual([["invoice", "is", "set"]]);
+    expect(LINKED_INFLOWS_FILTERS).toEqual([["invoice", "!=", ""]]);
   });
 
   it("writes the inflow of invoice 89 of 225", () => {
