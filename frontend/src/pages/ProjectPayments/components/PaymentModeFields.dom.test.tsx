@@ -66,3 +66,21 @@ describe("the Work Order Request Payment dialog in Cheque mode (amountMustMatch)
     expect(text()).toContain("Must be ₹19,600.00");
   });
 });
+
+describe("G5: the Work Order cheque section when the TDS forecast call fails", () => {
+  it("says the TDS could not be worked out and offers Retry, which asks again", () => {
+    const retry = vi.fn();
+    render({ amountMustMatch: true, amount: undefined, tdsFailed: true, onRetryTds: retry });
+    expect(text()).toContain("The TDS could not be worked out");
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent === "Retry");
+    expect(button).toBeDefined();
+    act(() => button!.click());
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(text()).not.toContain("Write the cheque for");
+  });
+
+  it("says nothing of it on a PO cheque", () => {
+    render({ tdsFailed: true, onRetryTds: vi.fn() });
+    expect(text()).not.toContain("could not be worked out");
+  });
+});

@@ -142,7 +142,7 @@ export default function RequestPaymentDialog(p:Props){
      and the figure a cheque is written for (after TDS). Asked only while the dialog is open on a Work
      Order: the dialog is mounted on every PO / WO page, and a PO payment is never taxed. */
   const isCheque = payMode.mode === PAYMENT_MODE_CHEQUE;
-  const { forecast: serverForecast, cutNow, isLoading: tdsLoading } = useTdsForecast(
+  const { forecast: serverForecast, cutNow, isLoading: tdsLoading, failed: tdsFailed, retry: retryTds } = useTdsForecast(
     open && isWO ? p.docName : null, amount, gstPayment, isCheque ? parseNumber(payMode.amount) : undefined
   );
   /* A Work Order cheque is written for "Write the cheque for" or not requested at all (ADR-0035 Amendment D,
@@ -156,7 +156,7 @@ export default function RequestPaymentDialog(p:Props){
   const tds = toTdsForecast(shownForecast);
   const companyBorne = shownForecast?.borne_by === TDS_BORNE_BY.COMPANY;
   const previewLines = requestPreviewLines(shownForecast, cutNow);
-  const chequeMismatch = mustMatch && (tdsLoading || chequeAmountHint(payMode.amount, amount, tds, { wholeExact: true }) !== null);
+  const chequeMismatch = mustMatch && (tdsLoading || tdsFailed || chequeAmountHint(payMode.amount, amount, tds, { wholeExact: true }) !== null);
 
   const { trigger, isMutating } = useRequestPayment();
   const refreshChequesCard = useRefreshPoChequesCard();
@@ -278,7 +278,8 @@ export default function RequestPaymentDialog(p:Props){
       {/* No cheque figure until the rate has landed: with no rate yet it would show the gross.
           A GST request carries no mode: it is Online. */}
       {!toAccountant &&
-        <PaymentModeFields value={payMode} onChange={setPayMode} amount={tdsLoading ? undefined : amount}
+        <PaymentModeFields value={payMode} onChange={setPayMode} amount={tdsLoading || tdsFailed ? undefined : amount}
+                           tdsFailed={tdsFailed} onRetryTds={retryTds}
                            tds={tds} companyBorne={companyBorne} tdsChoice={tdsChoice} vendor={p.vendor}
                            chequeOffered={chequeModeOffered(p.docType)}
                            amountMustMatch={chequeAmountMustMatch(p.docType)} />}

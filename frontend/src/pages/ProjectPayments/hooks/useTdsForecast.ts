@@ -38,7 +38,7 @@ export const useTdsForecast = (
 	}, [amount, cheque]);
 
 	const ask = !!workOrder && settled.amount > 0;
-	const { data } = useFrappeGetCall<{ message: Answer }>(
+	const { data, error, mutate } = useFrappeGetCall<{ message: Answer }>(
 		"nirmaan_stack.api.payments.tds_forecast.forecast_work_order_tds",
 		{
 			work_order: workOrder,
@@ -52,10 +52,15 @@ export const useTdsForecast = (
 
 	const answer = data?.message;
 	const forAmount = !!workOrder && amount > 0 && answer?.asked.amount === amount && answer.asked.is_gst_payment === gst;
+	const failed = !!workOrder && amount > 0 && !forAmount && !!error;
 	return {
 		forecast: forAmount ? answer.forecast : null,
 		cutNow: forAmount && answer.asked.cheque_amount === cheque ? answer.cut_now : false,
-		/** No answer yet for the amount on screen. */
-		isLoading: !!workOrder && amount > 0 && !forAmount,
+		/** No answer yet for the amount on screen, and the call has not failed. */
+		isLoading: !!workOrder && amount > 0 && !forAmount && !failed,
+		/** The call failed (G5): nothing will arrive until `retry` asks again. A cheque waits for it; Online does not. */
+		failed,
+		/** Ask the server again for the figures on screen. */
+		retry: () => void mutate(),
 	};
 };

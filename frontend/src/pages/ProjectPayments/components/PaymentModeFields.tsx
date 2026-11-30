@@ -8,6 +8,7 @@ import { useChequePhotoReader, usePayeeVendorMismatch } from "@/components/chequ
 import { shrinkChequePhoto } from "@/components/cheques/shrinkChequePhoto";
 import { useExistingCheque } from "@/components/cheques/useExistingCheque";
 import { CustomAttachment } from "@/components/helpers/CustomAttachment";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radiogroup";
@@ -73,6 +74,12 @@ interface Props {
 	minChequeDate?: string;
 	/** Why the cheque's date is refused (`creditCheque.creditChequeDateProblem`), shown under the fields; null when fine. */
 	chequeDateProblem?: string | null;
+	/**
+	 * With `amountMustMatch`: the server's TDS forecast call failed (`useTdsForecast.failed`), so the cheque's figure
+	 * is not known. The section says so with a Retry (`onRetryTds`); the dialog keeps Request disabled meanwhile.
+	 */
+	tdsFailed?: boolean;
+	onRetryTds?: () => void;
 }
 
 const Required = () => <span className="ml-0.5 text-red-500">*</span>;
@@ -102,6 +109,8 @@ export const PaymentModeFields = ({
 	chequeOnly = false,
 	minChequeDate,
 	chequeDateProblem = null,
+	tdsFailed = false,
+	onRetryTds,
 }: Props) => {
 	const isCheque = chequeOffered && value.mode === PAYMENT_MODE_CHEQUE;
 	const chequeAmount = amount !== undefined ? chequeAmountFor(amount, tds) : undefined;
@@ -199,6 +208,18 @@ export const PaymentModeFields = ({
 				<>
 					{/* A Work Order, first, before the photo: the cheque is written for this, then photographed. A PO
 					    keeps its line under the cheque's fields, as before (owner, 2026-11-30). */}
+					{amountMustMatch && tdsFailed && (
+						<div className="flex items-start justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2">
+							<p className="flex items-start gap-1.5 text-xs text-red-700">
+								<Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+								The TDS could not be worked out, so the cheque's figure is not known. Request stays disabled
+								until it is.
+							</p>
+							<Button type="button" size="sm" variant="outline" className="h-7 shrink-0" onClick={onRetryTds}>
+								Retry
+							</Button>
+						</div>
+					)}
 					{amountMustMatch && chequeAmount !== undefined && chequeAmount > 0 && (
 						<div className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2">
 							{tdsChoice && tds && (
