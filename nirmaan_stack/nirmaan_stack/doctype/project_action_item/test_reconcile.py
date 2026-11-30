@@ -27,7 +27,6 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.services.action_items import reconcile as reconcile_module
-
 from nirmaan_stack.services.action_items.predicates import (
     ACTION_DC_PENDING,
     ACTION_DN_PENDING,
@@ -887,8 +886,9 @@ def _reconcile_on_own_connection(site, sites_path, project_name, out):
         out["pid"] = frappe.db.sql("select pg_backend_pid()")[0][0]
         reconcile_project_action_items(project_name)
     except Exception as exc:
-        frappe.db.rollback()
         out["error"] = f"{exc!r}\n{traceback.format_exc()}"
+        if getattr(frappe.local, "db", None):
+            frappe.db.rollback()
     finally:
         frappe.destroy()
 
@@ -900,6 +900,7 @@ def _ends_or_waits_on_a_lock(thread, out, timeout=30):
         if not thread.is_alive():
             return True
         pid = out.get("pid")
+        frappe.db.sql("select pg_stat_clear_snapshot()")  # else this transaction rereads its first view of activity
         if pid and frappe.db.sql(
             "select count(*) from pg_stat_activity where pid = %s and wait_event_type = 'Lock'", (pid,)
         )[0][0]:
