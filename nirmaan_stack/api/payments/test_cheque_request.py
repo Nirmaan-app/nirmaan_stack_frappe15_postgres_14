@@ -282,6 +282,18 @@ class TestChequeRequest(FrappeTestCase):
         self.assertEqual(flt(self._payment(out["name"]).amount), 29401.0)
         self.assertEqual(self._tds(out["name"]), [599.0])
 
+    def test_a_born_approved_wo_cheque_within_two_rupees_withholds_exactly_what_it_left_off(self):
+        """G8: the Administrator holds L1, so their ₹30,000 request on a ₹29,401 cheque is born Approved. It
+        withholds ₹599 Borne By Vendor and the payment is ₹29,401, as when L1 approves it later; never ₹600.02
+        grossed up from the net at the rounded 2.0%."""
+        out = self._request_wo(30000, raiser=U, **self._cheque_fields(29401))
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), (RECON, 29401.0))
+        [(tds, _rate, borne_by)] = self._deductions(out["name"])
+        self.assertEqual((tds, borne_by), (599.0, payment_tds.BORNE_BY_VENDOR))
+        gross = flt(frappe.db.get_value(payment_tds.TDS_DOCTYPE, {"project_payment": out["name"]}, "gross_amount"))
+        self.assertEqual(gross, 30000.0)
+
     def test_a_wo_cheque_keeps_its_request_rate_when_the_vendor_rate_changes(self):
         """Q1 (owner, 2026-11-30): the vendor goes from 2% to 1% before approval; the cheque is printed for
         ₹29,400, so ₹600 is withheld at 2%, not ₹300."""

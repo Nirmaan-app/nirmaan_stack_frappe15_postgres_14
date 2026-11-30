@@ -129,9 +129,17 @@ CHALLAN_DOCTYPE = "TDS Challan Attachment"
 # already SENT to the government. The ordinary first split is unaffected either way: no deduction
 # exists at that moment, so each half is taxed on its own amount when it is approved.
 #
+#
+# ⚠️ `tds_from_cheque` -- A WORK ORDER CHEQUE'S OWN DEDUCTION (`_record_cheque_deduction`, ADR-0035
+# Amendment D). A payment born Approved has its tax withheld in `after_insert`, whose first `db_set` loads
+# the doc-before-save at the request (₹30,000) before the netting `db_set` (₹29,401); the insert's own
+# `on_update` then read that netting as an edit and grossed the net up at the rounded rate (2.0%):
+# ₹600.02 instead of the ₹599 the cheque left off. The figures are the cheque's, exact; nothing to restate.
+#
 # `from_adjustment` needs no entry: `controllers/project_payments.on_update` returns on that flag
 # before it ever reaches the restatement.
-NO_RESTATE_FLAGS = ("from_outflow_import", "split_approval")
+TDS_FROM_CHEQUE_FLAG = "tds_from_cheque"
+NO_RESTATE_FLAGS = ("from_outflow_import", "split_approval", TDS_FROM_CHEQUE_FLAG)
 
 # ⚠️ BOUND TO `services/settlement`, NOT RE-SPELT. That module owns the payment lifecycle's
 # vocabulary, and this one now reads three more of its names below -- a local `"Approved"` beside a
@@ -1134,6 +1142,7 @@ def _record_cheque_deduction(doc, cheque_amount: float, *, payment_approved_on, 
 	answer = cheque_figures(gross, cheque_amount, vendor_rate(doc.get("vendor")))
 	if not answer:
 		return None
+	doc.flags[TDS_FROM_CHEQUE_FLAG] = True  # this save's netting is the cheque's, not an edit (`NO_RESTATE_FLAGS`)
 	return write_deduction(
 		doc,
 		tds_amount=answer["tds"],
