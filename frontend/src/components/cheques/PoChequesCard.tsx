@@ -17,7 +17,7 @@ import { CHEQUE_PAYMENT_DATE_LABEL, CHEQUE_TYPE, CHEQUES_CHANGED_EVENT } from "@
 import { CHEQUES_LIST_API, chequeTypeLabel, type ChequeRow } from "@/pages/cheque-tracker/config/chequePaymentTable.config";
 import { chequeDateText } from "@/utils/cheques/chequeChip";
 import type { DepositPageRecord } from "@/utils/cheques/chequeDeposit";
-import { alsoFor, chequesCardCopy, poChequeAmount, poChequesFilters } from "@/utils/cheques/poCheques";
+import { alsoFor, chequesCardCopy, poChequeAmount, poChequesCardKey, poChequesFilters } from "@/utils/cheques/poCheques";
 import { formatToRoundedIndianRupee } from "@/utils/FormatPrice";
 import { getFrappeError } from "@/utils/frappeErrors";
 
@@ -34,8 +34,8 @@ interface PoChequesCardProps {
  * "Add Security Deposit Cheque" makes one out to the PO's Vendor, naming the PO (spec #1477, stories 60, 61).
  * Shown to whoever may use the Cheque Tracker (`CHEQUE_ACCESS_PROFILES`, as every `api/cheques/` endpoint
  * checks); the number opens the cheque, with its actions. The Work Order page shows the same card (ADR-0035
- * Amendment C): a Work Order is paid Online, so only the Security Deposit cheques that secure it are listed, and
- * its words come from `chequesCardCopy`.
+ * Amendments C and D): its Payment cheques and the Security Deposit cheques that secure it, in the words of
+ * `chequesCardCopy`.
  */
 export const PoChequesCard = ({ record, className }: PoChequesCardProps) => {
     const { role } = useUserData();
@@ -44,7 +44,7 @@ export const PoChequesCard = ({ record, className }: PoChequesCardProps) => {
     const { data, error, isLoading, mutate } = useFrappeGetCall<{ message: { data: ChequeRow[] } }>(
         CHEQUES_LIST_API,
         { filters: JSON.stringify(poChequesFilters(record.name ?? "")), order_by: "creation desc", limit_page_length: 100 },
-        ready ? `cheques-of-po-${record.name}` : null,
+        ready ? poChequesCardKey(record.name ?? "") : null,
     );
     useSocketEventListener(CHEQUES_CHANGED_EVENT, () => {
         if (ready) mutate();

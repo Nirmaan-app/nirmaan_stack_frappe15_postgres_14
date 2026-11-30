@@ -17,6 +17,7 @@ import { useCEOHoldGuard } from "@/hooks/useCEOHoldGuard";
 import { RequestPayToAccount } from "@/components/payees/RequestPayToAccount";
 import { useVendorPayeeGate } from "@/components/payees/vendorPayeeAccount";
 import { useDuplicateChequeOf } from "@/components/cheques/useExistingCheque";
+import { useRefreshPoChequesCard } from "@/components/cheques/useRefreshPoChequesCard";
 import { PaymentModeFields } from "../components/PaymentModeFields";
 import { PaymentSummaryBlock, usePaymentSummary } from "../components/PaymentSummaryBlock";
 import {
@@ -29,9 +30,10 @@ import { useUserData } from "@/hooks/useUserData";
 import { useTdsForecast } from "../hooks/useTdsForecast";
 import { serverRefusalText } from "@/utils/frappeErrorText";
 import {
-  chequeModeOffered, EMPTY_PAYMENT_MODE, isPaymentModeComplete, paymentModeArgs, PAYMENT_MODE_CHEQUE, PaymentModeValue,
+  chequeAmountHint, chequeAmountMustMatch, chequeModeOffered, EMPTY_PAYMENT_MODE, isPaymentModeComplete,
+  paymentModeArgs, PAYMENT_MODE_CHEQUE, PaymentModeValue,
 } from "../paymentMode";
-import { requestPreviewLines, toTdsForecast } from "../tdsPreview";
+import { chequeTdsChoiceOffered, requestPreviewLines, toTdsForecast, withCompanyBearingTds } from "../tdsPreview";
 import { TDS_BORNE_BY } from "@/types/NirmaanStack/PaymentTDSDeduction";
 import { useGstRequestActions } from "../hooks/useGstPaymentRequests";
 
@@ -143,11 +145,21 @@ export default function RequestPaymentDialog(p:Props){
   const { forecast: serverForecast, cutNow, isLoading: tdsLoading } = useTdsForecast(
     open && isWO ? p.docName : null, amount, gstPayment, isCheque ? parseNumber(payMode.amount) : undefined
   );
-  const tds = toTdsForecast(serverForecast);
-  const companyBorne = serverForecast?.borne_by === TDS_BORNE_BY.COMPANY;
-  const previewLines = requestPreviewLines(serverForecast, cutNow);
+  /* A Work Order cheque is written for "Write the cheque for" or not requested at all (ADR-0035 Amendment D,
+     rule 1): approval takes the TDS from the cheque. Held while the rate is still loading, as the figure is. */
+  const mustMatch = !toAccountant && isCheque && chequeAmountMustMatch(p.docType);
+  /* Who bears a TDS the vendor would: the requester may choose the company, and the cheque is then written for
+     the whole amount. Every figure below reads the chosen forecast, so the box, the line and the check agree. */
+  const tdsChoice = chequeTdsChoiceOffered(mustMatch, serverForecast);
+  const companyChosen = tdsChoice && !!payMode.tds_by_company;
+  const shownForecast = withCompanyBearingTds(serverForecast, companyChosen);
+  const tds = toTdsForecast(shownForecast);
+  const companyBorne = shownForecast?.borne_by === TDS_BORNE_BY.COMPANY;
+  const previewLines = requestPreviewLines(shownForecast, cutNow);
+  const chequeMismatch = mustMatch && (tdsLoading || chequeAmountHint(payMode.amount, amount, tds) !== null);
 
   const { trigger, isMutating } = useRequestPayment();
+  const refreshChequesCard = useRefreshPoChequesCard();
   const { requestGst, busy: sendingGst } = useGstRequestActions();
 
   const submit = async ()=>{
@@ -165,9 +177,12 @@ export default function RequestPaymentDialog(p:Props){
       } else {
         await trigger({
           doctype:p.docType, docname:p.docName, amount, ...paymentModeArgs(payMode),
+          ...(companyChosen ? { tds_by_company: 1 as const } : {}),
           ...(isWO ? { is_gst_payment: gstPayment ? 1 : 0 } : {}),
         });
       }
+      // A cheque request made the page's cheque: show it in the cheques card at once.
+      if (!toAccountant && isCheque) refreshChequesCard(p.docName);
       toggle(); setCustom(""); setPerc(""); setPayMode(EMPTY_PAYMENT_MODE); setPayFor("base");
       toast({title:"Success",description:toAccountant ? "GST payment request sent to Accountant" : "Payment request created",variant:"success"});
       p.onSuccess?.();
@@ -264,8 +279,9 @@ export default function RequestPaymentDialog(p:Props){
           A GST request carries no mode: it is Online. */}
       {!toAccountant &&
         <PaymentModeFields value={payMode} onChange={setPayMode} amount={tdsLoading ? undefined : amount}
-                           tds={tds} companyBorne={companyBorne} vendor={p.vendor}
-                           chequeOffered={chequeModeOffered(p.docType)} />}
+                           tds={tds} companyBorne={companyBorne} tdsChoice={tdsChoice} vendor={p.vendor}
+                           chequeOffered={chequeModeOffered(p.docType)}
+                           amountMustMatch={chequeAmountMustMatch(p.docType)} />}
 
       <div className="mt-3 flex gap-2 justify-center">
         {isMutating || sendingGst
@@ -273,7 +289,7 @@ export default function RequestPaymentDialog(p:Props){
           : <>
               <AlertDialogCancel className="flex-1">Cancel</AlertDialogCancel>
               <Button className="flex-1"
-                      disabled={amount===0 || !!warn || !(toAccountant || isPaymentModeComplete(payMode, duplicateOf)) || !balanceLoaded || (gstWO && !cap)}
+                      disabled={amount===0 || !!warn || !(toAccountant || isPaymentModeComplete(payMode, duplicateOf)) || chequeMismatch || !balanceLoaded || (gstWO && !cap)}
                       onClick={submit}>{toAccountant ? "Send to Accountant" : "Confirm"}</Button>
             </>}
       </div>

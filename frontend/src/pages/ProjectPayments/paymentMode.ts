@@ -34,6 +34,11 @@ export interface PaymentModeValue {
 	attachment: string;
 	/** True while the photo uploads or is read: the fields may still change under the user. */
 	photoBusy: boolean;
+	/**
+	 * A Work Order cheque whose TDS the vendor would bear: the requester chose that the company bears it, so the
+	 * cheque is written for the whole amount (`tdsPreview.withCompanyBearingTds`). Sent as `tds_by_company`.
+	 */
+	tds_by_company?: boolean;
 }
 
 export const EMPTY_PAYMENT_MODE: PaymentModeValue = {
@@ -46,10 +51,19 @@ export const EMPTY_PAYMENT_MODE: PaymentModeValue = {
 };
 
 /**
- * Does Request Payment on this record offer Cheque? Only on a PO: a Work Order payment is paid Online
- * (spec #1477). The server refuses the same (`services/cheques/payment_rules.cheque_mode_problem`).
+ * Does Request Payment on this record offer Cheque? On a PO and on a Work Order (ADR-0035 Amendment D).
+ * The server allows the same two (`services/cheques/payment_rules.cheque_mode_problem`).
  */
-export const chequeModeOffered = (docType: string): boolean => docType === "Procurement Orders";
+export const chequeModeOffered = (docType: string): boolean =>
+	docType === "Procurement Orders" || docType === "Service Requests";
+
+/**
+ * Must the cheque be written for "Write the cheque for" before Request is allowed? On a Work Order only
+ * (ADR-0035 Amendment D, rule 1): approval takes the TDS from the cheque, so a cheque for the wrong figure
+ * would pay the vendor the wrong amount. The server refuses the same
+ * (`payment_rules.wo_cheque_amount_problem`). A PO cheque keeps the soft warning.
+ */
+export const chequeAmountMustMatch = (docType: string): boolean => docType === "Service Requests";
 
 /** What the create endpoints take (`create_payment_request_for_service`, `create_project_payment`). */
 export interface PaymentModeArgs {
@@ -60,6 +74,8 @@ export interface PaymentModeArgs {
 	cheque_date?: string;
 	cheque_amount?: number;
 	cheque_attachment?: string;
+	/** 1: the company bears this Work Order cheque's TDS (`payment_cheque.refuse_unless_wo_cheque_matches`). */
+	tds_by_company?: 1;
 }
 
 /**
@@ -111,7 +127,10 @@ export const isChequePayment = (row?: { mode_of_payment?: string | null } | null
 export const chequeAmountFor = (amount: number, tds: TdsForecast | null): number =>
 	tds ? tds.net : amount;
 
-/** Within this much the cheque's amount is taken to match (the Cheque lines' gap rule, spec #1407). */
+/**
+ * Within this much the cheque's amount is taken to match (the Cheque lines' gap rule, spec #1407). The server's
+ * Work Order rule uses the same ₹2 (`payment_rules.WO_CHEQUE_AMOUNT_TOLERANCE`).
+ */
 const AMOUNT_TOLERANCE = 2;
 
 export interface ChequeAmountHint {

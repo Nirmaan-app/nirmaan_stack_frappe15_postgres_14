@@ -265,6 +265,8 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
 
     // Refunds against this WO sit in the payments table as their own rows (badge "Vendor Refund").
     const { refunds } = useVendorRefunds({ documentType: "Service Requests", documentName: id ?? "" });
+    // Every payment is listed, a cheque one at every status with its cheque chip (owner, 2026-11-30): unlike the PO
+    // page, a Work Order does not hide a cheque payment until it is Paid (`listedInTransactionDetails` is PO-only).
     const transactionRows = useMemo(() => mergePaymentsAndRefunds(projectPayments, refunds), [projectPayments, refunds]);
     // The cheque chip's number and status for every payment on a Cheque: one call for the card (#1416).
     const chequeChips = useChequeChips((projectPayments || []).map((p) => p.cheque));
@@ -1152,9 +1154,10 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                 </Card>
             </div>)}
 
-            {/* Security Deposit cheques that secure this Work Order (ADR-0035 Amendment C); the card renders only
-                for cheque users. A Work Order is paid Online, so no Payment cheque is ever listed here. Shown on an
-                open Work Order only, the ones the "Secures" picker offers. */}
+            {/* The Payment cheques that pay this Work Order and the Security Deposit cheques that secure it
+                (ADR-0035 Amendments C and D); the card renders only for cheque users. A cheque payment also shows in
+                Transaction Details at every status. Shown on an open Work Order only, the ones the "Secures"
+                picker offers. */}
             {!isPMUser && WO_DEPOSIT_STATUSES.includes(service_request?.status) && (
                 <PoChequesCard
                     className="rounded-sm shadow-md overflow-x-auto"

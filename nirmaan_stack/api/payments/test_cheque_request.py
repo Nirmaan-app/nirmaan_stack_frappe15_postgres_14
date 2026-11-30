@@ -23,15 +23,19 @@ from frappe.utils import flt, nowdate
 
 from nirmaan_stack.api.cheques.cheque_fixture import ChequeFixture
 from nirmaan_stack.api.cheques.find_cheque import find_cheque
+from nirmaan_stack.api.payments import bulk_actions
+from nirmaan_stack.api.payments.cheque_approval import get_cheque_approval
 from nirmaan_stack.api.payments.project_payments import (
     ceo_approve_payment,
     create_payment_request_for_service,
     create_project_payment,
+    move_cheque_payment_to_reconciliation,
 )
 from nirmaan_stack.api.payments.taxed_work_order_fixture import TaxedWorkOrderFixture
 from nirmaan_stack.constants.authorized_users import CEO_AUTHORIZED_USER
 from nirmaan_stack.services import payment_tds
 from nirmaan_stack.services.cheques.writer import DuplicateChequeError
+from nirmaan_stack.services.tds_forecast import payment_forecasts, waiting_payment_forecasts
 
 U = "Administrator"
 PAYMENT = "Project Payments"
@@ -165,37 +169,191 @@ class TestChequeRequest(FrappeTestCase):
         self.assertEqual((pay.mode_of_payment, pay.cheque, pay.cheque_no, str(pay.cheque_date)),
                          ("Cheque", cheque, doc.cheque_no, str(doc.cheque_date)))
 
-    # -- the Work Order page --------------------------------------------------------------------
-    def test_a_wo_cheque_request_is_refused_and_nothing_is_created(self):
-        """Spec #1477 (#1487): a Work Order payment is paid Online, whatever the dialog sends."""
-        fields = self._cheque_fields(9800)
+    # -- the Work Order page (ADR-0035 Amendment D: cheques again, TDS from the cheque) --------------
+    def _l1_approve(self, name):
+        """What the browser does for an L1 approval in the 15k-50k band: `updateDoc` to Approved, then the
+        whitelisted move on to Reconciliation Pending (`move_cheque_payment_to_reconciliation`)."""
+        doc = frappe.get_doc(PAYMENT, name)
+        doc.update({"status": "Approved", "approval_date": nowdate()})
+        doc.save()
+        frappe.db.commit()
+        self.assertEqual(move_cheque_payment_to_reconciliation(name), {"moved": True})
+
+    def _deductions(self, name):
+        """`[(tds_amount, tds_percentage, borne_by)]` of a payment, as the TDS register shows them."""
+        return [
+            (flt(d.tds_amount), flt(d.tds_percentage), d.borne_by)
+            for d in frappe.get_all(payment_tds.TDS_DOCTYPE, filters={"project_payment": name},
+                                    fields=["tds_amount", "tds_percentage", "borne_by"])
+        ]
+
+    def _line_amount(self, cheque):
+        [line] = self._cheque(cheque).lines
+        return flt(line.amount)
+
+    def test_a_wo_cheque_is_written_for_the_amount_after_tds_and_paid_net(self):
+        """₹30,000 at 2%: the cheque is ₹29,400; L1 approves, ₹600 is withheld, the payment is the cheque."""
+        out = self._request_wo(30000, **self._cheque_fields(29400))
+        self.assertEqual((self._payment(out["name"]).status, flt(self._payment(out["name"]).amount)), ("Requested", 30000.0))
+        self.assertEqual(self._line_amount(out["cheque"]), 29400.0)
+        self.assertEqual(self._tds(out["name"]), [])
+
+        self._l1_approve(out["name"])
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount), pay.mode_of_payment, pay.cheque), (RECON, 29400.0, "Cheque", out["cheque"]))
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
+        self.assertEqual(self._issued(out["cheque"])[0], "Issued")
+
+    def test_the_approve_dialog_shows_the_request_and_the_tds_the_cheque_left_off(self):
+        """The approve dialog's line (`get_cheque_approval`): ₹29,400 on a ₹30,000 request, ₹600 TDS at 2%."""
+        out = self._request_wo(30000, **self._cheque_fields(29400))
+        [line] = get_cheque_approval(out["name"])["lines"]
+        self.assertEqual((line["payment"], flt(line["amount"])), (out["name"], 29400.0))
+        self.assertEqual(
+            line["tds_from_cheque"],
+            {"requested": 30000.0, "tds": 600.0, "rate": 2.0, "borne_by": payment_tds.BORNE_BY_VENDOR},
+        )
+
+    def test_a_wo_cheque_for_the_wrong_amount_is_refused_and_nothing_is_created(self):
+        """Rule 1: a cheque written for the gross (₹30,000) instead of ₹29,400 never gets in."""
+        fields = self._cheque_fields(30000)
         with self.assertRaisesRegex(
-            frappe.ValidationError, "A Work Order payment is paid Online: only a PO payment can be paid by cheque."
+            frappe.ValidationError, "Write this Work Order's cheque for ₹29,400, .* The cheque says ₹30,000."
         ):
-            self._request_wo(10000, **fields)
+            self._request_wo(30000, **fields)
         frappe.db.rollback()
         self.assertEqual(self._payments_of(SR, self.sr), [])
         self.assertEqual(frappe.get_all("Cheques", filters={"cheque_no": fields["cheque_no"]}, pluck="name"), [])
 
-    def test_an_online_wo_payment_cannot_become_a_cheque_payment(self):
-        """Spec #1477 (#1487): putting a Work Order payment on a cheque later is refused like asking for one."""
-        name = self.cheques.plant_payment(
-            self.fx, "Requested", project=self.project, vendor=self.vendor, document=(SR, self.sr), amount=10000,
-        )
-        cheque = self.cheques.plant_cheque(bank="ICICI Bank", cheque_no=self.cheques.number(), cheque_date=nowdate(),
-                                           amount=10000, vendor=self.vendor, description="Advance", attachment=PHOTO)
-        pay = frappe.get_doc(PAYMENT, name)
-        pay.update({"mode_of_payment": "Cheque", "cheque": cheque, "cheque_no": "1", "cheque_date": nowdate()})
-        # As the cheques service puts it on (`writer.link_payments`): a user's own save is refused before
-        # this rule is reached (review round 5, AA1).
-        from nirmaan_stack.services.cheques.writer import PUTTING_ON_CHEQUE
-        pay.flags[PUTTING_ON_CHEQUE] = True
-        with self.assertRaisesRegex(
-            frappe.ValidationError, "A Work Order payment is paid Online: only a PO payment can be paid by cheque."
-        ):
-            pay.save(ignore_permissions=True)
+    def test_a_wo_cheque_within_two_rupees_is_taken_and_withholds_what_it_left_off(self):
+        """A cheque is written in whole rupees: ₹29,401 on ₹30,000 at 2% passes, and ₹599 is withheld so
+        the payment is exactly the cheque the bank will pay."""
+        out = self._request_wo(30000, **self._cheque_fields(29401))
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 29401.0)
+        self.assertEqual(self._tds(out["name"]), [599.0])
+
+    def test_a_wo_cheque_keeps_its_request_rate_when_the_vendor_rate_changes(self):
+        """Q1 (owner, 2026-11-30): the vendor goes from 2% to 1% before approval; the cheque is printed for
+        ₹29,400, so ₹600 is withheld at 2%, not ₹300."""
+        out = self._request_wo(30000, **self._cheque_fields(29400))
+        frappe.db.set_value("Vendors", self.vendor, "tds_deduction_percentage", 1.0)
+        frappe.db.commit()
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 29400.0)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
+
+    def test_an_online_wo_payment_still_takes_the_rate_of_the_day(self):
+        """The cheque rule leaves Online alone: 2% at request, 1% at approval -> ₹300."""
+        out = self._request_wo(30000)
+        frappe.db.set_value("Vendors", self.vendor, "tds_deduction_percentage", 1.0)
+        frappe.db.commit()
+        doc = frappe.get_doc(PAYMENT, out["name"])
+        doc.update({"status": "Approved", "approval_date": nowdate()})
+        doc.save()
+        frappe.db.commit()
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount), pay.mode_of_payment), ("Approved", 29700.0, "Online"))
+        self.assertEqual(self._deductions(out["name"]), [(300.0, 1.0, payment_tds.BORNE_BY_VENDOR)])
+
+    def test_an_auto_approved_wo_cheque_is_taxed_from_its_cheque_and_moved_on(self):
+        """Below ₹15k the payment is born Approved: its TDS is withheld before its Cheque exists (the
+        request's flagged amount), then it moves on and the cheque is Issued."""
+        out = self._request_wo(10000, **self._cheque_fields(9800))
+        pay = self._payment(out["name"])
+        self.assertEqual((pay.status, flt(pay.amount)), (RECON, 9800.0))
+        self.assertEqual(self._deductions(out["name"]), [(200.0, 2.0, payment_tds.BORNE_BY_VENDOR)])
+        self.assertEqual(self._issued(out["cheque"])[0], "Issued")
+
+    def test_a_company_borne_wo_cheque_is_written_for_the_whole_request(self):
+        """A Miscellaneous Services Work Order: the vendor gets ₹30,000, the ₹600 is recorded as the company's."""
+        self.sr = self.fx.service_request(self.project, self.vendor, categories=["Miscellaneous Services"])
+        frappe.db.commit()
+        with self.assertRaisesRegex(frappe.ValidationError, "cheque for ₹30,000"):
+            self._request_wo(30000, **self._cheque_fields(29400))
         frappe.db.rollback()
-        self.assertEqual(self._payment(name).mode_of_payment, "Online")
+
+        out = self._request_wo(30000, **self._cheque_fields(30000))
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 30000.0)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+
+    def test_a_vendor_given_a_rate_after_the_request_has_it_recorded_as_company_tds(self):
+        """Q2 (owner, 2026-11-30): no rate at request, so the cheque is the whole ₹30,000; 2% by approval.
+        The cheque can't change, so the payment stays whole and the ₹600 is the company's."""
+        frappe.db.set_value("Vendors", self.vendor, "tds_deduction_percentage", 0)
+        frappe.db.commit()
+        out = self._request_wo(30000, **self._cheque_fields(30000))
+        frappe.db.set_value("Vendors", self.vendor, "tds_deduction_percentage", 2.0)
+        frappe.db.commit()
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 30000.0)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+
+    def test_a_wo_cheque_the_requester_says_the_company_bears_is_whole_and_company_tds(self):
+        """The Vendor / Company choice: an ordinary Work Order at 2%, Company chosen. The cheque is the whole
+        ₹30,000, the approve dialog and the Work Order page say the company pays ₹600 on top, the timeline
+        says who chose it, and approval records ₹600 Borne By Company with the payment whole."""
+        out = self._request_wo(30000, tds_by_company=1, **self._cheque_fields(30000))
+        self.assertTrue(frappe.get_all("Comment", filters={
+            "reference_doctype": PAYMENT, "reference_name": out["name"],
+            "content": ["like", "%TDS borne by the company%"]}))
+        [line] = get_cheque_approval(out["name"])["lines"]
+        self.assertEqual(line["tds_from_cheque"]["borne_by"], payment_tds.BORNE_BY_COMPANY)
+        self.assertEqual(waiting_payment_forecasts(self.sr)[out["name"]]["borne_by"], payment_tds.BORNE_BY_COMPANY)
+
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 30000.0)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+
+    def test_choosing_company_still_refuses_a_cheque_not_written_for_the_whole_amount(self):
+        """Company chosen means the cheque is the whole ₹30,000: a ₹29,400 cheque is refused, nothing made."""
+        with self.assertRaisesRegex(frappe.ValidationError, "cheque for ₹30,000"):
+            self._request_wo(30000, tds_by_company=1, **self._cheque_fields(29400))
+        frappe.db.rollback()
+        self.assertEqual(self._payments_of(SR, self.sr), [])
+
+    def test_a_whole_cheque_one_rupee_short_is_company_tds_not_one_rupee_of_vendor_tds(self):
+        """Review #4: a Misc Work Order's ₹29,999 cheque (within the ₹2) is the whole request: ₹600 Company,
+        never ₹1 Borne By Vendor."""
+        self.sr = self.fx.service_request(self.project, self.vendor, categories=["Miscellaneous Services"])
+        frappe.db.commit()
+        out = self._request_wo(30000, **self._cheque_fields(29999))
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 30000.0)
+        self.assertEqual(self._deductions(out["name"]), [(600.0, 2.0, payment_tds.BORNE_BY_COMPANY)])
+
+    def test_a_waiting_vendor_cheque_previews_the_tds_its_cheque_left_off_not_todays_rate(self):
+        """Review #3: 2% at request (₹29,400 cheque), 1% by approval day. The Work Order page and the approve
+        dialogs preview ₹600 Vendor, what approval will record, not ₹300 at today's rate."""
+        out = self._request_wo(30000, **self._cheque_fields(29400))
+        frappe.db.set_value("Vendors", self.vendor, "tds_deduction_percentage", 1.0)
+        frappe.db.commit()
+        expected = {"rate": 2.0, "tds": 600.0, "vendor_gets": 29400.0, "borne_by": payment_tds.BORNE_BY_VENDOR}
+        self.assertEqual(waiting_payment_forecasts(self.sr)[out["name"]], expected)
+        rows = frappe.get_all(PAYMENT, filters={"name": out["name"]}, fields=[
+            "name", "document_type", "document_name", "vendor", "amount", "is_gst_payment"])
+        self.assertEqual(payment_forecasts(rows)[out["name"]], expected)
+
+    def test_a_wo_gst_payment_cheque_is_written_for_the_whole_amount_untaxed(self):
+        """A GST payment is never taxed (ADR-0030): its cheque is the whole amount, nothing is withheld.
+        Raised by the Administrator system account, the one raiser with no GST request (`raises_gst_directly`)."""
+        self.sr = self.fx.service_request(self.project, self.vendor, gst=True, gst_invoiced=10000000)
+        frappe.db.commit()
+        out = self._request_wo(20000, is_gst_payment=1, **self._cheque_fields(20000))
+        self._l1_approve(out["name"])
+        self.assertEqual(flt(self._payment(out["name"]).amount), 20000.0)
+        self.assertEqual(self._deductions(out["name"]), [])
+
+    def test_bulk_approve_takes_a_wo_cheques_tds_then_moves_it_on(self):
+        out = self._request_wo(20000, **self._cheque_fields(19600))
+        with patch.object(bulk_actions, "_emit_approve_summary"):
+            res = bulk_actions.bulk_lead_approve_payments([out["name"]], "approve")["data"]
+        self.assertEqual(res["succeeded"], [out["name"]])
+        self.assertEqual(res["tds_failed"], [])
+        self.assertEqual((self._payment(out["name"]).status, flt(self._payment(out["name"]).amount)), (RECON, 19600.0))
+        self.assertEqual(self._tds(out["name"]), [400.0])
+        self.assertEqual(self._issued(out["cheque"])[0], "Issued")
 
     def test_a_wo_cheque_payment_already_in_flight_finishes_as_it_is(self):
         """One requested before the rule keeps saving and moving: CEO approval takes it on."""

@@ -11,9 +11,8 @@ import { LINE_TYPE } from "./chequeLines";
  *
  * A deposit is handed to a vendor (or a landlord) as a guarantee and never cashed. It is made out to a Vendor
  * or a typed name, needs its photo and a typed issue date (today by default), may leave the Cheque/Payment Date
- * blank, and may name the Vendor's POs and
- * Work Orders it secures: one "Secured PO/WO" line each, record only, no payment, no amount. A Work Order is paid
- * Online, never by cheque, but its Vendor may hold a deposit for it (ADR-0035 Amendment C). It is Issued as
+ * blank, and may name the Vendor's POs and Work Orders it secures: one "Secured PO/WO" line each, record only, no
+ * payment, no amount (ADR-0035 Amendment C). It is Issued as
  * soon as it is saved, and Cancelled ("marked returned") by Accounts with a note.
  *
  * The server is the enforcement (`services/cheques/rules.py`: `header_problem`, `secured_line_problem`,

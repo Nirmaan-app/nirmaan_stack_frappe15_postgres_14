@@ -6,8 +6,8 @@
 
 * `validate_mode_change` -- the mode changes only through a Cheque, which is what lets `mode_of_payment`
   drop `set_only_once`. The rule itself is pure: `payment_rules.mode_change_problem`.
-* `validate_cheque_mode` -- a payment requested in, or changing to, Cheque mode must be a PO payment: Work
-  Order payments are paid Online (#1487). The rule itself is pure: `payment_rules.cheque_mode_problem`.
+* `validate_cheque_mode` -- a payment requested in, or changing to, Cheque mode must be a PO or Work Order
+  payment (ADR-0035 Amendment D). The rule itself is pure: `payment_rules.cheque_mode_problem`.
 * `validate_paid_by_clear` -- a cheque payment moves into Paid only in the clear of its cheque, and never out
   of it (#1552, ADR-0035 Amendment B). The rule itself is pure: `payment_rules.paid_move_problem`.
 * `validate_on_a_cheque` -- a payment in Cheque mode always has its cheque (#1552). The rule itself is pure:
@@ -15,16 +15,20 @@
 * `validate_credit_cheque_date` -- until a Credit PO term's due date, its cheque is dated on or after it, checked
   again at every approval and cheque date change (owner, 2026-10-31). The rule itself is pure:
   `payment_rules.credit_cheque_date_problem`.
+
+And one read for the TDS module: `wo_cheque_amount`, what a Work Order cheque pays for its payment, from which
+approval takes the tax (ADR-0035 Amendment D).
 """
 
 import frappe
 from frappe import _
 from frappe.utils import today
 
-from nirmaan_stack.services.cheque_payments import is_cheque
+from nirmaan_stack.services.cheque_payments import MODE_CHEQUE, is_cheque
 from nirmaan_stack.services.cheques.lines import cheques_naming
 from nirmaan_stack.services.cheques.approval_rules import is_approval
 from nirmaan_stack.services.cheques.payment_rules import (
+    CHEQUE_AMOUNT_FLAG,
     CHEQUE_FOLLOWS_FLAG,
     CLEARING_FLAG,
     CREDIT_TERM,
@@ -34,7 +38,7 @@ from nirmaan_stack.services.cheques.payment_rules import (
     no_cheque_problem,
     paid_move_problem,
 )
-from nirmaan_stack.services.cheques.rules import PAYMENT_DOCTYPE
+from nirmaan_stack.services.cheques.rules import MADE_FROM_PO_WO_PAGE, PAYMENT_DOCTYPE, WORK_ORDER_DOCTYPE
 from nirmaan_stack.services.cheques.writer import CHEQUES, PUTTING_ON_CHEQUE
 
 PO_PAYMENT_TERMS = "PO Payment Terms"
@@ -61,10 +65,10 @@ def validate_mode_change(pay) -> None:
 
 
 def validate_cheque_mode(pay) -> None:
-    """Refuse a Project Payment becoming a Cheque payment on anything but a PO (`payment_rules.cheque_mode_problem`):
-    a new one requested in Cheque mode, or a saved one changing to it (put on a cheque). Called from its
-    `validate`, so it holds for every path, before the insert's `after_insert` commits. A Work Order payment
-    already in Cheque mode finishes as it is (spec #1477 story 88)."""
+    """Refuse a Project Payment becoming a Cheque payment on anything but a PO or Work Order
+    (`payment_rules.cheque_mode_problem`): a new one requested in Cheque mode, or a saved one changing to it
+    (put on a cheque). Called from its `validate`, so it holds for every path, before the insert's
+    `after_insert` commits. A payment already in Cheque mode finishes as it is."""
     if not is_cheque(pay):
         return
     before = None if pay.is_new() else pay.get_doc_before_save()
@@ -135,6 +139,66 @@ def validate_credit_cheque_date(pay) -> None:
     problem = credit_cheque_date_problem(cheque_date=pay.get("cheque_date"), due_date=due_date, today=today())
     if problem:
         frappe.throw(_(problem), title=_("Cheque dated before the due date"))
+
+
+def wo_cheque_amount(pay) -> float | None:
+    """What the cheque pays for the Work Order cheque payment `pay`, or None when approval should take the
+    vendor's rate as for any payment (ADR-0035 Amendment D, rule 2; the TDS module's `record_deduction` asks).
+
+    A number only for a Work Order payment in Cheque mode whose cheque Request Payment made:
+    * while it is being inserted (born Approved, its TDS withheld in `after_insert` before the Cheque exists),
+      the amount Request Payment flagged (`CHEQUE_AMOUNT_FLAG`, `api/payments/payment_cheque.expect_new_cheque`);
+    * afterwards, the amount of its line on its Cheque, made on the PO/WO page and not Old-type.
+
+    None for an Online payment, a PO payment, and a Work Order payment on an Old-type or Report-made cheque
+    from before spec #1477: those keep today's rule, the vendor's rate on the day of approval.
+    """
+    if (pay.get("document_type") or "").strip() != WORK_ORDER_DOCTYPE or not is_cheque(pay):
+        return None
+    flagged = pay.flags.get(CHEQUE_AMOUNT_FLAG)
+    if flagged is not None:
+        return float(flagged)
+    cheque = pay.get("cheque")
+    if not cheque:
+        return None
+    made_from, old_type = frappe.db.get_value(CHEQUES, cheque, ["made_from", "old_type"]) or (None, 1)
+    if made_from != MADE_FROM_PO_WO_PAGE or old_type:
+        return None
+    amount = frappe.db.get_value(
+        "Cheque Line",
+        {"parent": cheque, "parenttype": CHEQUES, "payment_doctype": PAYMENT_DOCTYPE, "payment_name": pay.name},
+        "amount",
+    )
+    return float(amount) if amount is not None else None
+
+
+def wo_cheque_amounts(payment_names) -> dict[str, float]:
+    """`wo_cheque_amount` for many saved payments at once: `{payment: its cheque line's amount}` for each
+    Work Order payment in Cheque mode on a cheque Request Payment made (PO/WO page, not Old-type); the rest
+    are absent. One query; for the forecasts of a page or an approve dialog (`tds_forecast`)."""
+    names = [n for n in (payment_names or []) if n]
+    if not names:
+        return {}
+    rows = frappe.db.sql(
+        f"""
+        SELECT p.name, l.amount
+        FROM "tab{PAYMENT_DOCTYPE}" p
+        JOIN "tab{CHEQUES}" c ON c.name = p.cheque
+        JOIN "tabCheque Line" l ON l.parent = c.name AND l.parenttype = %(cheques)s
+             AND l.payment_doctype = %(payment_doctype)s AND l.payment_name = p.name
+        WHERE p.name IN %(names)s
+          AND p.document_type = %(work_order)s
+          AND p.mode_of_payment = %(cheque_mode)s
+          AND c.made_from = %(made_from)s
+          AND COALESCE(c.old_type, 0) = 0
+        """,
+        {
+            "names": tuple(names), "cheques": CHEQUES, "payment_doctype": PAYMENT_DOCTYPE,
+            "work_order": WORK_ORDER_DOCTYPE, "cheque_mode": MODE_CHEQUE, "made_from": MADE_FROM_PO_WO_PAGE,
+        },
+        as_dict=True,
+    )
+    return {row.name: float(row.amount) for row in rows if row.amount is not None}
 
 
 def _cheques_listing(payment: str) -> set[str]:

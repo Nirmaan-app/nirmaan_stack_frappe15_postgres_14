@@ -58,6 +58,17 @@ widening TDS to Procurement Orders sends those back through the after-TDS path a
 `move_to_reconciliation` retries `record_deduction` (idempotent) before leaving `Approved`, because nothing can record a
 deduction once the payment has left it. The cheque is written for the NET figure (after TDS).
 
+**A Work Order cheque's tax comes FROM THE CHEQUE, not the vendor's rate that day (ADR-0035 Amendment D,
+2026-11-30).** The request refuses a cheque not written for what it leaves the vendor, ±₹2
+(`payment_rules.wo_cheque_amount_problem`). At approval `record_deduction` hands a Work Order payment on a cheque
+Request Payment made (`payment_mode.wo_cheque_amount`: the flagged amount at insert, then its Cheque line) to
+`_record_cheque_deduction`: tax = request − cheque, Borne By Vendor, at the rate that works out to; a cheque for the
+whole request keeps the payment whole and records a day's-rate tax as Company. ₹30,000 on a ₹29,400 cheque → ₹600
+at 2% even if the vendor is at 1% by then. Online payments and payments on older (Old-type / Report-made) cheques
+are untouched. The requester may choose Company in Request Payment (`tds_by_company`): the cheque is then the whole
+amount, and that is the only way Rule 1 takes a whole cheque on a vendor-borne Work Order. A gap of ₹2 or less is
+the whole request. Approval and every preview read one figure, `tds_forecast.cheque_figures`.
+
 **Unchanged by this:** the bulk-approval exemption (`bulk_actions._record_bulk_deductions` deducts
 post-commit, and bulk approve is itself an earlier-step approval), the `from_adjustment` exemption, and
 tax already withheld — nothing here removes or restates an existing deduction.

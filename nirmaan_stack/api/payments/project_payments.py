@@ -3,7 +3,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, nowdate, today
+from frappe.utils import cint, flt, nowdate, today
 
 from nirmaan_stack.constants.authorized_users import CEO_AUTHORIZED_USER
 from nirmaan_stack.services.approval_raiser import raiser_level
@@ -26,6 +26,7 @@ from nirmaan_stack.api.payments.payment_cheque import (
     mark_credit_payment_cheque,
     put_on_new_cheque,
     refuse_unless_cheque_can_be_made,
+    refuse_unless_wo_cheque_matches,
 )
 # api -> service is the one legal direction (ADR-0010). See `reference_guard.py`'s module
 # docstring: this call site and `settle._assert_reference_is_free` must move together.
@@ -104,6 +105,10 @@ def insert_requested_payment(src, amount, gst_payment: bool, payload: dict, *, g
     # Before the insert: its `after_insert` commits, so a refusal after it would come too late.
     cheque = cheque_header(payload, vendor=src.vendor)
     refuse_unless_cheque_can_be_made(cheque)
+    # A Work Order cheque the requester chose the company bears the TDS of: written for the whole amount.
+    company_bears_tds = refuse_unless_wo_cheque_matches(
+        src, amount, gst_payment, cheque, tds_by_company=bool(cint(payload.get("tds_by_company")))
+    )
 
     # ── create payment doc  (ACID wrapper) ─────────────────────────
     # Small payments auto-approve; negative refunds (amount < 0) always go
@@ -147,6 +152,11 @@ def insert_requested_payment(src, amount, gst_payment: bool, payload: dict, *, g
     elif l1_cleared and not gst_request:
         # An approved GST request's payment is commented by the approval itself, naming the decider.
         _comment_raiser_approval(pay, ceo_cleared, raiser)
+
+    if company_bears_tds:
+        # Who chose it, on the payment's timeline: the approver sees the tax on top in the approve dialog.
+        pay.add_comment("Comment", _("TDS borne by the company: the cheque is written for the whole {0}.").format(
+            frappe.format_value(pay.amount, "Currency")))
 
     cheque_name = put_on_new_cheque(pay.name, cheque)
     return pay, cheque_name, status

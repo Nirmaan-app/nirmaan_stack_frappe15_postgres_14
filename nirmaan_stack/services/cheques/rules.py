@@ -329,8 +329,7 @@ def secured_line_problem(line: ChequeLineInput, *, cheque_vendor: str | None, re
 
     `record` is the PO / Work Order's `{project, vendor}` (None when it does not exist). The line names one
     of the cheque's Vendor's POs or Work Orders, so a cheque made out to a typed payee names none. A Work
-    Order is paid Online, never by cheque, yet its Vendor may still hold a deposit for it: a deposit pays
-    nothing (ADR-0035 Amendment C). Its project is the record's own (the caller fills it in when the form
+    Order's Vendor may hold a deposit for it: a deposit pays nothing (ADR-0035 Amendment C). Its project is the record's own (the caller fills it in when the form
     sent none).
     """
     if not cheque_vendor:

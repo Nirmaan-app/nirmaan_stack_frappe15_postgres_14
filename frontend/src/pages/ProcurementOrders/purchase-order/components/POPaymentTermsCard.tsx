@@ -67,7 +67,9 @@ import {
   isPaymentModeComplete,
   paymentModeArgs,
   PaymentModeArgs,
+  PAYMENT_MODE_CHEQUE,
 } from "@/pages/ProjectPayments/paymentMode";
+import { useRefreshPoChequesCard } from "@/components/cheques/useRefreshPoChequesCard";
 import { useEarlyCreditCheque } from "@/pages/ProjectPayments/hooks/useEarlyCreditCheque";
 import {
   canPayCreditByCheque,
@@ -962,6 +964,8 @@ export const POPaymentTermsCard: React.FC<POPaymentTermsCardProps> = ({
   projectPaymentsMutate,
   isLocked
 }) => {
+  // Above the early return: a hook runs on every render (rules-of-hooks).
+  const refreshChequesCard = useRefreshPoChequesCard();
   if (!PO)
     return (
       <Card className="rounded-sm shadow-md col-span-3 max-[1279px]:col-span-full">
@@ -1123,6 +1127,8 @@ export const POPaymentTermsCard: React.FC<POPaymentTermsCardProps> = ({
       }
       poMutate();
       projectPaymentsMutate();
+      // A cheque request made the PO's cheque: show it in the cheques card at once.
+      if (mode?.mode_of_payment === PAYMENT_MODE_CHEQUE) refreshChequesCard(PO.name);
     } catch (error) {
       console.log("getting error toast why ", error.message);
       toast({
