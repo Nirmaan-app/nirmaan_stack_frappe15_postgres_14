@@ -3009,13 +3009,13 @@ import tempfile as _tempfile
 
 import openpyxl as _openpyxl
 
+from nirmaan_stack.api.boq.wizard import export_merges
 from nirmaan_stack.api.boq.wizard.export_writeback import (
     _COLOR_HEX,
     _PRICED_HIGHLIGHT_HEX,
     _apply_colors,
     _apply_priced_highlight,
     _assert_fidelity,
-    _col_is_empty,
     _fidelity_snapshot,
     _generate_priced_workbook,
     _resolve_sheet_plan,
@@ -3211,11 +3211,11 @@ class TestExportWritebackPureHelpers(FrappeTestCase):
         self.assertEqual(col, "L", "skips every occupied trailing column, not just the first")
         self.assertEqual(ws["L34"].value, "x")
 
-    def test_col_is_empty(self):
+    def test_column_is_free(self):
         wb, ws = _new_ws()
-        self.assertTrue(_col_is_empty(ws, 10))
+        self.assertTrue(export_merges.column_is_free(ws, 10, 1))
         ws["J7"] = 0          # a real 0 is data, not empty
-        self.assertFalse(_col_is_empty(ws, 10))
+        self.assertFalse(export_merges.column_is_free(ws, 10, 1))
 
     def test_fidelity_snapshot_clean_round_trip_passes(self):
         wb, ws = _new_ws()
@@ -3972,7 +3972,8 @@ class TestCopyForward(FrappeTestCase):
     def test_plan_counts(self):
         res = get_copy_forward_plan(boq_name=self.boq, sheet_name=self.sheet, from_version=1)
         self.assertEqual(res["counts"], {
-            "clean": 1, "conflict": 1, "non_match": 2, "no_rate_column": 1, "non_priceable": 1,
+            "clean": 1, "conflict": 1, "non_match": 2, "no_rate_column": 1, "merged_row": 0,
+            "non_priceable": 1,
         })
         self.assertEqual(res["current_version"], 2)
         self.assertTrue(res["current_formulas_complete"])
@@ -4229,7 +4230,8 @@ class TestCopyForwardN2Matching(FrappeTestCase):
     def test_counts_reflect_the_n2_rule(self):
         res = get_copy_forward_plan(boq_name=self.boq, sheet_name=self.SHEET, from_version=1)
         self.assertEqual(res["counts"], {
-            "clean": 3, "conflict": 0, "non_match": 2, "no_rate_column": 0, "non_priceable": 0,
+            "clean": 3, "conflict": 0, "non_match": 2, "no_rate_column": 0, "merged_row": 0,
+            "non_priceable": 0,
         })
 
     def test_the_written_description_is_the_destinations_not_the_sources(self):

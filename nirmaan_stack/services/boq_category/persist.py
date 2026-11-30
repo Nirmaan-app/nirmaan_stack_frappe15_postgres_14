@@ -110,6 +110,33 @@ def _qty_bearing_node_names(nodes) -> set:
     return result
 
 
+# ── Committed-node merged-row test (spec #1773) ─────────────────────────────────────────
+# THE single definition of "is this a merged row": a committed node whose merged_into_row names
+# the Excel row of the vertical merge's top it sits below (set at parse, copied at commit; 0 or
+# empty = not merged). Placed beside the qty-bearing rule for the same reason: service and API
+# callers both read it without a service -> api import. Each returns the top row, so a caller can
+# name it; None / absent means "not a merged row".
+def node_merged_into_row(node_name: str) -> int | None:
+    """The top row this committed node is merged into, or None when it is not a merged row."""
+    return frappe.db.get_value(_BOQ_NODES, node_name, "merged_into_row") or None
+
+
+def merged_into_row_by_node(node_names) -> dict:
+    """The BATCHED analog of node_merged_into_row: {node name: top row} for the merged rows among
+    `node_names`, in one query. A node that is not a merged row is absent from the result."""
+    names = list(node_names)
+    if not names:
+        return {}
+    return {
+        r["name"]: r["merged_into_row"]
+        for r in frappe.get_all(
+            _BOQ_NODES,
+            filters={"name": ["in", names], "merged_into_row": [">", 0]},
+            fields=["name", "merged_into_row"],
+        )
+    }
+
+
 # ── Multi-engine per-row resolution ladder (relocated from classify.py, Slice 1a) ──────
 # THE single source of truth for "one row's resolved effective category across every discipline
 # that classified it". Lives in the SERVICE layer so BOTH api callers share ONE ladder without an
@@ -185,6 +212,21 @@ def _current_sheet_doc(boq, sheet_name, committed_version):
     )
 
 
+def _category_nodes(boq, sheet_doc, fields):
+    """The current committed nodes of one sheet that may hold a category: every node but a merged
+    row (spec #1773), whose merge's top row carries the item and its category. THE one node read
+    behind the blank count, the freeze stamp set and eligible_excel_rows, so the gate count, the
+    freeze summary and the surfaced blank count all leave merged rows out together. Callers still
+    filter by node_type."""
+    nodes = frappe.get_all(
+        _BOQ_NODES,
+        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
+        fields=["name", *fields],
+    )
+    merged = merged_into_row_by_node(n["name"] for n in nodes)
+    return [n for n in nodes if n["name"] not in merged]
+
+
 def blank_category_eligible_rows(boq, sheet_name, committed_version, population="eligible"):
     """Rows of the chosen POPULATION whose RESOLVED effective category is BLANK across EVERY
     discipline that classified the sheet -- using the SAME resolve_row_ladder that
@@ -222,11 +264,7 @@ def blank_category_eligible_rows(boq, sheet_name, committed_version, population=
 
     # `name` + `qty` are fetched for BOTH populations (a free column add -- no extra query); the
     # rate_editable branch is the only consumer of them (via the ONE batched child query below).
-    nodes = frappe.get_all(
-        _BOQ_NODES,
-        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-        fields=["name", "source_row_number", "node_type", "qty"],
-    )
+    nodes = _category_nodes(boq, sheet_doc, ["source_row_number", "node_type", "qty"])
     if population == "rate_editable":
         qty_bearing = _qty_bearing_node_names(nodes)   # ONE batched child query
         pop_rows = [
@@ -285,11 +323,7 @@ def resolved_category_stamp_targets(boq, sheet_name, committed_version):
     if not sheet_doc:
         return []
 
-    nodes = frappe.get_all(
-        _BOQ_NODES,
-        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-        fields=["source_row_number", "node_type"],
-    )
+    nodes = _category_nodes(boq, sheet_doc, ["source_row_number", "node_type"])
     eligible = [
         n["source_row_number"]
         for n in nodes
@@ -342,11 +376,7 @@ def eligible_excel_rows(boq, sheet_name, committed_version) -> set:
         return set()
     return {
         n["source_row_number"]
-        for n in frappe.get_all(
-            _BOQ_NODES,
-            filters={"boq": boq, "sheet": sheet_doc, "is_current": 1},
-            fields=["source_row_number", "node_type"],
-        )
+        for n in _category_nodes(boq, sheet_doc, ["source_row_number", "node_type"])
         if (n.get("node_type") or "").strip() in _ELIGIBLE_NODE_TYPES
     }
 

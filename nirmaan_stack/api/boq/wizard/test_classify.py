@@ -789,14 +789,17 @@ class TestReclassifyClearsOverride(FrappeTestCase):
         cls.boq = _new_boq(cls.project.name, "Reclassify Clear BoQ")
         cls.sheetA = "ClearFixA "  # VERBATIM trailing space (#152)
         cls.sheetB = "ClearFixB "
-        _new_sheet(cls.boq, cls.sheetA)
+        sheet_a = _new_sheet(cls.boq, cls.sheetA)
         _new_sheet(cls.boq, cls.sheetB)
+        # set_row_category resolves the committed row first (#1780), so row 11 needs its node.
+        _node(cls.boq, sheet_a, "Line Item", 11, None, "LI row 11", 1)
         cls.disc = "Electrical"
         frappe.db.commit()
 
     @classmethod
     def tearDownClass(cls):
         frappe.db.delete(_ROW_CATEGORY, {"boq": cls.boq})
+        purge_docs("BOQ Nodes", {"boq": cls.boq})
         purge_docs("BoQ Sheet", {"boq": cls.boq})
         frappe.db.commit()
         purge_boq(cls.boq)
@@ -1493,7 +1496,9 @@ class TestSetRowCategory(FrappeTestCase):
         cls.project = _make_project()
         cls.boq = _new_boq(cls.project.name, "Set Category BoQ")
         cls.sheet = "SetFix "
-        _new_sheet(cls.boq, cls.sheet)
+        sheet_doc = _new_sheet(cls.boq, cls.sheet)
+        # set_row_category resolves the committed row first (#1780), so row 11 needs its node.
+        _node(cls.boq, sheet_doc, "Line Item", 11, None, "LI row 11", 1)
         persist.write_row_categories(cls.boq, cls.sheet, 1, "Electrical", [
             _cat_row(11, rule_category_id="panels", rule_band="LOW", ai_category_id="",
                      ai_confidence=0.0, final_category_id="", routing="Needs review",
@@ -1503,6 +1508,7 @@ class TestSetRowCategory(FrappeTestCase):
     @classmethod
     def tearDownClass(cls):
         frappe.db.delete(_ROW_CATEGORY, {"boq": cls.boq})
+        purge_docs("BOQ Nodes", {"boq": cls.boq})
         purge_docs("BoQ Sheet", {"boq": cls.boq})
         frappe.db.commit()
         purge_boq(cls.boq)

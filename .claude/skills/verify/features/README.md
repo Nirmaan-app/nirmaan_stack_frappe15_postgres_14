@@ -157,3 +157,15 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   `--part marker-patch` runs the #1649 patch on the env and walks the Cashbook pill before and after it).
   `BIN/walk_cashbook_bill_approval.py` walks #1755: the import's bills Approved on arrival, a person's upload alone
   on Pending Invoice Approvals -> Cashbook, and an import bill Mismatched and Auto-approved on All Invoices.
+- [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
+  shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
+  blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber
+  and opens no picker, so it never needs a category (#1780); and no BCS cost, remark, colour, Looks OK or
+  document-vs-formula input on one, by any path (#1781); on the review screen it is a Note under its top row
+  with no expand caret, and the top row's `Change row type` confirm names the merged rows that stay (#1788); a
+  remark, colour, BCS cost or category stored on one before it was known to be merged shows nowhere (#1773 review).
+  Walked by `BIN/walk_boq_merged_rows.py`; the carries onto merged rows (#1783), applied, by
+  `BIN/walk_boq_merged_rows_carry.py`; the spec's other user stories (counts, Summary, suggestions, freeze, the
+  per-row saves' refusals, rate cut and fill, the revision's own marks) by `BIN/walk_boq_merged_rows_spec.py`; the
+  marking job on old BoQs, their locks and both priced downloads (owner's OK: they fetch from the bucket) by
+  `BIN/walk_boq_merged_rows_job.py`.

@@ -57,6 +57,7 @@ from nirmaan_stack.api.boq.wizard.review_screen import (
     _SHEET_FINALIZED,
     _apply_and_save_row_edit,
     _get_sheet_wizard_status,
+    _guard_not_merged_rows,
     _guard_row_at_parser_baseline,
     _guard_sheet_not_frozen,
     resolve_effective,
@@ -515,6 +516,7 @@ def accept_ai_suggestion(
     # human edit), BLOCK -- the user must Revert to parser first. (A standing CLAUDE
     # acceptance also blocks: re-accepting an already-accepted Claude suggestion is itself a
     # no-op-or-overwrite, so the same gate applies.) This replaces the prior silent overwrite.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index])  # spec #1773, #1788
     _guard_row_at_parser_baseline(boq_name, sheet_name, row_index)
 
     row_name = frappe.db.get_value(

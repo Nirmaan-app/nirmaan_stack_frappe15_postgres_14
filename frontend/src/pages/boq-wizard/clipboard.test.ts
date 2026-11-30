@@ -9,6 +9,7 @@ import {
   shapesMatch,
   classifyPasteTarget,
   foldBcsWrites,
+  canCopyFrom,
 } from "./clipboard";
 
 describe("selectionRect", () => {
@@ -144,6 +145,23 @@ describe("classifyPasteTarget (all three verdicts)", () => {
   });
 });
 
+describe("classifyPasteTarget on a merged row (#1781)", () => {
+  it("SKIP_MERGED_ROW: a remark, cost or rate never lands on a merged row", () => {
+    // A remark used to be WRITE onto any row; a merged row now takes none.
+    expect(classifyPasteTarget("remark", "remark", true, true)).toBe("SKIP_MERGED_ROW");
+    expect(classifyPasteTarget("bcs", "bcs", true, true)).toBe("SKIP_MERGED_ROW");
+    expect(classifyPasteTarget("rate", "rate", false, true)).toBe("SKIP_MERGED_ROW");
+  });
+
+  it("cross-kind still wins on a merged row (kind is checked first)", () => {
+    expect(classifyPasteTarget("remark", "rate", true, true)).toBe("SKIP_CROSS_KIND");
+  });
+
+  it("an unmerged row's remark is still WRITE", () => {
+    expect(classifyPasteTarget("remark", "remark", true, false)).toBe("WRITE");
+  });
+});
+
 describe("foldBcsWrites -- N cost cells become ONE whole-row save per row", () => {
   // ⚠️ THE ROW-VS-CELL SHAPE. save_row_bcs_rates is a WHOLE-ROW snapshot write that zeroes
   // any rate it is not given, so a paste spanning several cost columns must gather each row's
@@ -215,5 +233,15 @@ describe("foldBcsWrites -- N cost cells become ONE whole-row save per row", () =
   it("omits an absent description rather than sending an empty one", () => {
     const writes = foldBcsWrites([{ excelRow: 7, field: "supply_rate", value: 1 }], base);
     expect(writes[0].args.description).toBeUndefined();
+  });
+});
+
+describe("canCopyFrom (#1773 review)", () => {
+  it("a copy or fill-down reads nothing from a merged row: its stored rate, cost and remark stay hidden", () => {
+    expect(canCopyFrom({ merged_into_row: 7 })).toBe(false);
+  });
+  it("any other row is copied as before", () => {
+    expect(canCopyFrom({ merged_into_row: 0 })).toBe(true);
+    expect(canCopyFrom({})).toBe(true);
   });
 });

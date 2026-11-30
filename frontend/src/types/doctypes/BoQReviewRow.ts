@@ -166,4 +166,6 @@ export interface BoQReviewRowDocType {
 	ai_flags_ok_by?: string | null
 	/** Review Flags Looks OK At : Datetime */
 	ai_flags_ok_at?: string | null
+	/** Merged Into Row : Int */
+	merged_into_row?: number
 }

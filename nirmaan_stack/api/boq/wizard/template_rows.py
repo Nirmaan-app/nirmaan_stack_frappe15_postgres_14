@@ -55,12 +55,48 @@ from nirmaan_stack.api.boq.wizard.row_renumber import (
     _insert_shift,
     _insert_shift_attached,
     derive_source_row_offset,
+    remap_merge_marks,
 )
 
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def read_excel_rows(doctype: str, filters: dict) -> list:
+    """One sheet's rows (`doctype` BoQ Review Row or BoQ Template Row) as restamp_excel_rows
+    needs them, read BEFORE an insert / delete moves row_index."""
+    return frappe.db.get_all(
+        doctype, filters=filters,
+        fields=["name", "row_index", "source_row_number", "merged_into_row"],
+    )
+
+
+def restamp_excel_rows(doctype: str, filters: dict, before: list,
+                       update_modified: bool = True) -> None:
+    """After an insert / delete on one sheet: stamp every row's source_row_number ("Excel Row")
+    = row_index + the sheet's offset, then move each merged row's mark (merged_into_row, spec
+    #1773) with its top row's Excel row, or clear it when the top row is gone
+    (row_renumber.remap_merge_marks). `before` is read_excel_rows from before the edit: the
+    offset must come from those consistent rows (derive_source_row_offset).
+
+    Raw set_value is safe here: neither doctype has doc_events or controller hooks, and both
+    values are recomputed from the rows themselves, never shifted by a delta."""
+    srn_offset = derive_source_row_offset((r.row_index, r.source_row_number) for r in before)
+    srn_after = {}
+    for r in frappe.db.get_all(doctype, filters=filters,
+                               fields=["name", "row_index", "source_row_number"]):
+        srn_after[r.name] = r.row_index + srn_offset
+        if srn_after[r.name] != (r.source_row_number or 0):
+            frappe.db.set_value(doctype, r.name, "source_row_number", srn_after[r.name],
+                                update_modified=update_modified)
+    marks = remap_merge_marks(
+        ((r.name, r.source_row_number, r.merged_into_row) for r in before), srn_after
+    )
+    for name, mark in marks.items():
+        frappe.db.set_value(doctype, name, "merged_into_row", mark,
+                            update_modified=update_modified)
+
 
 def _guard_template_write(boq_name: str, sheet_name: str) -> None:
     """Shared guard chain for both endpoints (ADR-0013 D6).
@@ -208,14 +244,8 @@ def create_review_row(
     # the shift below moves row_index). Stamped back after the insert as
     # source_row_number = row_index + offset. Deriving it post-shift would erode the offset by
     # 1 per interior insert (row_index moves, source_row_number does not) -> re-introduces srn 0.
-    _srn_offset = derive_source_row_offset(
-        (r.row_index, r.source_row_number)
-        for r in frappe.db.get_all(
-            "BoQ Review Row",
-            filters={"boq": boq_name, "sheet_name": sheet_name},
-            fields=["row_index", "source_row_number"],
-        )
-    )
+    _sheet = {"boq": boq_name, "sheet_name": sheet_name}
+    _before = read_excel_rows("BoQ Review Row", _sheet)
 
     # --- Renumber-on-insert: shift row_index + remap pointers for every affected row ---
     rows = _load_pointer_rows(boq_name, sheet_name)
@@ -267,16 +297,7 @@ def create_review_row(
     # export (openpyxl rejects row 0). Stamp the whole sheet srn = row_index + offset (offset
     # captured pre-insert) so the new row gets a non-zero number and any pre-existing stray 0
     # self-heals on this edit. Fix-forward, no backfill.
-    for _r in frappe.db.get_all(
-        "BoQ Review Row",
-        filters={"boq": boq_name, "sheet_name": sheet_name},
-        fields=["name", "row_index", "source_row_number"],
-    ):
-        _want = _r.row_index + _srn_offset
-        if _want != (_r.source_row_number or 0):
-            frappe.db.set_value(
-                "BoQ Review Row", _r.name, "source_row_number", _want, update_modified=False
-            )
+    restamp_excel_rows("BoQ Review Row", _sheet, _before, update_modified=False)
 
     frappe.db.commit()
 
@@ -340,14 +361,8 @@ def delete_review_row(boq_name: str = None, sheet_name: str = None, row_index=No
 
     # Capture the stable Excel-row offset from the CONSISTENT pre-delete rows (before the
     # reverse-renumber below moves row_index). Stamped back after as srn = row_index + offset.
-    _srn_offset = derive_source_row_offset(
-        (r.row_index, r.source_row_number)
-        for r in frappe.db.get_all(
-            "BoQ Review Row",
-            filters={"boq": boq_name, "sheet_name": sheet_name},
-            fields=["row_index", "source_row_number"],
-        )
-    )
+    _sheet = {"boq": boq_name, "sheet_name": sheet_name}
+    _before = read_excel_rows("BoQ Review Row", _sheet)
 
     rows = _load_pointer_rows(boq_name, sheet_name)
 
@@ -395,16 +410,7 @@ def delete_review_row(boq_name: str = None, sheet_name: str = None, row_index=No
     # gap / collision (or a pre-existing stray 0 left by an earlier insert) would persist.
     # Stamp srn = row_index + offset (captured pre-delete) so it stays contiguous, non-zero,
     # and self-heals on this edit. Fix-forward, no backfill.
-    for _r in frappe.db.get_all(
-        "BoQ Review Row",
-        filters={"boq": boq_name, "sheet_name": sheet_name},
-        fields=["name", "row_index", "source_row_number"],
-    ):
-        _want = _r.row_index + _srn_offset
-        if _want != (_r.source_row_number or 0):
-            frappe.db.set_value(
-                "BoQ Review Row", _r.name, "source_row_number", _want, update_modified=False
-            )
+    restamp_excel_rows("BoQ Review Row", _sheet, _before, update_modified=False)
 
     frappe.db.commit()
 

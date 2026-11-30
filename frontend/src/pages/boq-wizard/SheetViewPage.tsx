@@ -64,6 +64,7 @@ import {
   stepHit,
   type PricingGridHandle,
 } from "./PricingGrid";
+import { dropMergedRowEntries, withoutDormantValues } from "./mergedRows";
 import { SummaryPanel } from "./SummaryPanel";
 import { buildAndDownloadViewerWorkbook, type ViewerWorkbookSheet } from "./exportViewerXlsx";
 import { getFrappeError } from "@/utils/frappeErrors";
@@ -204,7 +205,9 @@ export const SheetViewPage = () => {
   // V0/T2 memo shield: PricingGrid is React.memo'd, so every prop it receives must be
   // identity-stable. `?? []` mints a fresh array on each render while the fetch is in flight,
   // which would churn the props and stop the memo ever bailing -- hence the memos.
-  const rows = useMemo(() => pricedData?.message?.rows ?? [], [pricedData]);
+  //
+  // A merged row's remark and colour are dormant values (GLOSSARY, #1773 review): hidden here as in the editor.
+  const rows = useMemo(() => (pricedData?.message?.rows ?? []).map(withoutDormantValues), [pricedData]);
   const allColumnDescriptors = useMemo(
     () => pricedData?.message?.column_descriptors ?? [],
     [pricedData],
@@ -256,8 +259,9 @@ export const SheetViewPage = () => {
     (catData?.message?.categories ?? []).forEach((c: ResolvedSheetCategory) =>
       m.set(c.excel_row, resolvedToSheetCategoryRow(c)),
     );
-    return m;
-  }, [catData]);
+    // A category on a merged row is dormant (#1773 review): not shown, as in the editor.
+    return dropMergedRowEntries(m, rows);
+  }, [catData, rows]);
 
   // ── BCS: the INTERNAL cost block ─────────────────────────────────────────────
   // Shown here when the sheet has it switched on -- READ-ONLY, like everything else on this
@@ -321,8 +325,9 @@ export const SheetViewPage = () => {
     // The `?? []` is live null-safety, not leftover defensiveness: a `{message: {}}` envelope
     // classifies as `ready`, and `for (const r of undefined)` would take the page down.
     for (const r of bcsRatesData?.message?.rows ?? []) m.set(r.excel_row, r);
-    return m;
-  }, [bcsRatesData, bcsRatesLoad]);
+    // A BCS cost on a merged row is dormant (#1773 review): not shown or summed, as in the editor.
+    return dropMergedRowEntries(m, rows);
+  }, [bcsRatesData, bcsRatesLoad, rows]);
   const bcsQtySource = bcsState?.bcs_qty_source ?? null;
   const bcsAmountSource = bcsState?.bcs_amount_source ?? null;
 
@@ -551,6 +556,7 @@ export const SheetViewPage = () => {
         const raw = msg.column_descriptors ?? [];
         collected.push({
           sheetName: name,
+          // Stored rows: buildViewerSheet itself leaves out a merged row's dormant values (#1773).
           rows: msg.rows ?? [],
           // The per-sheet gate -- see the block comment above.
           columnDescriptors: showCommercials

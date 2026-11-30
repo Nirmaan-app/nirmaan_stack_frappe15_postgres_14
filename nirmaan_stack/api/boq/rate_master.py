@@ -202,6 +202,7 @@ from nirmaan_stack.services.boq_rate_master import freeze  # noqa: E402  (deploy
 from nirmaan_stack.services.boq_rate_master import spec_reader  # noqa: E402  (slice 1c: item text -> attributes)
 from nirmaan_stack.services.boq_rate_master import csv_exporter  # noqa: E402  (12c FINISH: the computed cladding projection)
 from nirmaan_stack.api.boq.wizard import pricing  # noqa: E402  (D8 gate reuse; import UP api->api)
+from nirmaan_stack.services.boq_category import persist  # noqa: E402  (the merged-row rule, spec #1773)
 
 RUN_DOCTYPE = "BoQ Rate Suggestion Run"
 EVENT_DOCTYPE = "BoQ Rate Suggestion Event"
@@ -435,6 +436,17 @@ def _guard_only_rows(boq, sheet_name, cv, only, resume_run_id):
     # SLICE SR-1 (owner 2026-11-16 10:34 / 2026-11-17 13:09): NO "nothing to carry forward" refusal any more. A FIRST
     # run may be a selected-row run -- it reads only the selected rows and carries nothing (_selected_carry_source).
 
+    # A MERGED ROW (spec #1773) is refused in its own words, before the population check: its rate
+    # lives on its top row, so "reload and re-tick" would not help -- the tick itself is wrong.
+    merged = _merged_tops(boq, sheet_name, cv, only)
+    if merged:
+        frappe.throw(
+            " ".join(f"Row {row} is merged with row {top} in the client's file. Price it on row {top}."
+                     for row, top in sorted(merged.items()))
+            + " Untick the merged rows and try again.",
+            title="Merged rows",
+        )
+
     population = _population_rows(boq, sheet_name)
     unknown = sorted(set(only) - population)
     if unknown:
@@ -445,6 +457,23 @@ def _guard_only_rows(boq, sheet_name, cv, only, resume_run_id):
             "The sheet may have been re-classified since you picked them -- reload and try again.",
             title="Rows not eligible",
         )
+
+
+def _merged_tops(boq, sheet_name, cv, rows):
+    """{excel_row: its top row} for the merged rows among `rows` of the committed sheet at version `cv`, by the
+    merged-row rule (persist.merged_into_row_by_node)."""
+    sheet_doc = frappe.db.get_value(
+        _BOQ_SHEET, {"boq": boq, "sheet_name": sheet_name, "commit_version": cv, "is_current": 1}, "name"
+    )
+    if not sheet_doc:
+        return {}
+    row_by_node = dict(frappe.get_all(
+        "BOQ Nodes",
+        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1, "source_row_number": ["in", list(rows)]},
+        fields=["name", "source_row_number"],
+        as_list=True,
+    ))
+    return {row_by_node[name]: top for name, top in persist.merged_into_row_by_node(row_by_node).items()}
 
 
 # ── Run skeleton ────────────────────────────────────────────────────────────────────

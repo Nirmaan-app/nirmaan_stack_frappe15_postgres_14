@@ -349,6 +349,8 @@ export interface ReviewRow {
   boq: string;
   sheet_name: string;
   source_row_number: number;
+  /** Spec #1773: the Excel row of the vertical merge's top this row sits below; 0 = not merged. */
+  merged_into_row?: number;
   row_index: number;
   // hierarchy
   classification: string | null;
@@ -1193,7 +1195,7 @@ export interface GetSheetVersionsResponse {
  * One classified copy-forward plan row (Phase 5 version-view slice 2). outcome: 1 = HARD SKIP
  * (never written, shown with `reason`), 2 = clean copy (dest empty), 3 = conflict (dest already
  * has a rate -> the user picks overwrite/keep). `skip_reason` (outcome 1 only) is one of
- * "non_match" | "no_rate_column" | "non_priceable". `target_col_letter` is the RE-RESOLVED current
+ * "non_match" | "no_rate_column" | "merged_row" | "non_priceable". `target_col_letter` is the RE-RESOLVED current
  * column (null on a skip). `current_rate` is the existing current rate (outcome 3 only).
  */
 export interface CopyForwardPlanRow {
@@ -1203,10 +1205,12 @@ export interface CopyForwardPlanRow {
   area: string | null;
   rate_kind: string;
   outcome: 1 | 2 | 3;
-  skip_reason: "non_match" | "no_rate_column" | "non_priceable" | null;
+  skip_reason: "non_match" | "no_rate_column" | "merged_row" | "non_priceable" | null;
   target_col_letter: string | null;
   current_rate: number | null;
   reason: string | null;
+  /** The top row a merged_row skip is merged into (spec #1773); null on every other row. */
+  merged_into_row: number | null;
 }
 
 /** Response shape of get_copy_forward_plan (Phase 5 version-view slice 2). */
@@ -1221,6 +1225,7 @@ export interface GetCopyForwardPlanResponse {
     conflict: number;
     non_match: number;
     no_rate_column: number;
+    merged_row: number;
     non_priceable: number;
   };
   /** ADR-0014 Amendment F R1: what each non-rate layer WOULD do, planned with overwrite OFF -- the
@@ -1246,6 +1251,7 @@ export interface ApplyCopyForwardResponse {
   skipped: {
     non_match: number;
     no_rate_column: number;
+    merged_row: number;
     non_priceable: number;
     invalid: number;
   };
@@ -1280,18 +1286,21 @@ export interface CrossBoqCarryPlanRow {
   source_boq: string;
   source_version: number;
   outcome: 1 | 2 | 3;
-  skip_reason: "removed" | "no_rate_column" | "non_priceable" | null;
+  skip_reason: "removed" | "no_rate_column" | "merged_row" | "non_priceable" | null;
   target_col_letter: string | null;
   current_rate: number | null;
   reason: string | null;
+  /** The top row a merged_row skip is merged into (spec #1773); null on every other row. */
+  merged_into_row: number | null;
 }
 
-/** The plan-count rollup for one sheet (the four PLAN skip reasons; `invalid` is apply-time only). */
+/** The plan-count rollup for one sheet (each PLAN skip reason; `invalid` is apply-time only). */
 export interface CrossBoqCarryCounts {
   clean: number;
   conflict: number;
   removed: number;
   no_rate_column: number;
+  merged_row: number;
   non_priceable: number;
 }
 
@@ -1325,13 +1334,15 @@ export const CARRY_LAYER_KEYS = [
 export type CarryLayerKey = (typeof CARRY_LAYER_KEYS)[number];
 
 /** One layer's per-sheet outcome. ONE shape for every layer, so the UI reads a uniform result.
- *  `ineligible` is categories-only (the destination row cannot hold a category) and `dropped` is
+ *  `merged_row` is every layer's (the destination row is a merged row, spec #1773, and takes
+ *  nothing of its own); `ineligible` is categories-only (the destination row cannot hold a category) and `dropped` is
  *  colours-only (the column letter did not survive); both are 0 elsewhere, by construction. */
 export interface CarryLayerOutcome {
   carried: number;
   replaced: number;
   kept: number;
   unmatched: number;
+  merged_row: number;
   ineligible: number;
   dropped: number;
 }
@@ -1418,6 +1429,11 @@ export interface ExportPricedBcsWorkbookResponse {
   >;
   /** {sheetName: reason} -- every sheet that got NO cost block, and why. */
   cost_skipped: Record<string, string>;
+  /** {sheetName: count} -- rates, remarks and colours left out because they are stored on a merged
+   *  row, and rates aimed at a covered cell of a merge (ADR-0052). Absent sheets left out none. */
+  merged_row_values_skipped: Record<string, number>;
+  /** {sheetName: count} -- BCS cost rows left out because they are stored on a merged row. */
+  merged_row_costs_skipped: Record<string, number>;
 }
 
 export interface ExportPricedWorkbookResponse {
@@ -1429,6 +1445,9 @@ export interface ExportPricedWorkbookResponse {
   skipped_formula_columns: Record<string, string[]>;
   /** {sheetName: colLetter} -- where a "Nirmaan Remarks" column was appended. */
   remark_columns: Record<string, string>;
+  /** {sheetName: count} -- rates, remarks and colours left out because they are stored on a merged
+   *  row, and rates aimed at a covered cell of a merge (ADR-0052). Absent sheets left out none. */
+  merged_row_values_skipped: Record<string, number>;
   last_exported_at: string;
 }
 

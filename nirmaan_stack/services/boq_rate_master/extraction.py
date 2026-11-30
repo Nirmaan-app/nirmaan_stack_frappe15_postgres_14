@@ -1335,7 +1335,9 @@ def _resolved_categories(boq, sheet_name, committed_version):
 def _rate_editable_excel_rows(boq, sheet_name, committed_version):
     """The FULL rate-editable excel_row set (Line Item always; qty-bearing Preamble) -- the same
     predicate blank_category_eligible_rows(population='rate_editable') uses, via the shared
-    persist._qty_bearing_node_names. Returns a set of source_row_number."""
+    persist._qty_bearing_node_names -- minus every MERGED ROW (spec #1773, #1774's rule
+    persist.merged_into_row_by_node): a merged row is priced on its top row, so no rate tool
+    (Suggest, its cards, matching) offers or targets it. Returns a set of source_row_number."""
     sheet_doc = frappe.db.get_value(
         _BOQ_SHEET,
         {"boq": boq, "sheet_name": sheet_name, "commit_version": committed_version, "is_current": 1},
@@ -1349,8 +1351,11 @@ def _rate_editable_excel_rows(boq, sheet_name, committed_version):
         fields=["name", "source_row_number", "node_type", "qty"],
     )
     qty_bearing = persist._qty_bearing_node_names(nodes)
+    merged = persist.merged_into_row_by_node(n["name"] for n in nodes)
     out = set()
     for n in nodes:
+        if n["name"] in merged:
+            continue
         nt = (n.get("node_type") or "").strip()
         if nt == "Line Item" or (nt == "Preamble" and n["name"] in qty_bearing):
             out.add(n["source_row_number"])
