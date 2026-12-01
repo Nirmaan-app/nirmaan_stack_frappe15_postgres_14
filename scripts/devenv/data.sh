@@ -36,11 +36,34 @@ CONTAINER=frappe_docker_devcontainer-frappe-1; PG=frappe_docker_devcontainer-pos
 inside() { docker exec -i -w /workspace/development/frappe-bench "$CONTAINER" bash -lc "$1"; }
 P() { docker exec -i "$PG" psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
 
+# The restore runs the box's own scripts/devenv (data.sh, and devenv.sh template-build, which strips the AI keys). A box
+# whose copy differs from this laptop's in any entry is refused before anything is copied (devenv_tree.py says what
+# counts). The listing of the box runs this laptop's devenv_tree.py, piped over SSH.
+same_tools() {
+  local here box rc=0
+  here="$(mktemp -d)"
+  python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$here/laptop" || { rm -rf "$here"; die "could not list $SELF_DIR"; }
+  box_ssh "python3 -I - list $(printf '%q' "$BOX_CO/scripts/devenv")" < "$SELF_DIR/devenv_tree.py" > "$here/box" || rc=$?
+  if [ "$rc" = 0 ]; then
+    python3 -I "$SELF_DIR/devenv_tree.py" diff "$here/laptop" "$here/box" > "$here/diff" || rc=$?
+  else
+    echo "no listing of ~/$BOX_CO/scripts/devenv from the box (exit $rc)" > "$here/diff"
+  fi
+  if [ "$rc" != 0 ]; then
+    sed 's/^/      /' "$here/diff" >&2; rm -rf "$here"
+    die "box $BOX_NAME: ~/$BOX_CO/scripts/devenv differs from this laptop's ($SELF_DIR), above. Bring the box's checkout
+      level with this one (same commit, no local edits on either side), then run send again. Nothing was copied."
+  fi
+  rm -rf "$here"
+  ok "box $BOX_NAME runs the same scripts/devenv as this laptop"
+}
+
 send() {
   local src="$2" name
   [ -e "$src" ] || die "no backup at $src"
   . "$SELF_DIR/boxes.sh"
   box_load "$1"; box_show "named"; box_reach
+  same_tools
   name="$(basename "$src")"
   export BOX_STARTED=1
   box_ssh 'mkdir -p ~/incoming && chmod 700 ~/incoming'
