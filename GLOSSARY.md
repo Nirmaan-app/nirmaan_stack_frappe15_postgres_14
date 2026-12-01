@@ -841,6 +841,16 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 - **Graduation ledger** — `.claude/skills/verify/features/graduated.json`: for each merged walked PR, each claimed
   change mapped to its graduated walk or to `skip: <reason>`. (Owner, 2026-11-23.)
 
+## Issue decisions
+
+- **Owner decision** — a choice the owner makes on an issue after it was written, posted on it as a comment headed
+  *Decision* and its date. A later owner decision on the same point overrides an earlier one. *Avoid*: ruling,
+  answer, resolution. (#1809, 2026-12-02.)
+
+- **Decisions section** — the `## Decisions (latest wins)` section of an issue's body: one dated line per owner
+  decision, newest first, each linking its comment. Where it and the rest of the body disagree, it wins. *Avoid*:
+  Decisions-so-far (that is a wayfinder map's own list of context pointers). (#1809, 2026-12-02.)
+
 ## Historical matching
 
 - **Match pool** — the priced rows (never a *merged row*) of earlier BoQs that historical matching may offer a row, with the index that finds
