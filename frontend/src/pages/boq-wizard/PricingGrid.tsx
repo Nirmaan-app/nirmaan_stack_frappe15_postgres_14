@@ -4699,15 +4699,17 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     [onSaveBcsRates],
   );
 
-  applyBcsRateRef.current = (excelRow: number, value: number) => {
-    if (!onSaveBcsRates) return;
-    const kind: BcsRateKind | null = bcsKinds.includes("supply") ? "supply" : bcsKinds.includes("combined") ? "combined" : null;
-    const row = rowsRef.current.find((r) => r.source_row_number === excelRow);
-    if (!kind || !row) return;
-    const key = bcsCellKey(row.row_index, BCS_RATE_FIELD[kind]);
-    setDraftBcsRates((prev) => ({ ...prev, [key]: String(value) }));
-    scheduleBcsAutoSave(row, kind);
-  };
+  useLayoutEffect(() => {
+    applyBcsRateRef.current = (excelRow: number, value: number) => {
+      if (!onSaveBcsRates) return;
+      const kind: BcsRateKind | null = bcsKinds.includes("supply") ? "supply" : bcsKinds.includes("combined") ? "combined" : null;
+      const row = rowsRef.current.find((r) => r.source_row_number === excelRow);
+      if (!kind || !row) return;
+      const key = bcsCellKey(row.row_index, BCS_RATE_FIELD[kind]);
+      setDraftBcsRates((prev) => ({ ...prev, [key]: String(value) }));
+      scheduleBcsAutoSave(row, kind);
+    };
+  }, [onSaveBcsRates, bcsKinds, scheduleBcsAutoSave]);
 
   // Keep the latest-state closures fresh for the BCS debounce / flush (refs avoid stale
   // captures), mirroring the rate path's effect above.

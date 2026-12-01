@@ -87,11 +87,15 @@ export function FloatingWindow({ title, onClose, size, offset = 0, anchorSelecto
 
   // Kept on screen when the browser window itself is resized (both existing movable windows do this).
   useEffect(() => {
-    const keepInside = () => setBox((b) => {
-      const s = clampResize(b.size, { left: 0, top: 0 }, view());
-      const p = clampDrag(b.pos, s, view(), barRef.current?.getBoundingClientRect().height ?? 0);
-      return { pos: p, size: clampResize(s, p, view()) };
-    });
+    const keepInside = () => {
+      const v = view();
+      const barHeight = barRef.current?.getBoundingClientRect().height ?? 0;
+      setBox((b) => {
+        const s = clampResize(b.size, { left: 0, top: 0 }, v);
+        const p = clampDrag(b.pos, s, v, barHeight);
+        return { pos: p, size: clampResize(s, p, v) };
+      });
+    };
     window.addEventListener("resize", keepInside);
     return () => window.removeEventListener("resize", keepInside);
   }, []);
