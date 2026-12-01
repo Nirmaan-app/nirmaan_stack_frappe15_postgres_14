@@ -275,9 +275,20 @@ row_state() {
 # report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
 # that calls itself provisional or in progress is not final, whatever its first word (#1807: watcher loops ended on
 # "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
+# "Calls itself" means the words sit in the qualifier right after the first word, not in the outcome: "DONE
+# (provisional): ...", "DONE, review in progress: ...", "DONE provisional: ...". The outcome may name them freely:
+# "DONE: the PO list hides requests In Progress" is final ("In Progress" is a workflow state, "provisional" a BoQ word).
 report_word() {
-  local word
-  if printf '%s\n' "$1" | grep -qiE 'provisional|in[ -]?progress'; then echo NOT-FINAL; return; fi
+  local word rest qual=""
+  rest="$(printf '%s\n' "$1" | sed -E 's/^[^[:alnum:]]*[[:alnum:]_]*//; s/^[[:space:]*_]*//')"
+  case "$rest" in
+    [[:alnum:]]*)   # no punctuation after the word: a qualifier only when a colon ends it before the outcome begins
+      if printf '%s\n' "$rest" | grep -qE '^[^:.;]*:'; then qual="${rest%%:*}"; fi ;;
+    *) qual="$(printf '%s\n' "$rest" | sed -E 's/[:.;)].*//')" ;;
+  esac
+  if printf '%s\n' "$qual" | grep -qiE '(^|[^[:alnum:]])(provisional|in[ -]?progress)([^[:alnum:]]|$)'; then
+    echo NOT-FINAL; return
+  fi
   word="$(printf '%s\n' "$1" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
   if [ "$word" = BLOCKED ] && ! printf '%s\n' "$1" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
     echo NOT-FINAL; return

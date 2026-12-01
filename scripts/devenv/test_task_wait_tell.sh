@@ -147,6 +147,18 @@ rc_is 2 "a working agent with a final report but a failing check is still waited
 task h1; alive h1; report h1 "DONE (tests in-progress)."
 wait_for h1 --timeout 2
 rc_is 2 "a report saying in-progress, hyphenated, is not final"
+# A final report may name the words in its outcome: "In Progress" is a workflow state, "provisional" a BoQ word, and
+# "login progress" holds "in progress" mid-word. Only the qualifier after DONE makes a report a draft (#1807 review).
+task f1; dod f1 0; report f1 "DONE: the PO list now hides requests In Progress (workflow state)."
+wait_for f1 --timeout 5
+rc_is 0 "a gone agent's DONE report naming the In Progress state in its outcome is final, not crashed"
+same "$OUT" "DONE: the PO list now hides requests In Progress (workflow state)." "and wait prints its Status"
+task f2; alive f2; quiet f2; dod f2 0; report f2 "DONE: BoQ provisional sums are priced; login progress is saved per user."
+wait_for f2 --timeout 5
+rc_is 0 "a stalled agent's DONE report naming provisional or login progress in its outcome is final"
+task f3; alive f3; report f3 "DONE provisional: the affected tests are still running."
+wait_for f3 --timeout 2
+rc_is 2 "a report whose qualifier before the colon says provisional is not final"
 run /bin/bash "$L/scripts/devenv/task.sh" watch
 case "$OUT" in *$'\n'p1*working*) check 0 "watch shows a provisional DONE report's agent as working, not finished" ;;
   *) check 1 "watch shows a provisional DONE report's agent as working, not finished" ;; esac
