@@ -1,0 +1,387 @@
+{
+ "about": "CAT-3b -- Electrical v76 = v75 + ONLY these edits (scripts/_instruments/mint_electrical_v76_cat3b.py). Every edit converts one config WORDING text: each catalogue value it names (CAT-1b's converter, re-run on v75) becomes a {{cat:<attr>=<value>}} placeholder (|lower / |trim where the wording wrote it so); mixed-case mentions stay words (QR-MIXED). Texts that ARE a catalogue value stay typed (R4, gate-checked). The generated BCS cost pipelines are not edited here: the mint regenerates them (bcs_derive) from the edited price pipelines. No item changes.",
+ "why": "R2 (owner 2026-11-26 00:08 / 00:10): wording names catalogue values through placeholders filled from the catalogue at each read; R4 (11:15 'a', QR-C-2 (a), applied to Electrical); the fill gives v75's text back byte for byte",
+ "counts": {
+  "texts": 36,
+  "placeholders": 40,
+  "kept_whole_value": 183,
+  "kept_category_display": [
+   "db_switchgear",
+   "industrial_sockets"
+  ]
+ },
+ "configs": [
+  {
+   "c": "cabletray_raceway",
+   "p": [
+    "rules",
+    0,
+    "guidance"
+   ],
+   "from": "When a BoQ line describes a uPVC cable tray or raceway, price it as material GI with tray_type Solid. When a line describes a plain MS tray or raceway with no further finish stated, price it as material MS POWDER COATED. These substitutions reflect what is actually supplied; the stated material in the document does not price.",
+   "to": "When a BoQ line describes a uPVC cable tray or raceway, price it as material GI with tray_type Solid. When a line describes a plain MS tray or raceway with no further finish stated, price it as material {{cat:material=MS POWDER COATED}}. These substitutions reflect what is actually supplied; the stated material in the document does not price."
+  },
+  {
+   "c": "db_switchgear",
+   "p": [
+    "attribute_definitions",
+    13,
+    "note"
+   ],
+   "from": "How many separate enclosure boxes the row supplies, e.g. 2 for \"2 Nos MCB enclosure box\". Leave 1 if the BoQ names one enclosure.",
+   "to": "How many separate enclosure boxes the row supplies, e.g. 2 for \"2 Nos MCB {{cat:family=Enclosure Box|lower}}\". Leave 1 if the BoQ names one enclosure."
+  },
+  {
+   "c": "db_switchgear",
+   "p": [
+    "notes"
+   ],
+   "from": "single-item pricing; the DB BOM build-up + install-override table = EA-4 | 2026-07-29 correction (29-Jul formula re-read): install BRANCHES by family - Switchgear/Enclosure at 15% of supply (db_install_nondb); DB-family items at the per-DB install table x1.5 (db_install_db; honest no-compute when the table lacks the item). The multi-item BUILD-UP install = EA-4. | 2026-07-30: db_install_nondb rebuilt in the component+conditions shape (the scale+conditions form was a chat authoring error - scale never supported conditions). The family conditions are LOAD-BEARING: they exclude the DB family so a DB row never gets a competing 15% install beside its table rate. | EA-4c: the DB BUILD-UP (oracle 24360/3660/28020, BCS 14760) added as separate pipelines alongside the single-item ones. Exactly the sheet: DB SHELL (db_shell kind, D3:E30 table) + FIVE fixed None-able MCB slots (Switchgear catalog) + enclosure, x0.495 tens; install = supply x0.15 (VTPN not in the SPN/TPN install table -> the IFERROR fallback); BCS = raw x0.3 tens. Five slots mirrors the sheet's I10:I14. Single-item db_boq/db_install_* pipelines UNTOUCHED - a DB row prices EITHER as a build-up OR as a lone item per the pricer. | v16b: the DB SHELL is the REQUIRED base of the build-up (none_skips + allow_none dropped from db_shell) - shell absent -> honest whole-pipeline no-compute, no phantom MCB-only DB. db_shell added to item_kinds (browsable). MCBs + enclosure stay None-able. | v16c: install rebuilt to the sheet's EXACT three-way logic via a NEW lookup_or_ratio step (IF shell absent -> supply x0.15; else IFERROR(install-table[shell] x1.5, supply x0.15)). Shell None-able again - MCB-only is a real product (the sheet's IF(J9=0) branch). Requires the lookup_or_ratio interpreter capability. | v17 (EA-4d): SINGLE-ITEM PATH REMOVED (no sheet-cell basis - the whole DB block is the build-up). The install table-hit rounding DRIFT fixed (sheet VLOOKUP x1.5 is UNROUNDED; only the ratio branches roundup tens - round_lookup null / round_ratio -1). COMPOSITE_DECOMPOSITION mode: the AI decomposes an N-Way-DB-with-MCBs row into the shell + 5 MCB slots + enclosure. Resolution rulings (owner 2026-08-01): curve = BoQ-stated -> UPS-context D -> C default; amp = exact-or-next-higher (up, never down; range takes highest); partial pricing = price matchable slots, None the rest, emit the partial number. This is the GENERAL composite pattern (composite_slots descriptor) that switches_point / industrial_sockets / future HVAC composites reuse.",
+   "to": "single-item pricing; the DB BOM build-up + install-override table = EA-4 | 2026-07-29 correction (29-Jul formula re-read): install BRANCHES by family - {{cat:family=Switchgear}}/Enclosure at 15% of supply (db_install_nondb); DB-family items at the per-DB install table x1.5 (db_install_db; honest no-compute when the table lacks the item). The multi-item BUILD-UP install = EA-4. | 2026-07-30: db_install_nondb rebuilt in the component+conditions shape (the scale+conditions form was a chat authoring error - scale never supported conditions). The family conditions are LOAD-BEARING: they exclude the DB family so a DB row never gets a competing 15% install beside its table rate. | EA-4c: the DB BUILD-UP (oracle 24360/3660/28020, BCS 14760) added as separate pipelines alongside the single-item ones. Exactly the sheet: DB SHELL (db_shell kind, D3:E30 table) + FIVE fixed None-able MCB slots ({{cat:family=Switchgear}} catalog) + enclosure, x0.495 tens; install = supply x0.15 (VTPN not in the SPN/TPN install table -> the IFERROR fallback); BCS = raw x0.3 tens. Five slots mirrors the sheet's I10:I14. Single-item db_boq/db_install_* pipelines UNTOUCHED - a DB row prices EITHER as a build-up OR as a lone item per the pricer. | v16b: the DB SHELL is the REQUIRED base of the build-up (none_skips + allow_none dropped from db_shell) - shell absent -> honest whole-pipeline no-compute, no phantom MCB-only DB. db_shell added to item_kinds (browsable). MCBs + enclosure stay None-able. | v16c: install rebuilt to the sheet's EXACT three-way logic via a NEW lookup_or_ratio step (IF shell absent -> supply x0.15; else IFERROR(install-table[shell] x1.5, supply x0.15)). Shell None-able again - MCB-only is a real product (the sheet's IF(J9=0) branch). Requires the lookup_or_ratio interpreter capability. | v17 (EA-4d): SINGLE-ITEM PATH REMOVED (no sheet-cell basis - the whole DB block is the build-up). The install table-hit rounding DRIFT fixed (sheet VLOOKUP x1.5 is UNROUNDED; only the ratio branches roundup tens - round_lookup null / round_ratio -1). COMPOSITE_DECOMPOSITION mode: the AI decomposes an N-Way-DB-with-MCBs row into the shell + 5 MCB slots + enclosure. Resolution rulings (owner 2026-08-01): curve = BoQ-stated -> UPS-context D -> C default; amp = exact-or-next-higher (up, never down; range takes highest); partial pricing = price matchable slots, None the rest, emit the partial number. This is the GENERAL composite pattern (composite_slots descriptor) that switches_point / industrial_sockets / future HVAC composites reuse."
+  },
+  {
+   "c": "db_switchgear",
+   "p": [
+    "composite_slots",
+    "fixed",
+    0,
+    "role"
+   ],
+   "from": "a separate enclosure box when named",
+   "to": "a separate {{cat:family=Enclosure Box|lower}} when named"
+  },
+  {
+   "c": "earthing",
+   "p": [
+    "attribute_definitions",
+    2,
+    "label"
+   ],
+   "from": "With Bus bar",
+   "to": "With {{cat:type=Bus bar}}"
+  },
+  {
+   "c": "earthing",
+   "p": [
+    "pipelines",
+    "earthing_boq",
+    "steps",
+    2,
+    "explain"
+   ],
+   "from": "the Bus bar row's own supply rate, added when a bus bar is included in the earthing scope",
+   "to": "the {{cat:type=Bus bar}} row's own supply rate, added when a {{cat:material=BUS BAR|lower}} is included in the earthing scope"
+  },
+  {
+   "c": "earthing",
+   "p": [
+    "notes"
+   ],
+   "from": "2026-07-29 owner correction (supersedes the chamber ruling): the D26 adder means ADD A BUS BAR - the pipeline references the EXISTING Bus bar master row (shared item, stored once; edit that row and the adder follows). The 'Earth Chamber Works' item is dead; the attribute is with_busbar. | 2026-07-30 owner default: no positive bus-bar mention -> Without.",
+   "to": "2026-07-29 owner correction (supersedes the chamber ruling): the D26 adder means ADD A {{cat:material=BUS BAR}} - the pipeline references the EXISTING {{cat:type=Bus bar}} master row (shared item, stored once; edit that row and the adder follows). The 'Earth Chamber Works' item is dead; the attribute is with_busbar. | 2026-07-30 owner default: no positive bus-bar mention -> Without."
+  },
+  {
+   "c": "industrial_sockets",
+   "p": [
+    "notes"
+   ],
+   "from": "single-item pricing; the guiding block PAIRS an MCB (DB&Switchgear item x0.495) unless the socket is Interlocked-with-outlet - the pairing composite = EA-4 | EA-4b: paired-MCB added (oracle 223/80/303). socket x0.98 + (interlocked? 0 : paired MCB from the db_switchgear Switchgear catalog x0.495); install = supply x0.35 tens. Cross-category component_ref (into db_switchgear_item) + interlocked if_attr gate. paired_mcb None-able. | v15b: paired_mcb defaults to None when the row's text names no separate MCB (positive absence; a socket-only industrial row prices, not refuses). An interlocked socket ALSO yields the MCB line 0 via the if_attr gate even if paired_mcb is set - both paths honest.",
+   "to": "single-item pricing; the guiding block PAIRS an MCB (DB&{{cat:family=Switchgear}} item x0.495) unless the socket is Interlocked-with-outlet - the pairing composite = EA-4 | EA-4b: paired-MCB added (oracle 223/80/303). socket x0.98 + (interlocked? 0 : paired MCB from the db_switchgear {{cat:family=Switchgear}} catalog x0.495); install = supply x0.35 tens. Cross-category component_ref (into db_switchgear_item) + interlocked if_attr gate. paired_mcb None-able. | v15b: paired_mcb defaults to None when the row's text names no separate MCB (positive absence; a socket-only industrial row prices, not refuses). An interlocked socket ALSO yields the MCB line 0 via the if_attr gate even if paired_mcb is set - both paths honest."
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "attribute_definitions",
+    19,
+    "label"
+   ],
+   "from": "Switch qty",
+   "to": "{{cat:family=Switch}} qty"
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "attribute_definitions",
+    21,
+    "label"
+   ],
+   "from": "Socket qty",
+   "to": "{{cat:family=Socket}} qty"
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "pipelines",
+    "pw_boq_supply",
+    "steps",
+    11,
+    "explain"
+   ],
+   "from": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the back box takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate",
+   "to": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the {{cat:family=Back Box|lower}} takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate"
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "pipelines",
+    "pw_boq_supply",
+    "steps",
+    19,
+    "explain"
+   ],
+   "from": "back box keyed by the plate size",
+   "to": "{{cat:family=Back Box|lower}} keyed by the plate size"
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "pipelines",
+    "pw_boq_install",
+    "steps",
+    11,
+    "explain"
+   ],
+   "from": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the back box takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate",
+   "to": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the {{cat:family=Back Box|lower}} takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate"
+  },
+  {
+   "c": "point_wiring",
+   "p": [
+    "rules",
+    3,
+    "label"
+   ],
+   "from": "Switch way count defaults to 1 way",
+   "to": "{{cat:family=Switch}} way count defaults to 1 way"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    3,
+    "label"
+   ],
+   "from": "Switch qty",
+   "to": "{{cat:family=Switch}} qty"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    4,
+    "label"
+   ],
+   "from": "Socket 1",
+   "to": "{{cat:family=Socket}} 1"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    5,
+    "label"
+   ],
+   "from": "Socket 1 qty",
+   "to": "{{cat:family=Socket}} 1 qty"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    6,
+    "label"
+   ],
+   "from": "Socket 2",
+   "to": "{{cat:family=Socket}} 2"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    7,
+    "label"
+   ],
+   "from": "Socket 2 qty",
+   "to": "{{cat:family=Socket}} 2 qty"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    8,
+    "label"
+   ],
+   "from": "Socket 3",
+   "to": "{{cat:family=Socket}} 3"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    9,
+    "label"
+   ],
+   "from": "Socket 3 qty",
+   "to": "{{cat:family=Socket}} 3 qty"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    10,
+    "label"
+   ],
+   "from": "Socket 4",
+   "to": "{{cat:family=Socket}} 4"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "attribute_definitions",
+    11,
+    "label"
+   ],
+   "from": "Socket 4 qty",
+   "to": "{{cat:family=Socket}} 4 qty"
+  },
+  {
+   "c": "popup_boxes",
+   "p": [
+    "notes"
+   ],
+   "from": "SLICE 5 (2026-08-21): the switch-socket module set now lives INSIDE this category (owner R1) and its price is ADDED to the box price. NO back box (R7) -- a pop-up box IS the enclosure. Four socket slots (R8). The attribute set is DUPLICATED from switches_sockets by ruling (R5), guarded by a drift test; the deliberate divergences are back_box (absent here) and module_count + has_modules (present only here). The with/without fork rides None-vs-blank: every slot None prices the box alone, all-blank refuses the row (R3), partial prices what it can read (R6). | v62 (owner 2026-09-10, INCLUDES-MODULES GATE): the module_fit step carries include_when {has_modules, Yes}. has_modules was an EXTRACTION instruction (rule P1) that nothing at pricing time read -- BOQ-26-00241 / 'BOQ | Electircal' / 123 priced 3060/380/3440 with the switch at Yes AND at No. Now: Yes = the box plus whatever is picked, exactly as before; No = the bare box, with the slot picks left on screen and simply not charged (flipping back restores the full price without re-picking); blank = refuses. The switch wins over the slots in both directions. Confined by the key's presence on the step, never by a category name -- switches_sockets and point_wiring run the same step without it and are byte-identical.",
+   "to": "SLICE 5 (2026-08-21): the switch-socket module set now lives INSIDE this category (owner R1) and its price is ADDED to the box price. NO {{cat:family=Back Box|lower}} (R7) -- a pop-up box IS the enclosure. Four socket slots (R8). The attribute set is DUPLICATED from switches_sockets by ruling (R5), guarded by a drift test; the deliberate divergences are back_box (absent here) and module_count + has_modules (present only here). The with/without fork rides None-vs-blank: every slot None prices the box alone, all-blank refuses the row (R3), partial prices what it can read (R6). | v62 (owner 2026-09-10, INCLUDES-MODULES GATE): the module_fit step carries include_when {has_modules, Yes}. has_modules was an EXTRACTION instruction (rule P1) that nothing at pricing time read -- BOQ-26-00241 / 'BOQ | Electircal' / 123 priced 3060/380/3440 with the switch at Yes AND at No. Now: Yes = the box plus whatever is picked, exactly as before; No = the bare box, with the slot picks left on screen and simply not charged (flipping back restores the full price without re-picking); blank = refuses. The switch wins over the slots in both directions. Confined by the key's presence on the step, never by a category name -- switches_sockets and point_wiring run the same step without it and are byte-identical."
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    1,
+    "label"
+   ],
+   "from": "Switch qty",
+   "to": "{{cat:family=Switch}} qty"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    2,
+    "label"
+   ],
+   "from": "Socket 1",
+   "to": "{{cat:family=Socket}} 1"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    3,
+    "label"
+   ],
+   "from": "Socket 1 qty",
+   "to": "{{cat:family=Socket}} 1 qty"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    4,
+    "label"
+   ],
+   "from": "Socket 2",
+   "to": "{{cat:family=Socket}} 2"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    5,
+    "label"
+   ],
+   "from": "Socket 2 qty",
+   "to": "{{cat:family=Socket}} 2 qty"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    6,
+    "label"
+   ],
+   "from": "Socket 3",
+   "to": "{{cat:family=Socket}} 3"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    7,
+    "label"
+   ],
+   "from": "Socket 3 qty",
+   "to": "{{cat:family=Socket}} 3 qty"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    8,
+    "label"
+   ],
+   "from": "Socket 4",
+   "to": "{{cat:family=Socket}} 4"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "attribute_definitions",
+    9,
+    "label"
+   ],
+   "from": "Socket 4 qty",
+   "to": "{{cat:family=Socket}} 4 qty"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "pipelines",
+    "swsock_boq",
+    "steps",
+    0,
+    "explain"
+   ],
+   "from": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the back box takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate",
+   "to": "modules = the weighted sum of the stated quantities; the plate priced is the LARGER of the stated and the computed count (a stated plate is a FLOOR, never a ceiling, and an upgrade is named in the trace); the {{cat:family=Back Box|lower}} takes the SELECTED plate's module COUNT re-fit on its own (shorter) ladder, or the computed count when there is no plate"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "rules",
+    2,
+    "label"
+   ],
+   "from": "Switch way count defaults to 1 way",
+   "to": "{{cat:family=Switch}} way count defaults to 1 way"
+  },
+  {
+   "c": "switches_sockets",
+   "p": [
+    "rules",
+    3,
+    "label"
+   ],
+   "from": "The back box's own module count",
+   "to": "The {{cat:family=Back Box|lower}}'s own module count"
+  }
+ ],
+ "code_targets": {
+  "earthing": {
+   "busbar": {
+    "attr": "type",
+    "value": "Bus bar"
+   }
+  }
+ },
+ "pricing_inputs": {}
+}

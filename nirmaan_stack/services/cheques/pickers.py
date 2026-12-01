@@ -7,8 +7,7 @@ A Payment cheque's lines are never picked: it is made with its one payment on th
 leaves its lines alone (spec #1514).
 
 A Security Deposit cheque's "Secures" picker (#1486): `securable_records` -- the Vendor's open POs, then its
-open Work Orders, each with its project. A Work Order is paid Online, never by cheque, but its Vendor may hold
-a deposit for it (ADR-0035 Amendment C).
+open Work Orders, each with its project. A Work Order's Vendor may hold a deposit for it (ADR-0035 Amendment C).
 
 The same rules are enforced on save (`lines.lines_problem`); these lists only spare the user a refusal.
 """

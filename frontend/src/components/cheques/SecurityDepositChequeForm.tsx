@@ -102,7 +102,14 @@ export const SecurityDepositChequeForm = ({ edit, from, onDone, onCancel }: Secu
                         </p>
                     </div>
                 )}
-                <ChequeHeaderFields form={form} edit={edit} upload={photoUpload} locked={locked} saving={saving}>
+                <ChequeHeaderFields
+                    form={form}
+                    edit={edit}
+                    upload={photoUpload}
+                    locked={locked}
+                    saving={saving}
+                    chequeDateRequired={false}
+                >
                     <FormField
                         control={form.control}
                         name="issue_date"

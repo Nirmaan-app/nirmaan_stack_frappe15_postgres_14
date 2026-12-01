@@ -34,9 +34,19 @@ Coverage:
 sheet_name carries a trailing space (#152) throughout.
 """
 import json
+import uuid
+from unittest import mock
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+
+from nirmaan_stack.api.background_ops import get_status
+from nirmaan_stack.api.boq import rate_master, rate_match
+from nirmaan_stack.api.boq.test_rate_suggest import _insert_cat
+from nirmaan_stack.api.boq.wizard.test_classify import _new_boq, _new_sheet, _node
+from nirmaan_stack.services import background_ops
+from nirmaan_stack.services.boq_rate_master import extraction
+from nirmaan_stack.services.test_operation_marker import new_request
 
 from nirmaan_stack.api.boq.wizard.bcs import (
     bcs_is_ready,
@@ -1030,15 +1040,21 @@ class TestBcsCombinedRate(_BcsEndpointBase):
         self.assertEqual(cur[0]["combined_rate"], 0.0)
         self.assertEqual(cur[0]["supply_rate"], 5.0)
 
-    def test_an_empty_string_combined_rate_is_zero_not_an_error(self):
-        """The HTTP shape: a cleared input arrives as "". The two halves already coerce it
-        to 0.0 and this must not be stricter."""
+    def test_an_empty_string_beside_a_filled_box_is_zero_and_alone_clears_the_row(self):
+        """The HTTP shape: a cleared input arrives as "". BCS-FX moved check K2-1 (R-BCS-175, released TABLE 1), INVERTED:
+        "" beside a filled box still stores 0.0 and is never an error (the negative half kept); "" with every other box
+        cleared too removes the row's cost - no current record, never a stored 0."""
         self._ready()
+        save_row_bcs_rates(
+            boq_name=self.boq, sheet_name=self.sheet, excel_row=10,
+            committed_version=self.cv, supply_rate=5.0, combined_rate="",
+        )
+        self.assertEqual(self._current(10)[0]["combined_rate"], 0.0)
         save_row_bcs_rates(
             boq_name=self.boq, sheet_name=self.sheet, excel_row=10,
             committed_version=self.cv, combined_rate="",
         )
-        self.assertEqual(self._current(10)[0]["combined_rate"], 0.0)
+        self.assertEqual(self._current(10), [], "every box cleared: the row has no cost")
 
     def test_a_non_numeric_combined_rate_is_refused_by_name(self):
         """The same named refusal the halves get -- a number field says so, rather than
@@ -1889,3 +1905,305 @@ class TestBcsCostCarryLayer(FrappeTestCase):
             committed_carry.carry_bcs_rows(self.boq, self.SHEET, 2, [])
         with self.assertRaises(TypeError):
             committed_carry.carry_bcs_rows(self.boq, self.SHEET, 2, [], source_boq=self.boq)
+
+
+# ── BCS-3S: a Suggest run switches BCS on (owner R1, 21 Nov 13:31 "1 yes" / 16:51 "all a"; R2: never a cost) ─────────────
+_SWITCH_ELECTRICAL = ("Electrical", "wiring_cabling")
+_SWITCH_HVAC = ("HVAC", "hvac_piping")
+
+
+def _switch_extract(boq, sheet_name, only_rows=None, **kwargs):
+    """The extraction edge of a COMPLETE run: rows 2 and 3 read (the AI ran), one attribute naming each row."""
+    rows = only_rows or [2, 3]
+    return {
+        "committed_version": 1, "ai_status": "ran", "halt_reason": None, "complete": True,
+        "results": [{"excel_row": r, "description": "d", "category_id": "x", "attributes": {"tag": {"value": f"r{r}"}}}
+                    for r in rows],
+        "attempted_rows": list(rows), "population_rows": [2, 3],
+    }
+
+
+def _switch_extract_fails(*args, **kwargs):
+    raise RuntimeError("BCS-3S fixture: the extraction stopped")
+
+
+class TestSuggestSwitchesBcsOn(FrappeTestCase):
+    """BCS-3S (owner R1): a Suggest run that FINISHES having read at least one row filed as Electrical switches BCS on for
+    its sheet -- no click, no confirmation -- and says so once in its result (`bcs_switched_on: true`), which the
+    completion message turns into "BCS is switched on for this sheet.". It writes NOTHING else (R2: no cost in any box --
+    no BoQ Row BCS Rate, no BoQ Cell Pricing). Nothing switches it in the other cases: BCS already on (nothing written, no
+    flag), a run that read no Electrical row, a sheet locked while the run worked (the run still completes), a failed run.
+
+    Each case drives the REAL worker (`rate_master._suggest_worker`) under develop's operation wrapper
+    (`background_ops.run`, #1667) exactly as test_suggest_operations does: the queue is faked, the extraction edge is
+    faked, and the AI client REFUSES (`anthropic.Anthropic` raises), so a missed patch can never reach the network."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.project = _make_project()
+        cls.boq = _new_boq(cls.project.name, f"BCS3S_{frappe.generate_hash(length=6)}")
+        cls.sheet_docs = {}
+        for key, (disc, cat) in {
+            "elec": _SWITCH_ELECTRICAL, "nocost": _SWITCH_ELECTRICAL, "already": _SWITCH_ELECTRICAL,
+            "hvac": _SWITCH_HVAC, "locked": _SWITCH_ELECTRICAL, "failed": _SWITCH_ELECTRICAL,
+        }.items():
+            sheet = f"BCS3S {key} "  # VERBATIM trailing space (#152)
+            doc = _new_sheet(cls.boq, sheet, commit_version=1)
+            header = _node(cls.boq, doc, "Preamble", 1, None, "MADE-UP SECTION", 1)
+            _node(cls.boq, doc, "Line Item", 2, header, "made-up line two", 2, qty=1)
+            _node(cls.boq, doc, "Line Item", 3, header, "made-up line three", 3, qty=1)
+            frappe.db.commit()
+            _insert_cat(cls.boq, sheet, 1, 2, cat, discipline=disc)
+            _insert_cat(cls.boq, sheet, 1, 3, cat, discipline=disc)
+            _categorise_fixture_eligible_rows(cls.boq, sheet, 1, discipline=disc)
+            frappe.db.commit()
+            cls.sheet_docs[key] = (sheet, doc)
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.db.rollback()
+        for dt in ("BoQ Rate Suggestion Run", "BoQ Row BCS Rate", "BoQ Cell Pricing", "BoQ Row Category", "BOQ Nodes",
+                   "BoQ Sheet"):
+            try:
+                frappe.db.delete(dt, {"boq": cls.boq})
+                frappe.db.commit()
+            except Exception as e:  # noqa: BLE001 -- report, keep cleaning the other scopes
+                frappe.db.rollback()
+                print(f"cleanup of {dt} failed: {e}")
+        _cleanup_project(cls.project.name)
+        super().tearDownClass()
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.queued = []
+
+    def tearDown(self):
+        frappe.set_user("Administrator")
+        for sheet, _doc in self.sheet_docs.values():
+            frappe.cache().delete_value(rate_master._s_marker_key(self.boq, sheet))
+        new_request()
+
+    # ── the edges (test_suggest_operations' shape) ───────────────────────────────────────────────────────────────
+    def _press(self, sheet):
+        op_id = str(uuid.uuid4())
+        new_request()
+        with mock.patch.object(frappe, "enqueue", side_effect=lambda method, **kw: self.queued.append(kw)):
+            rate_master.start_suggest(boq=self.boq, sheet_name=sheet, op_id=op_id)
+            frappe.db.commit()
+        return op_id
+
+    def _work(self, op_id, extract=_switch_extract):
+        """Run the queued operation as a worker does; returns (its status record, the frappe.log_error mock)."""
+        job = next(j for j in self.queued if j["op_id"] == op_id)
+        with mock.patch.object(extraction, "run_extraction", side_effect=extract), \
+                mock.patch("anthropic.Anthropic", side_effect=AssertionError("BCS-3S tests never call the model")), \
+                mock.patch.object(rate_match, "match_enabled", return_value=False), \
+                mock.patch.object(frappe, "enqueue", side_effect=lambda method, **kw: self.queued.append(kw)), \
+                mock.patch("frappe.log_error") as log_error:
+            frappe.set_user("Guest")
+            new_request()
+            background_ops.run(op_id=job["op_id"], work=job["work"], work_kwargs=job["work_kwargs"])
+        frappe.set_user("Administrator")
+        new_request()
+        return get_status(op_id=op_id), log_error
+
+    def _bcs_on(self, key):
+        return frappe.utils.cint(frappe.db.get_value("BoQ Sheet", self.sheet_docs[key][1], "bcs_enabled"))
+
+    def _cost_counts(self):
+        return (frappe.db.count("BoQ Row BCS Rate", {"boq": self.boq}),
+                frappe.db.count("BoQ Cell Pricing", {"boq": self.boq}))
+
+    def _run(self, key, extract=_switch_extract):
+        before = self._cost_counts()
+        status, log_error = self._work(self._press(self.sheet_docs[key][0]), extract=extract)
+        self.assertEqual(self._cost_counts(), before, "a Suggest run never writes a cost (R2)")
+        return status, log_error
+
+    # ── the tests ────────────────────────────────────────────────────────────────────────────────────────────────
+    def test_a_finished_run_that_read_an_electrical_row_switches_bcs_on_and_says_so(self):
+        """(+) R1: no click, no confirmation -- the finished run turned BCS on and its result says so."""
+        self.assertEqual(self._bcs_on("elec"), 0)
+        status, _log = self._run("elec")
+        self.assertEqual(status["state"], "finished", status.get("error"))
+        self.assertEqual(status["result"]["status"], "success")
+        self.assertIs(status["result"].get("bcs_switched_on"), True)
+        self.assertEqual(self._bcs_on("elec"), 1)
+
+    def test_suggest_switch_on_writes_no_cost_row(self):
+        """(-) R2: the switch-on writes ONLY the sheet's flag -- BoQ Row BCS Rate and BoQ Cell Pricing counts unchanged
+        (checked inside `_run`), while the flag did go on (so the switch-on really ran)."""
+        status, _log = self._run("nocost")
+        self.assertIs(status["result"].get("bcs_switched_on"), True)
+        self.assertEqual(self._bcs_on("nocost"), 1)
+        self.assertEqual(self._cost_counts(), (0, 0), "the fixture BoQ holds no cost and no client rate at all")
+
+    def test_bcs_already_on_nothing_written_and_no_flag(self):
+        """(-) BCS already on: nothing is written (the sheet row is not touched) and the result carries no flag."""
+        sheet, doc = self.sheet_docs["already"]
+        frappe.db.set_value("BoQ Sheet", doc, "bcs_enabled", 1, update_modified=False)  # fixture: the user turned it on
+        frappe.db.commit()
+        with mock.patch("frappe.db.set_value", wraps=frappe.db.set_value) as set_value:
+            status, _log = self._run("already")
+        self.assertEqual(status["result"]["status"], "success", status.get("error"))
+        self.assertNotIn("bcs_switched_on", status["result"])
+        self.assertEqual(self._bcs_on("already"), 1)
+        self.assertFalse([c for c in set_value.call_args_list if c.args[:1] == ("BoQ Sheet",) and "bcs_enabled" in c.args],
+                         "BCS already on: the flag is not written again")
+
+    def test_a_run_that_read_no_electrical_row_leaves_bcs_off(self):
+        """(-) R1 Q1 (a), not (b): a sheet whose run read only HVAC rows is unchanged."""
+        status, _log = self._run("hvac")
+        self.assertEqual(status["result"]["status"], "success", status.get("error"))
+        self.assertNotIn("bcs_switched_on", status["result"])
+        self.assertEqual(self._bcs_on("hvac"), 0)
+
+    def test_a_sheet_locked_while_the_run_worked_completes_with_bcs_off(self):
+        """(-) The lock refusal is the same as set_bcs_enabled's; it is caught and logged once, and the run still
+        completes -- the switch-on can never fail a run."""
+        sheet, doc = self.sheet_docs["locked"]
+        op_id = self._press(sheet)  # the gate refuses a locked sheet at the start, so it is locked after the press
+        frappe.db.set_value("BoQ Sheet", doc, "is_locked", 1, update_modified=False)
+        frappe.db.commit()
+        before = self._cost_counts()
+        status, log_error = self._work(op_id)
+        self.assertEqual(self._cost_counts(), before)
+        self.assertEqual(status["state"], "finished", status.get("error"))
+        self.assertEqual(status["result"]["status"], "success")
+        self.assertNotIn("bcs_switched_on", status["result"])
+        self.assertEqual(self._bcs_on("locked"), 0)
+        titles = [c.kwargs.get("title") for c in log_error.call_args_list]
+        self.assertEqual(titles.count("BoQ suggest: BCS not switched on"), 1, titles)
+
+    def test_a_failed_run_leaves_bcs_off(self):
+        """(-) A run that stops unexpectedly ends failed in its own words; BCS stays off."""
+        status, _log = self._run("failed", extract=_switch_extract_fails)
+        self.assertEqual(status["state"], "failed")
+        self.assertIn("stopped unexpectedly", status["error"])
+        self.assertEqual(self._bcs_on("failed"), 0)
+
+    def test_enable_bcs_for_suggest_turns_bcs_on_once_writes_no_commit_and_refuses_a_locked_sheet(self):
+        """The helper itself: True only when it turned BCS on now, False when it was already on; a locked sheet
+        throws the same refusal as set_bcs_enabled; it never commits (the worker does)."""
+        from nirmaan_stack.api.boq.wizard.bcs import enable_bcs_for_suggest
+
+        sheet, doc = self.sheet_docs["elec"]
+        frappe.db.set_value("BoQ Sheet", doc, "bcs_enabled", 0, update_modified=False)
+        frappe.db.commit()
+        with mock.patch("frappe.db.commit") as commit:
+            self.assertIs(enable_bcs_for_suggest(self.boq, sheet, 1), True)
+            self.assertIs(enable_bcs_for_suggest(self.boq, sheet, 1), False)
+        commit.assert_not_called()
+        frappe.db.rollback()
+        self.assertEqual(self._bcs_on("elec"), 0, "nothing was committed by the helper")
+        frappe.db.set_value("BoQ Sheet", doc, "is_locked", 1, update_modified=False)
+        try:
+            with self.assertRaises(frappe.ValidationError):
+                enable_bcs_for_suggest(self.boq, sheet, 1)
+        finally:
+            frappe.db.rollback()
+
+
+# ===========================================================================
+# BCS-FX (owner R-BCS-175 "2 is ok"; QR-CLEAR ruled (a), chat-Claude 01:36): a CLEARED cost box is "not entered", never 0
+# ===========================================================================
+class TestBcsClearedBox(_BcsEndpointBase):
+    """(+) every box cleared -> the row's cost is removed: the current record frozen (kept in history), NO new current record,
+    so the sheet read returns nothing for the row (the screens show it blank); (+) a typed 0 keeps a record holding 0;
+    (-) clearing never stores a 0; (+) a cleared row re-typed later gets a fresh current record and the frozen one stays frozen;
+    (+) mixed boxes: the cleared box stores 0; (+) clearing a row that has no cost writes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self._make_ready()
+
+    def _save(self, excel_row=10, **rates):
+        return save_row_bcs_rates(boq_name=self.boq, sheet_name=self.sheet, excel_row=excel_row,
+                                  committed_version=self.cv, **rates)
+
+    def _read(self, excel_row=10):
+        rows = get_sheet_bcs_rates(boq_name=self.boq, sheet_name=self.sheet, committed_version=self.cv)["rows"]
+        return [r for r in rows if r["excel_row"] == excel_row]
+
+    def test_every_box_cleared_removes_the_rows_cost_and_keeps_the_history(self):
+        self._save(supply_rate=10000.0)
+        res = self._save(supply_rate=None, install_rate=None, combined_rate=None)
+        self.assertEqual(res, {"ok": True, "cleared": True, "froze_prior": 1})
+        self.assertEqual(self._current(10), [], "no current record: the row has no cost")
+        self.assertEqual(self._read(10), [], "the sheet read returns nothing for the row -> blank cell, BCS Total, % Margin")
+        versions = self._all_versions(10)
+        self.assertEqual([(v["bcs_version"], v["is_current"]) for v in versions], [(1, 0)], "the old record kept, frozen")
+
+    def test_the_http_shape_empty_strings_clear_too(self):
+        self._save(combined_rate=50.0)
+        res = self._save(supply_rate="", install_rate="", combined_rate="")
+        self.assertTrue(res["cleared"])
+        self.assertEqual(self._current(10), [])
+
+    def test_clearing_never_stores_a_zero(self):
+        self._save(supply_rate=10000.0)
+        self._save()   # nothing sent = every box cleared
+        zeros = frappe.get_all(_BCS, filters={"boq": self.boq, "excel_row": 10, "is_current": 1},
+                               fields=["supply_rate", "install_rate", "combined_rate"])
+        self.assertEqual(zeros, [], "a cleared box must not become a stored 0 (BOQ-26-00227 row 49's history, ODD-4)")
+
+    def test_a_typed_zero_keeps_a_record_holding_zero(self):
+        # BCSFX-30 Q12 (a): the grid sends a typed number with the empty siblings as 0 -> {0, 0, 0}, nothing cleared -> saved
+        res = self._save(supply_rate=0, install_rate=0, combined_rate=0)
+        self.assertNotIn("cleared", res)
+        cur = self._current(10)
+        self.assertEqual(len(cur), 1)
+        self.assertEqual((cur[0]["supply_rate"], cur[0]["is_filled"]), (0.0, 1))
+        self._save(supply_rate=0, install_rate=0, combined_rate="0")   # the grid's payload for a typed "0" (BCSFX-30 Q12)
+        self.assertEqual(self._current(10)[0]["combined_rate"], 0.0, "a typed \"0\" is a value, not a clear")
+
+    def test_a_cleared_row_retyped_gets_a_fresh_current_record(self):
+        self._save(supply_rate=100.0)
+        self._save()
+        res = self._save(supply_rate=150.0)
+        self.assertEqual((res["bcs_version"], res["froze_prior"]), (2, 0))
+        versions = self._all_versions(10)
+        self.assertEqual([(v["bcs_version"], v["is_current"]) for v in versions], [(1, 0), (2, 1)])
+        self.assertEqual(self._current(10)[0]["supply_rate"], 150.0)
+
+    def test_mixed_boxes_store_the_cleared_one_as_zero(self):
+        self._save(supply_rate=100.0, install_rate=None)
+        cur = self._current(10)[0]
+        self.assertEqual((cur["supply_rate"], cur["install_rate"], cur["combined_rate"]), (100.0, 0.0, 0.0))
+
+    def test_clearing_a_row_with_no_cost_writes_nothing(self):
+        res = self._save()
+        self.assertEqual(res, {"ok": True, "cleared": True, "froze_prior": 0})
+        self.assertEqual(self._all_versions(10), [])
+
+    # BCS-FX K2+3 reviewer finding 1 (Question 11): the GRID's own payload after a clear. The server stores 0.0 in every box
+    # nobody typed in, and the grid merges the saved record back as strings ("0"), so clearing the ONE typed box sends
+    # {null, 0, 0} - the end-to-end chain (P3d): saved record -> the grid's gather -> save -> no current record.
+    def test_e2e_clearing_the_one_typed_box_from_the_grid_removes_the_cost(self):
+        self._save(supply_rate=10000.0)                       # the server fills install / combined with 0.0
+        payload = {"supply_rate": None, "install_rate": 0.0, "combined_rate": 0.0}   # bcsColumns.gatherBcsRowRates' output
+        self._save(**payload)
+        self.assertEqual(self._current(10), [], "clearing the only typed box from the grid leaves no stored cost")
+        self.assertEqual(self._read(10), [])
+
+    def test_e2e_a_combined_only_row_cleared_from_the_grid_removes_the_cost(self):
+        # BOQ-26-00227 row 49's shape (ODD-4): a one-rate sheet, the combined box typed, the hidden halves stored as 0.0
+        self._save(combined_rate=10000.0)
+        self._save(supply_rate=0.0, install_rate=0.0, combined_rate=None)
+        self.assertEqual(self._current(10), [])
+
+    def test_e2e_a_real_figure_beside_the_cleared_box_stays(self):
+        self._save(supply_rate=100.0, install_rate=50.0)
+        self._save(supply_rate=None, install_rate=50.0, combined_rate=0.0)
+        cur = self._current(10)[0]
+        self.assertEqual((cur["supply_rate"], cur["install_rate"]), (0.0, 50.0), "mixed: the cleared box stores 0, the 50 stays")
+
+    def test_e2e_a_typed_zero_on_a_fresh_row_saves_zero_and_clearing_it_removes_the_cost(self):
+        # BCSFX-30 Q12 (a), end to end: the grid's payload for "0" typed on a never-costed row is {0, 0, 0} (the empty siblings
+        # filled with 0 because the committed box holds a number) -> a record holding 0; clearing it afterwards sends {null, 0, 0}
+        self._save(supply_rate=0.0, install_rate=0.0, combined_rate=0.0)
+        cur = self._current(10)
+        self.assertEqual((len(cur), cur[0]["supply_rate"], cur[0]["is_filled"]), (1, 0.0, 1), "a typed 0 stays 0 (R6)")
+        self._save(supply_rate=None, install_rate=0.0, combined_rate=0.0)
+        self.assertEqual(self._current(10), [], "cleared: the row's cost removed")

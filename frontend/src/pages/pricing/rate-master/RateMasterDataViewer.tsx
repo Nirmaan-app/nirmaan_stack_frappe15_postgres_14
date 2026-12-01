@@ -25,13 +25,21 @@ import { pricingInputReading } from "@/pages/boq-wizard/rate-helper/helperWordin
 import { parseFiniteInput } from "./rateMasterEdit";
 import { DOWNLOAD_COPY, downloadErrorMessage } from "./rateMasterDownload";
 import { RateMasterUploadDialog } from "./RateMasterUploadDialog";
+// BCS-W: the FORMULA cell's BoQ / BCS sections and the live Pricing Input remarks (Electrical); the section shell is BCS-3's
+import { columnNoteSections, formulaHintShownUnder, isElectricalConfig } from "./rateMasterFormulaSections";
+import { draftValues, isTemplate } from "./pricingInputRemarks";
+import { RemarkCell } from "./PricingInputRemarkCell";
+import { PriceSection } from "@/pages/boq-wizard/rate-helper/PriceSection";
+import { ItemLabelsCell, ItemNoteCell } from "./ItemNoteCell";
+import { ItemUsageBox, usageRowName, usageWarns, type ItemUsage } from "./ItemUsageBox";
+import { flaggedCount } from "./catalogueLabelChips";
 import { FREEZE_BLOCKED_MESSAGE } from "./rateMasterFreeze";
 import {
   gridColumnKeys, attrColKey, rateColKey,
   COL_ACTIONS, COL_KIND, COL_SPEC, COL_PI_NAME, COL_BRAND, COL_UNIT,
   COL_PI_SHARED_BY, COL_PI_USED_BY, COL_PI_ITEMS, COL_PI_REMARKS, followsFileLayout,
   COL_SOURCE_SHEET, COL_SOURCE_ROW, COL_FORMULA_SUPPLY, COL_FORMULA_INSTALL,
-  COL_ITEM_UID, COL_DISCIPLINE, COL_CATEGORY, fileColumnId, plainFileColumnLabel,
+  COL_ITEM_UID, COL_DISCIPLINE, COL_CATEGORY, fileColumnId, plainFileColumnLabel, COL_NOTES, COL_LABELS,
 } from "./rateMasterGridColumns";
 import {
   DEFAULT_RATE_FILE_FORMAT, FORMAT_COPY, RATE_FILE_FORMATS, TWIN_COPY, twinNumbers,
@@ -56,9 +64,6 @@ import {
   PRICING_INPUT_VALUE_COLUMNS,
   PRICING_INPUT_COLUMN_LABELS,
   PRICING_INPUT_COLUMN_SHORT_LABELS,
-  // SLICE 12b(B): the derived rate-column kind for the header (acceptance item 1).
-  deriveRateColumnLabels,
-  rateColumnLabel,
   columnOrderForFile,
   pricingInputUsedByText,
   sourceOrder,
@@ -156,6 +161,12 @@ interface Props {
     twinDecisions?: Record<number, TwinDecision>, twinFingerprints?: Record<number, string>,
   ) => Promise<UploadResult>;
   onUploadApplied?: () => void;
+  /** CAT-3 (QR-C-P2 (a)): {attr: every value the category's active items carry}, served beside the config; the Add-row lists read it. */
+  itemValues?: Record<string, unknown[]>;
+  /** CAT-3 (R5): save a row's note (Admin; the server gates it first). Absent => no pencil. */
+  onSaveNote?: (name: string, text: string) => Promise<void>;
+  /** CAT-3 (R6): what stops working if the row goes (`proposed` absent) or changes to `proposed`. Absent => no warning. */
+  onItemUsage?: (name: string, proposed?: Record<string, unknown>) => Promise<ItemUsage>;
 }
 
 type KindFilter = "all" | string;
@@ -214,9 +225,16 @@ export function displayedRateValue(
   return it.rates?.[k];
 }
 
+/** The row's name as the Deactivate dialog has always worded it (CAT-3 reuses it for the note editor and the usage box). */
+function rowLabelOf(it: RateMasterItem, specMode: boolean): string {
+  return specMode
+    ? `${cellText(it.attributes?.item_name)} ${cellText(it.attributes?.item_detail)}`.trim()
+    : `${it.kind} ${cellText(it.attributes?.material)}`;
+}
+
 export function RateMasterDataViewer({
   items, config, disciplineLabel, categoryLabel, isAdmin, frozen, onSaveItem, onCreateItem,
-  onDeactivateItem, onDownloadCsv, onDownloadAsset, onPreviewCsv, onApplyCsv, onUploadApplied,
+  onDeactivateItem, onDownloadCsv, onDownloadAsset, onPreviewCsv, onApplyCsv, onUploadApplied, itemValues, onSaveNote, onItemUsage,
   // SLICE 12b(B): the ITEMS column. The reach map is computed by the PAGE (it needs every category's
   // config, which this component does not have), so the viewer only RENDERS it. Both absent => no
   // column at all, which is what keeps every other category's grid byte-identical.
@@ -243,6 +261,9 @@ export function RateMasterDataViewer({
   const [kind, setKind] = useState<KindFilter>("all");
   const [search, setSearch] = useState("");
   const canEdit = !!isAdmin && !!onSaveItem;
+  const rowLabel = (it: RateMasterItem) => rowLabelOf(it, specMode);
+  // CAT-3 K5b (cert D1): the usage box and the note editor name the row by its own item name; the RM-4a line keeps rowLabel
+  const rowName = (it: RateMasterItem) => usageRowName(it.attributes as Record<string, unknown>, config.identity_attribute_id, rowLabel(it));
   // RMF-1: DELIBERATELY NOT folded into `canEdit`. canEdit decides whether the actions COLUMN
   // exists at all; folding the freeze in would make the column vanish and the table change shape,
   // which is a hidden control, not a disabled one. The freeze disables the BUTTONS and leaves the
@@ -260,7 +281,14 @@ export function RateMasterDataViewer({
   // answered in the row; Confirm sends the answer (the OTHER item takes the rates, this one stays), Decline
   // sends nothing at all.
   const [rowTwinAsk, setRowTwinAsk] = useState<{ name: string; patch: SaveItemPatch; twin: UploadTwin } | null>(null);
-  const [confirmDeactivate, setConfirmDeactivate] = useState<{ name: string; label: string } | null>(null);
+  const [confirmDeactivate, setConfirmDeactivate] = useState<{ name: string; label: string; name_for_usage?: string } | null>(null);
+  // CAT-3 (R6): the "what stops working" list for the open Deactivate dialog and for the row being edited; never blocks
+  const [deactivateUsage, setDeactivateUsage] = useState<ItemUsage | null>(null);
+  const [deactivateUsageLoading, setDeactivateUsageLoading] = useState(false);
+  const [editUsage, setEditUsage] = useState<ItemUsage | null>(null);
+  const [editConfirm, setEditConfirm] = useState<RateMasterItem | null>(null);   // CAT-3 K5c: the Edit pop-up's row
+  // CAT-3: the Admin line above the grid filters to the rows the label rule could not label
+  const [onlyFlagged, setOnlyFlagged] = useState(false);
   // SLICE 12b(A), owner ruling 2026-09-28 -- THE SCREEN MUST NOT LIE ABOUT A REFUSAL.
   // `doDeactivate` was try/finally with NO catch, so a server refusal was swallowed: the dialog
   // closed, the row stayed, and nothing said why. That is indistinguishable from "it worked but the
@@ -357,6 +385,8 @@ export function RateMasterDataViewer({
   const unitOf = (it: RateMasterItem) => it.unit;
   // VAV-2c1 (R6 b): the plain reading beside a Pricing Input's value, from the live value -- HVAC's category only (`live_reading`)
   const liveReading = piMode && config?.live_reading === true;
+  // BCS-W: the FORMULA row's BoQ / BCS sections are Electrical's (owner R2 / R4); every other discipline is unchanged
+  const electricalFormula = !piMode && isElectricalConfig(config);
   // SLICE 12b(B): the ITEMS column exists only on a Pricing Inputs grid, and only once the page has
   // supplied both the reach map and the click handler -- so a caller that has not opted in sees the
   // grid exactly as before.
@@ -415,6 +445,7 @@ export function RateMasterDataViewer({
    */
   const gridCols = useMemo(() => gridColumnKeys({
     canEdit, showKindCol, piMode, specMode, showImpactCol, textCols, attrCols, rateCols, showSpecDetails, fileMode,
+    notesLabels: !piMode,   // CAT-3: the Notes and Labels columns on every SKU grid
   }), [canEdit, showKindCol, piMode, specMode, showImpactCol, textCols, attrCols, rateCols, showSpecDetails, fileMode]);
   // ADP-4b (owner D7 / AC3): on a spec-driven grid each file column's header carries the file's own column id beneath
   // its plain label. The file carries the text pair, never a "read from spec" column.
@@ -439,38 +470,11 @@ export function RateMasterDataViewer({
   }, [scopedItems, config]);
   const derivedCounts = useMemo(() => derivedCountsByKey(config, scopedItems), [config, scopedItems]);
 
-  // SLICE 12b(B) -- THE DERIVED RATE-COLUMN LABEL, for this category's headers.
-  //
-  // ⚠️ DERIVED FROM THIS ONE CONFIG, AND THAT IS PROVEN SUFFICIENT, NOT ASSUMED. The category that
-  // owns a kind is also the category that prices it, so its own pipelines carry all the evidence.
-  // MEASURED on v65: a per-category derivation agrees with the whole-discipline derivation on EVERY
-  // owned kind -- 0 differences across all 13 categories. That is what lets this header avoid fetching
-  // twelve configs. If a future category ever prices a kind it does not declare, the two would
-  // diverge and the header would go quiet (never wrong) -- the same fail-to-silence as an
-  // unlabelled column.
-  // ⚠️ The DISCIPLINE is passed, and the deriver REQUIRES it: the label is Electrical BY RULE (owner
-  // ruling 2026-09-28), so an HVAC config gets an empty map here exactly as it does in the exporter.
-  // The stored config carries its own `discipline` -- verified on v65 -- so the viewer needs no new prop.
-  const rateLabels = useMemo(
-    () => deriveRateColumnLabels(
-      config ? { [config.category_id]: config } : {},
-      String((config as unknown as { discipline?: string })?.discipline ?? ""),
-    ),
-    [config],
-  );
-  // The kinds actually present, so a rate key carried by two kinds is labelled only where they agree
-  // -- one header cell cannot say two things. Mirrors `csv_exporter.header_label_for_rate`.
-  const rateLabelFor = useCallback(
-    (rateKey: string): string | undefined => {
-      const seen = new Set<string>();
-      for (const it of scopedItems) {
-        const lab = rateColumnLabel(rateLabels, it.kind, rateKey);
-        if (lab) seen.add(lab);
-      }
-      return seen.size === 1 ? Array.from(seen)[0] : undefined;
-    },
-    [rateLabels, scopedItems],
-  );
+  // BCS-W2 (owner, Question 1 answer 2026-11-25 16:16 "ok for both", point 1 (a)): the header carries NO derived rate-column
+  // word any more ("List price" / "BCS price" / "BoQ price", " (install)") -- slice 12b(B)'s grey words used the OLD meaning of
+  // "BCS" and clashed with the FORMULA row's BoQ / BCS sections, which now say in plain words what each column does. The title and
+  // the code name under it stay. The download keeps its `key [Label]` header cells (point 2 (a)): `csv_exporter` is untouched, and
+  // `rateMasterSpec.deriveRateColumnLabels`, its pinned TypeScript twin, stays as it is.
 
   // Kind filter chips = this category's kinds (present in its items), sorted.
   const kinds = useMemo(() => {
@@ -603,6 +607,7 @@ export function RateMasterDataViewer({
     const filterEntries = Object.entries(columnFilters);
     return rows.filter((r) => {
       if (kind !== "all" && r.it.kind !== kind) return false;
+      if (onlyFlagged && !((r.it as { label_flags?: unknown[] }).label_flags ?? []).length) return false;   // CAT-3
       if (search && !r.haystack.includes(search)) return false; // CASE-SENSITIVE
       // per-column facets: a row passes iff its cell value is in EVERY active column's selected set (AND
       // across columns, OR within a column). A stale filter key whose column no longer exists (e.g. the
@@ -614,7 +619,20 @@ export function RateMasterDataViewer({
       }
       return true;
     });
-  }, [rows, kind, search, columnFilters, getForColumn]);
+  }, [rows, kind, search, columnFilters, getForColumn, onlyFlagged]);
+  const flaggedRows = useMemo(() => flaggedCount(scopedItems as never), [scopedItems]);   // CAT-3
+
+  // CAT-3 (R6): open the Deactivate dialog -> ask the server what stops working (Admin endpoint; never blocks)
+  useEffect(() => {
+    setDeactivateUsage(null);
+    if (!confirmDeactivate || !onItemUsage) return;
+    let live = true;
+    setDeactivateUsageLoading(true);
+    onItemUsage(confirmDeactivate.name).then((u) => { if (live) setDeactivateUsage(u); })
+      .catch(() => { if (live) setDeactivateUsage(null); })
+      .finally(() => { if (live) setDeactivateUsageLoading(false); });
+    return () => { live = false; };
+  }, [confirmDeactivate, onItemUsage]);
 
   // Proxy scrollbar metrics: live-measure the real scroller (+ its table for content-width changes)
   // via a ResizeObserver. clientWidth (excludes the V-bar -> no end clamp) = proxy visible width;
@@ -674,7 +692,24 @@ export function RateMasterDataViewer({
     setDraftRates(rr);
     setEditingRow(it.name ?? null);
   };
+  // CAT-3 K5c (owner review point 2, ANSWER 18): Save checks the changed values against the catalogue FIRST; when something
+  // would stop working, a pop-up of the Deactivate dialog's form asks (Cancel / "Save anyway"). Never blocks: a failed check saves.
+  const requestSave = async (it: RateMasterItem) => {
+    if (!onItemUsage || !it.name) { await saveEdit(it); return; }
+    const proposed: Record<string, unknown> = {};
+    for (const d of editableAttrCols) {
+      const raw = draftAttrs[d.id] ?? "";
+      if (raw !== cellText(it.attributes?.[d.id])) proposed[d.id] = specMode ? raw : coerceAttributeForStorage(d, raw);
+    }
+    if (!Object.keys(proposed).length) { await saveEdit(it); return; }
+    const u = await onItemUsage(it.name, proposed).catch(() => null);
+    if (usageWarns(u)) { setEditUsage(u); setEditConfirm(it); return; }
+    await saveEdit(it);
+  };
+
   const cancelEdit = () => {
+    setEditUsage(null);
+    setEditConfirm(null);
     setEditingRow(null);
     setRowErr(null);
     setRowAsk(null);
@@ -777,10 +812,8 @@ export function RateMasterDataViewer({
   };
 
   // A column header = its label + a per-column faceted filter (funnel -> search + checkbox list).
-  // SLICE 12b(B): `note` is the DERIVED rate-column kind ("List price" / "BCS price" / "BoQ price",
-  // with "(install)" where the leg applies). It is deliberately NOT rendered through `tag`, whose
-  // uppercase styling belongs to the spec-mode marker and would read as "LIST PRICE" -- these are
-  // words, not a badge. Absent => the header is byte-identical to before.
+  // SLICE 12b(B): `note` is small grey words beside the label, deliberately NOT rendered through `tag`, whose uppercase styling
+  // belongs to the spec-mode marker. BCS-W2: no caller passes one today (the derived rate-column kind is no longer shown).
   /** the FULL column name, for the hover -- the header itself shows the short form */
   /**
    * ⚠️ THE `th` MUST CLIP, AND EVERY HEADER MUST SHARE ONE HEIGHT. `overflow: visible` is what let a
@@ -976,6 +1009,14 @@ export function RateMasterDataViewer({
             <X className="mr-1 h-3.5 w-3.5" /> Clear filters ({activeColumnFilterCount})
           </Button>
         )}
+        {/* CAT-3 (the mockup): one Admin line when the label rule could not label some rows -- it filters to them; absent at 0 */}
+        {isAdmin && flaggedRows > 0 && (
+          <Button size="sm" variant="outline" data-testid="flagged-rows-filter"
+            className="border-amber-500/60 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+            onClick={() => setOnlyFlagged((v) => !v)}>
+            {flaggedRows} row{flaggedRows === 1 ? "" : "s"} could not be labelled - {onlyFlagged ? "show all rows" : "see the amber chips"}
+          </Button>
+        )}
         {/* RM-4a: admin-only Add control (HIDDEN for non-admins). */}
         {isAdmin && onCreateItem && (
           <Button
@@ -1125,12 +1166,12 @@ export function RateMasterDataViewer({
                   const k = key.slice(5);
                   return (
                     <TableHead key={key} className={cn("sticky top-0 z-20 bg-background text-right", piHead)}>
-                      {/* SLICE 12b(B) acceptance 1: the DERIVED kind rides beside the key. A Pricing
-                          Input carries its own fixed column label instead -- it is not a SKU rate. */}
+                      {/* BCS-W2 (owner 1a): no derived kind beside the key any more (was SLICE 12b(B) acceptance 1). A
+                          Pricing Input carries its own fixed column label -- it is not a SKU rate. */}
                       {hdr(`rate:${k}`,
                            piMode ? (PRICING_INPUT_COLUMN_SHORT_LABELS[k] ?? PRICING_INPUT_COLUMN_LABELS[k] ?? k)
                                   : showFileIds ? plainFileColumnLabel(k) : k, true,
-                           undefined, piMode ? undefined : rateLabelFor(k), fileIdOf(key))}
+                           undefined, undefined, fileIdOf(key))}
                     </TableHead>
                   );
                 }
@@ -1152,6 +1193,9 @@ export function RateMasterDataViewer({
                      ⚠️ NOT the `used_by` site count -- measured on v65 those correlate with nothing
                      (`tray_supply` is 1 site / 450 SKUs; `conduit` is 10 sites / 8 SKUs). */
                   return <TableHead key={key} className={cn("sticky top-0 z-20 bg-background text-right", piHead)}>items</TableHead>;
+                }
+                if (key === COL_NOTES || key === COL_LABELS) {   // CAT-3
+                  return <TableHead key={key} className={cn("sticky top-0 z-20 bg-background", piHead)}>{key === COL_NOTES ? "Notes" : "Labels"}</TableHead>;
                 }
                 if (key === COL_SOURCE_SHEET) {
                   return <TableHead key={key} className={cn("sticky top-0 z-20 bg-background", piHead)}>{hdr("source_sheet", "source sheet")}</TableHead>;
@@ -1212,6 +1256,10 @@ export function RateMasterDataViewer({
                       </TableCell>
                     );
                   }
+                  // BCS-W (owner R2 / R4; mockup board 1): on an Electrical category the cell's price lines sit in the green
+                  // BoQ section and its cost lines in the blue BCS section, each header once (BCS-3's section piece); a cell
+                  // with no cost line shows the BoQ section only. Every other discipline renders exactly as before.
+                  const sections = electricalFormula && config ? columnNoteSections(config, k, derivedCounts[k] ?? 0) : null;
                   return (
                     <TableCell
                       key={key}
@@ -1219,17 +1267,29 @@ export function RateMasterDataViewer({
                       // formula row ~250px and pushed the first item row off the screen. Same reasoning as
                       // the .xlsx, where the owner asked for three standard rows and no more.
                       className="max-w-[24rem] max-h-24 overflow-y-auto whitespace-pre-line text-left align-top text-[11px] italic text-sky-900"
-                      title={columnNote(config, k, derivedCounts[k] ?? 0)}
+                      title={sections ? [...sections.boq, ...sections.bcs].join("\n") : columnNote(config, k, derivedCounts[k] ?? 0)}
                       data-testid={`formula-note-${k}`}
                     >
-                      {columnNote(config, k, derivedCounts[k] ?? 0)}
+                      {sections ? (
+                        <div className="space-y-1 not-italic">
+                          <PriceSection side="boq" open className="py-1">
+                            <div className="whitespace-pre-line italic text-sky-900">{sections.boq.join("\n")}</div>
+                          </PriceSection>
+                          {sections.bcs.length > 0 && (
+                            <PriceSection side="bcs" open className="py-1">
+                              <div className="whitespace-pre-line italic text-sky-900">{sections.bcs.join("\n")}</div>
+                            </PriceSection>
+                          )}
+                        </div>
+                      ) : columnNote(config, k, derivedCounts[k] ?? 0)}
                     </TableCell>
                   );
                 }
                 if (key === COL_FORMULA_SUPPLY || key === COL_FORMULA_INSTALL) {
+                  // BCS-W (mockup board 1): ONCE per FORMULA row on an Electrical category (under Supply formula)
                   return (
                     <TableCell key={key} className="max-w-[22rem] whitespace-pre-line text-[11px] italic text-sky-900">
-                      {DERIVED_COPY.formulaRowHint}
+                      {formulaHintShownUnder(config, key === COL_FORMULA_SUPPLY ? "supply" : "install") ? DERIVED_COPY.formulaRowHint : null}
                     </TableCell>
                   );
                 }
@@ -1258,7 +1318,7 @@ export function RateMasterDataViewer({
                       <div className="flex flex-col items-end gap-1">
                         <div className="flex items-center justify-end gap-1">
                           {rowErr && <span className="text-[10px] text-destructive">{rowErr}</span>}
-                          <Button size="icon" variant="ghost" className="h-7 w-7" disabled={rowSaving || !!rowTwinAsk} aria-label="Save row" onClick={() => void saveEdit(r.it)}>
+                          <Button size="icon" variant="ghost" className="h-7 w-7" disabled={rowSaving || !!rowTwinAsk} aria-label="Save row" onClick={() => void requestSave(r.it)}>
                             <Check className="h-4 w-4 text-emerald-600" />
                           </Button>
                           <Button size="icon" variant="ghost" className="h-7 w-7" disabled={rowSaving} aria-label="Cancel edit" onClick={cancelEdit}>
@@ -1287,9 +1347,8 @@ export function RateMasterDataViewer({
                             title={writeBlocked ? FREEZE_BLOCKED_MESSAGE : undefined}
                             onClick={() => setConfirmDeactivate({
                               name: r.it.name ?? "",
-                              label: specMode
-                                ? `${cellText(r.it.attributes?.item_name)} ${cellText(r.it.attributes?.item_detail)}`.trim()
-                                : `${r.it.kind} ${cellText(r.it.attributes?.material)}`,
+                              label: rowLabel(r.it),
+                              name_for_usage: rowName(r.it),
                             })}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -1483,9 +1542,16 @@ export function RateMasterDataViewer({
               // ELR-1 (owner Q3 "a"): the remark in its own column, as the file writes it
               cells[COL_PI_REMARKS] = (
                     <TableCell key={COL_PI_REMARKS} className="align-top text-[11px] text-muted-foreground">
+                      {isTemplate(r.it.attributes?.remarks) ? (
+                        // BCS-W (owner Question 1 answer 1a; mockup board 2): a template remark is worked out from the row's
+                        // CURRENT values (the draft while the row is being edited), its price sentence in the BoQ section and
+                        // its cost sentence in the BCS section. A remark with no template mark is drawn as stored (below).
+                        <RemarkCell remark={r.it.attributes?.remarks} values={editing ? draftValues(r.it.rates, draftRates) : (r.it.rates ?? {})} />
+                      ) : (
                       <span className="line-clamp-3" title={String(r.it.attributes?.remarks ?? "")}>
                         {String(r.it.attributes?.remarks ?? "")}
                       </span>
+                      )}
                     </TableCell>
               );
               cells[COL_PI_USED_BY] = (
@@ -1514,6 +1580,15 @@ export function RateMasterDataViewer({
                       </TableCell>
               );
 
+              // CAT-3: the row's note (everyone reads; Admin edits) and its labels in the row's own words
+              cells[COL_NOTES] = (
+                <TableCell key={COL_NOTES} className="min-w-[10rem] max-w-[18rem] align-top">
+                  <ItemNoteCell note={(r.it as { item_notes?: string | null }).item_notes} label={rowName(r.it)}
+                    canEdit={!!isAdmin && !!onSaveNote} disabled={writeBlocked}
+                    onSave={onSaveNote && r.it.name ? (text) => onSaveNote(r.it.name as string, text) : undefined} />
+                </TableCell>
+              );
+              cells[COL_LABELS] = <TableCell key={COL_LABELS} className="min-w-[10rem] align-top"><ItemLabelsCell item={r.it as never} /></TableCell>;
               cells[COL_SOURCE_SHEET] = <TableCell key={COL_SOURCE_SHEET}>{r.it.source_sheet}</TableCell>;
               cells[COL_SOURCE_ROW] = <TableCell key={COL_SOURCE_ROW} className="text-right tabular-nums">{r.it.source_row}</TableCell>;
               {/* SLICE 12a (owner I-6): the two READ-ONLY formula columns, on every row of every
@@ -1568,13 +1643,34 @@ export function RateMasterDataViewer({
           <AlertDialogHeader>
             <AlertDialogTitle>Deactivate this rate row?</AlertDialogTitle>
             <AlertDialogDescription>
-              {confirmDeactivate?.label} will drop from the active list (it is retained inactive, never
+              {confirmDeactivate?.name_for_usage ?? confirmDeactivate?.label} will drop from the active list (it is retained inactive, never
               deleted). New suggestions stop using it.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {/* CAT-3 (R6, the mockup): what stops working -- never blocks; the button then reads "Deactivate anyway" */}
+          {onItemUsage ? (
+            <ItemUsageBox usage={deactivateUsage} loading={deactivateUsageLoading} label={confirmDeactivate?.name_for_usage ?? confirmDeactivate?.label ?? ""} isAdmin={!!isAdmin} testId="deactivate-usage-box" />
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void doDeactivate()}>Deactivate</AlertDialogAction>
+            <AlertDialogAction onClick={() => void doDeactivate()}>{usageWarns(deactivateUsage) ? "Deactivate anyway" : "Deactivate"}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* CAT-3 K5c (owner review point 2): the Edit warning, in the Deactivate dialog's form -- never blocks */}
+      <AlertDialog open={!!editConfirm} onOpenChange={(o) => { if (!o) { setEditConfirm(null); setEditUsage(null); } }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Save this change?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The change to {editConfirm ? rowName(editConfirm) : ""} is not saved yet.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <ItemUsageBox usage={editUsage} label={editConfirm ? rowName(editConfirm) : ""} isAdmin={!!isAdmin} testId="edit-usage-box" />
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { const it = editConfirm; setEditConfirm(null); if (it) void saveEdit(it); }}>Save anyway</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1592,6 +1688,7 @@ export function RateMasterDataViewer({
           specMode={specMode}
           textDefs={textCols}
           onCreate={onCreateItem}
+          itemValues={itemValues}
         />
       )}
     </div>
@@ -1623,7 +1720,7 @@ function TwinQuestion({ twin, busy, onAnswer, testId }: {
 }
 
 function AddItemDialog({
-  open, onOpenChange, config, rateCols, kinds, specMode, textDefs, onCreate,
+  open, onOpenChange, config, rateCols, kinds, specMode, textDefs, onCreate, itemValues,
 }: {
   open: boolean;
   onOpenChange: (o: boolean) => void;
@@ -1636,11 +1733,19 @@ function AddItemDialog({
   specMode?: boolean;
   textDefs?: AttributeDefinition[];
   onCreate: (payload: CreateItemPayload) => Promise<SpecConfirmationReply | undefined | void>;
+  /** CAT-3 (QR-C-P2 (a)): every value the category's items carry, per attribute (brand from the rows) */
+  itemValues?: Record<string, unknown[]>;
 }) {
   const attrDefs = useMemo(() => config.attribute_definitions.filter((d) => d.id !== "brand"), [config]);
   const brandDef = useMemo(() => config.attribute_definitions.find((d) => d.id === "brand"), [config]);
+  // CAT-3: the list = the definition's values, then every value the items carry that it does not name
+  const listFor = (d: AttributeDefinition): unknown[] => {
+    const own = d.values ?? [];
+    const carried = (itemValues?.[d.id] ?? []).filter((v) => !own.some((o) => String(o) === String(v)));
+    return [...own, ...carried];
+  };
   const [kind, setKind] = useState(kinds[0] ?? "cable");
-  const [brand, setBrand] = useState(String(brandDef?.values?.[0] ?? ""));
+  const [brand, setBrand] = useState(String(brandDef?.values?.[0] ?? itemValues?.brand?.[0] ?? ""));
   const [unit, setUnit] = useState("");
   const [attrs, setAttrs] = useState<Record<string, string>>({});
   const [rates, setRates] = useState<Record<string, string>>({});
@@ -1774,11 +1879,11 @@ function AddItemDialog({
               {/* a DROPDOWN type with a static list gets a Select; a number_choice whose domain is
                   values_from carries no static list here (the Data tab does not resolve it) and so
                   falls through to the numeric input below -- byte-identical for choice/number. */}
-              {isDropdownAttributeType(d.type) && d.values?.length ? (
+              {isDropdownAttributeType(d.type) && listFor(d).length ? (
                 <Select value={attrs[d.id] ?? ""} onValueChange={(v) => setAttrs((p) => ({ ...p, [d.id]: v }))}>
                   <SelectTrigger className="h-8"><SelectValue placeholder={`Select ${d.label}`} /></SelectTrigger>
                   <SelectContent>
-                    {d.values.map((v) => (
+                    {listFor(d).map((v) => (
                       <SelectItem key={String(v)} value={String(v)}>{String(v)}</SelectItem>
                     ))}
                   </SelectContent>

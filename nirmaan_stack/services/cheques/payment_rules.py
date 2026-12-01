@@ -3,9 +3,13 @@
 
 """What a cheque payment refuses (spec #1407, spec #1477, ADR-0035, #1487). Pure: no `frappe.db`.
 
-A Project Payment's Mode of Payment changes only through a Cheque (`mode_change_problem`), only a PO payment
-is paid by cheque (`cheque_mode_problem`), and a cheque's payments move together, so no one-payment action
-(hold, Revert to Approved, split, paying it alone) takes one of them (`cheque_payment_problem`).
+A Project Payment's Mode of Payment changes only through a Cheque (`mode_change_problem`), only a PO or Work
+Order payment is paid by cheque (`cheque_mode_problem`), and a cheque's payments move together, so no one-payment
+action (hold, Revert to Approved, split, paying it alone) takes one of them (`cheque_payment_problem`).
+
+A Work Order cheque is written for what the request leaves the vendor after TDS (ADR-0035 Amendment D):
+`wo_cheque_amount_problem` at the request, and at approval the tax is what the cheque left off the request
+(`tds_left_off_cheque`), never the vendor's rate that day, so the payment, the cheque and the bank line agree.
 
 A Credit PO term may be paid before its due date only by a cheque dated on or after that date (owner,
 2026-10-31): `credit_request_problem` at the request, `credit_cheque_date_problem` at every approval and cheque
@@ -16,7 +20,9 @@ no save moves one into or out of Paid but the cheques service's clear (`paid_mov
 in Cheque mode always has its cheque (`no_cheque_problem`).
 """
 
-from nirmaan_stack.services.cheques.rules import CANCELLED, PAYMENT_REJECTED, PO_DOCTYPE, day_text
+from nirmaan_stack.services.cheques.rules import (
+    CANCELLED, PAYMENT_REJECTED, RECORD_DOCTYPES, WORK_ORDER_DOCTYPE, day_text, rupees,
+)
 from nirmaan_stack.services.settlement import STATUS_PAID
 
 
@@ -55,12 +61,79 @@ def mode_change_problem(
 
 
 def cheque_mode_problem(document_type: str | None) -> str | None:
-    """Why a payment of a `document_type` record cannot be paid by cheque, or None. Only a PO payment can:
-    Work Order payments are paid Online. The Project Payments `validate` asks it when a payment becomes
-    a Cheque payment; a Work Order cheque payment already in flight finishes as it is."""
-    if document_type == PO_DOCTYPE:
+    """Why a payment of a `document_type` record cannot be paid by cheque, or None. A PO or Work Order payment
+    can (ADR-0035 Amendment D re-opens Work Orders). The Project Payments `validate` asks it when a payment
+    becomes a Cheque payment."""
+    if document_type in RECORD_DOCTYPES:
         return None
-    return "A Work Order payment is paid Online: only a PO payment can be paid by cheque."
+    return "Only a PO or Work Order payment can be paid by cheque."
+
+
+def payment_term_cheque_problem(document_type: str | None, *, is_cheque: bool) -> str | None:
+    """Why the PO page's term request (`project_payments.create_project_payment`) may not take this payment,
+    or None. It takes no Work Order cheque (owner, 2026-11-30): that endpoint skips Rule 1, so the cheque would
+    go unchecked against the TDS. A Work Order cheque is requested from the Work Order page
+    (`create_payment_request_for_service`). Online, and a PO cheque, are taken as before."""
+    if is_cheque and document_type == WORK_ORDER_DOCTYPE:
+        return "A Work Order cheque is requested from the Work Order page, where the cheque is checked against the TDS."
+    return None
+
+
+#: How far a Work Order cheque may be from what the request leaves the vendor (`wo_cheque_amount_problem`): a
+#: cheque is written in whole rupees, and the net can carry paise. The dialog's own figure,
+#: `paymentMode.ts` `AMOUNT_TOLERANCE`, is the same ₹2.
+WO_CHEQUE_AMOUNT_TOLERANCE = 2.0
+
+
+def wo_cheque_amount_problem(cheque_amount, vendor_gets, *, whole: bool = False) -> str | None:
+    """Why a Work Order cheque of `cheque_amount` may not be requested, or None (ADR-0035 Amendment D, rule 1).
+
+    `vendor_gets` is what the request leaves the vendor: the amount less the TDS approval would withhold
+    today (`tds_forecast.forecast`), or the whole amount when the company bears the tax, the vendor has no
+    rate, or it is a GST payment. The cheque must be written for it, within `WO_CHEQUE_AMOUNT_TOLERANCE`.
+
+    `whole`: `vendor_gets` is the whole request. The request is stored in whole rupees
+    (`tds_forecast.request_amount_as_stored`), so the cheque must be exactly that: approval keeps the payment
+    whole, and a ₹29,999 cheque would leave the books ₹1 above what the bank pays.
+
+    Example: ₹30,000 at 2% leaves ₹29,400, so a ₹29,400 cheque passes and a ₹30,000 one is refused; Company
+    chosen, ₹30,000 passes and ₹29,999 is refused.
+    """
+    cheque_amount, vendor_gets = round(float(cheque_amount or 0), 2), round(float(vendor_gets or 0), 2)
+    if whole:
+        if cheque_amount == vendor_gets:
+            return None
+        return (
+            f"Write this Work Order's cheque for {rupees(vendor_gets)}, the whole amount requested. "
+            f"The cheque says {rupees(cheque_amount)}."
+        )
+    if abs(cheque_amount - vendor_gets) <= WO_CHEQUE_AMOUNT_TOLERANCE:
+        return None
+    return (
+        f"Write this Work Order's cheque for {rupees(vendor_gets)}, what the request leaves the vendor after TDS. "
+        f"The cheque says {rupees(cheque_amount)}."
+    )
+
+
+def tds_left_off_cheque(gross, cheque_amount) -> tuple[float, float] | None:
+    """`(tds, rate %)` a Work Order cheque left off its request of `gross`, or None when it left nothing off
+    (ADR-0035 Amendment D, rule 2). Approval withholds exactly this, so the payment's net IS the cheque.
+
+    None when the cheque is the whole request: the company bears any tax (a Miscellaneous / Transportation
+    Work Order, a request that chose Company, or a vendor who had no rate at the request) and the payment
+    stays whole. "Whole" is within `WO_CHEQUE_AMOUNT_TOLERANCE`: a gap of ₹2 or less is never vendor TDS. Rule 1
+    takes a whole-amount cheque only to the rupee (`wo_cheque_amount_problem`, `whole`), so such a gap reaches
+    approval only from a Vendor cheque whose forecast TDS was itself ₹2 or less. None too for a cheque of nothing,
+    which is bad data rather than a deduction.
+
+    Example: `tds_left_off_cheque(30000, 29400)` is `(600.0, 2.0)`; `(30000, 30000)` and `(30000, 29999)`
+    are None.
+    """
+    gross, cheque_amount = round(float(gross or 0), 2), round(float(cheque_amount or 0), 2)
+    tds = round(gross - cheque_amount, 2)
+    if gross <= 0 or cheque_amount <= 0 or tds <= WO_CHEQUE_AMOUNT_TOLERANCE:
+        return None
+    return tds, round(tds * 100 / gross, 2)
 
 
 #: The one-payment actions a cheque payment refuses. A cheque's payments are approved, paid or rejected
@@ -104,6 +177,10 @@ CLEARING_FLAG = "cheque_clearing"
 #: after the insert (`api/payments/payment_cheque.expect_new_cheque`). Only server code sets it; any other
 #: insert of a Cheque-mode payment is refused (`no_cheque_problem`).
 CHEQUE_FOLLOWS_FLAG = "cheque_follows"
+#: Set beside `CHEQUE_FOLLOWS_FLAG`: the amount of the cheque about to be made. A payment born Approved has its
+#: TDS withheld in its `after_insert`, before its Cheque exists, so a Work Order cheque's tax is read from this
+#: there (`payment_mode.wo_cheque_amount`), and from the Cheque's line once it exists.
+CHEQUE_AMOUNT_FLAG = "cheque_amount"
 
 
 def paid_move_problem(

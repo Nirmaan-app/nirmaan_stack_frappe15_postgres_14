@@ -111,17 +111,19 @@ const W = {
 /** ELR-4a: point wiring's, switches & sockets' and pop-up boxes' reasons, word for word as the owner approved them at
  *  the P6 stop (2026-10-29), with his three edits (the circuit-length reason without figures, the plate line's
  *  "reason not recorded", the bare-box reason). */
+// BCS-W (owner R1 / R7, 2026-11-24; Question 1, 2026-11-25): no answer code or ruling letter on the rules page ("2 v1", "ruling (a)");
+// the owner's own words and dates kept
 const E = {
   wires: "the wire-reading rule is your own rule text, given to the AI word for word (owner, c. 2026-08-08; rewritten 2026-09-03)",
   floor: "\"the number of conductors must ne coerced to 3 if the extraction reads less than 3 conductors, 3 core 1 run is also 3 conductors\"; \"if the wire given is 2 core then we have to add another wire 2 of 1 core and same thickness even if it results in higher install price\" (owner, 2026-09-03)",
   points: "\"Where the line names no count at all, record 1.\" (owner, c. 2026-08-08)",
   switch: "\"No 6A switch exists in the catalog. When a line states a 6A switch, select the 10A switch with the same other parameters\" (owner, c. 2026-08-06; the way-count and 16A rules likewise, no further reason recorded)",
-  quantities: "\"if the item is filled but qty is blank then it should be populated default 1. when item is none or blank it, the default qty rule sshould not be applied ... this should be included\" (owner, 2026-09-07); clearing None = work it out (owner, 2026-10-27, \"2 v1\")",
+  quantities: "\"if the item is filled but qty is blank then it should be populated default 1. when item is none or blank it, the default qty rule sshould not be applied ... this should be included\" (owner, 2026-09-07); clearing None = work it out (owner, 2026-10-27)",
   length: "\"if the line item mentions only Primary/ first or any synonym then length will be ['Point wiring - circuit length of the first point']. if it mentions only secondary/looping/ second/ third etc points then length will be ['Point wiring - circuit length per further point'] ... in case of confusion default to the formula\" (owner, 2026-09-01); n times: \"ok. still buid the mechanism\" (owner, 2026-09-05)",
   conduitIncluded: "\"slash alternation (existing conduit / raceway) | INCLUDE PVC -- genuinely ambiguous; silent on conduit | INCLUDE PVC\"; \"a NORMAL conduit named elsewhere | INCLUDE PVC -- ambiguous\"; \"conduit price EXPLICITLY EXCLUDED | DROP -- the document says so; outranks all inference\" (owner, 2026-09-01)",
   conduitType: "\"silent on conduit | INCLUDE PVC\" (owner, 2026-09-01; why PVC is not recorded)",
   circuitWiring: "\"we need to include only for positive cases ... the ciricuit wiring cost wil be added only to thr eprimary point rows or mixed rows and not secondary point rows\" (owner, 2026-09-02)",
-  install: "\"we are pricing the 2 wires separately\" (owner, 2026-09-03; the wire install, ruling (a) 2026-08-10); the rest: reason not recorded",
+  install: "\"we are pricing the 2 wires separately\" (owner, 2026-09-03; the wire install, owner 2026-08-10); the rest: reason not recorded",
   bareBox: "\"extraction should provide the higher count\" (owner, 2026-09-08); ranges: accepted as built, the higher-count rule not applied today (owner, 2026-09-08); the mm-only rows at 3M: \"this is ok\" (owner, 2026-09-07)",
   moduleWidths: "\"The owner's rule is 2 x (sockets) + 1 x (switches)\" (owner, c. 2026-08-06; per-item widths 2026-08-21)",
   includesModules: "\"if the user edits it to no, they should get the bare box price. if they set it to yes they should get price of box oplus components as [per the selction\" (owner, 2026-09-10)",
@@ -146,7 +148,8 @@ const B = {
   mcbPole: "\"TPN, TP+N, TP+NL, TP+2N, TP+2NL, 4P and Four Pole all mean FOUR POLE\" (owner, 2026-08-22); a single pole plus neutral means two pole (owner, 2026-09-05); the pin-count fallback: reason not recorded",
   mcbRating: "\"this is the correct outcome\" (owner, 2026-09-06; refusing rather than pricing the socket alone); the unread amperage: reason not recorded",
   earthItem: "\"handle by hand for now. earthing would need its own detailed fix later. currently it is not correct\" (owner, 2026-10-29); the match: reason not recorded",
-  busbar: "\"the D26 adder means ADD A BUS BAR\"; \"no positive bus-bar mention -> Without\" (owner, 2026-07-29 / 2026-07-30)",
+  // BCS-W (owner Question 1 answer 3a, 2026-11-25 00:20): "the D26 adder" quote dropped; the second quote word for word
+  busbar: "\"no positive bus-bar mention -> Without\" (owner, 2026-07-30); a bus bar is added only when one is stated (owner, 2026-07-29)",
   conduitSize: "\"we need to fix by implementing a match with next higher ladder in the catalog and giving the correct note as we did for cabletray width\" / \"my lean is towards seprating the arithmentic to the code side\" (owner, 2026-09-10)",
   trayMaterial: "\"These substitutions reflect what is actually supplied; the stated material in the document does not price.\" (owner, c. 2026-08-02)",
   trayDefaults: "\"silence -> Solid / cover No / cutting No / refilling No; installation Ceiling for cable tray, Floor when the text says RACEWAY\" (owner, 2026-07-30)",
@@ -302,8 +305,9 @@ export const DERIVATION_RULINGS: Readonly<Record<string, Readonly<Record<string,
 import { plainSentence, pricingInputLabel } from "./plainEnglish";
 import { percentOf } from "@/pages/boq-wizard/rate-helper/helperWording";
 import { inputFactor } from "@/pages/boq-wizard/rate-helper/scopeRule";
-import { GI_FRAMEWORK_CLADDING, PIECE_LENGTH_MIN_MM, familyDisplayName, itemListPricingSpec, oneSizeMessage, plainBoxSurface, plainItemListWording, stockedUnitsWords, waysLabel,
-         type AccessorySpec, type CapacityUnits, type CountedSpec, type DefaultSpec, type ItemListPricingSpec, type MaterialText } from "../../boq-wizard/rate-helper/itemListPricing";
+import { itemLabel, labelValue } from "@/pages/boq-wizard/rate-helper/catalogueLabels";
+import { PIECE_LENGTH_MIN_MM, codeTarget, familyDisplayName, itemListPricingSpec, oneSizeMessage, plainBoxSurface, plainItemListWording, stockedUnitsWords, waysLabel,
+         type AccessorySpec, type CapacityUnits, type CodeTarget, type CountedSpec, type DefaultSpec, type ItemListPricingSpec, type MaterialText } from "../../boq-wizard/rate-helper/itemListPricing";
 export { plainSentence };
 
 /**
@@ -319,7 +323,9 @@ export { plainSentence };
  * read the Derivation tab already holds); with no items the id is written as plain words, so no internal
  * name reaches the screen on either path.
  */
-export type RuleOrderItem = { kind?: string; unit?: string | null; attributes?: Record<string, unknown>; rates?: Record<string, unknown> };
+export type RuleOrderItem = { kind?: string; unit?: string | null; attributes?: Record<string, unknown>; rates?: Record<string, unknown>;
+  /** CAT-3: the served catalogue labels (made by the server's label rule from the row's own values) */
+  labels?: Record<string, string> | null };
 
 /**
  * SLICE 12d-5 (owner P1, finding F-C5a): whether the Derivation tab draws the "Rules" card -- the EXTRACTION
@@ -505,7 +511,11 @@ export function itemListRuleOrder(config: unknown, items: ReadonlyArray<RuleOrde
           `the names in the row's own text, read through the same map; ${plainSentence(String(ft.from_row.refuse).replace("{types}", "the names found"))}`);
       // SLICE 12e-6 (owner R2, amended 2026-10-16 14:22; U9): ADDED -- the line above keeps its words
       add(`One ${name(famAttrId)} written as two stocked kinds prices one of them`,
-          "CPVC named with PVC or uPVC prices as CPVC; any other two stocked kinds price the lower cost for the row's size -- with a line saying so; the pricer can change it");
+          // CAT-2 (R1): the two pipe types of the owner's CPVC rule are the config's `list_spec.code_targets.cpvc` / `.pvc`
+          (codeTarget(ls, "cpvc") && codeTarget(ls, "pvc")
+            ? `${codeTarget(ls, "cpvc")} named with ${codeTarget(ls, "pvc")} or uPVC prices as ${codeTarget(ls, "cpvc")}; any other two stocked kinds`
+            : "Any two stocked kinds")
+          + " price the lower cost for the row's size -- with a line saying so; the pricer can change it");
     }
     // SLICE 12e-4b (owner D-3; decisions 2 / 3 / 7): the family as the BoQ writes it, where the config names
     // the attribute that carries it
@@ -517,9 +527,10 @@ export function itemListRuleOrder(config: unknown, items: ReadonlyArray<RuleOrde
            `an answered ${name(famAttrId)} always wins over it`,
            `shown read-only, and only where it differs from the kind priced`].join("; "));
       // SLICE 12e-6b (owner R1, 2026-10-16 23:43 IST; owner U9 precedent): ADDED -- the lines above keep their words
-      if (pr.families?.CPVC) {
-        add(`A drain pipe whose material the BoQ does not name prices as CPVC`,
-            "a pipe the row or a heading calls a drain (drain, drainage, condensate) with no type told and no pipe material named -- in amber: 'drain pipe, no material stated -> priced as CPVC'; a material the BoQ names keeps its rule; the pricer can change it");
+      const drainTo = codeTarget(ls, "cpvc");   // CAT-2 (R1): `list_spec.code_targets.cpvc`, never typed here
+      if (drainTo && pr.families?.[drainTo]) {
+        add(`A drain pipe whose material the BoQ does not name prices as ${drainTo}`,
+            `a pipe the row or a heading calls a drain (drain, drainage, condensate) with no type told and no pipe material named -- in amber: 'drain pipe, no material stated -> priced as ${drainTo}'; a material the BoQ names keeps its rule; the pricer can change it`);
       }
     }
   }
@@ -957,9 +968,10 @@ export function itemListRuleOrder(config: unknown, items: ReadonlyArray<RuleOrde
         `'factory laminated fire resistant fibre cloth fabric', 'reinforced glass cloth' -> Glass Cloth with paint; with aluminium named too -> 24G / 26G Aluminium with Glass Cloth by its gauge (no gauge: 26G); with a line saying 'BoQ says <the words> -> priced as <the option>'; a ${name(String(c.attr))} the model answered stands`);
     // ADP-1 (owner F3, 2026-10-19; U6): ADDED, where the category's cladding offers the GI framework option
     const vals = ((ls?.attribute_definitions ?? []) as any[]).find((d) => d?.id === c.attr)?.values ?? [];
-    if (Array.isArray(vals) && vals.includes(GI_FRAMEWORK_CLADDING)) {
-      add(`A GI frame or framework with perforated aluminium sheet, with no ${name(String(c.attr))} answered, prices as ${GI_FRAMEWORK_CLADDING}`,
-          `in the ${name(String(c.from_attr ?? ""))}, else the row's own text or its headings: 'GI frame with perforated Al sheet', 'GI framework and perforated aluminium sheet' -- read before the fixing words are set aside; with a line saying 'BoQ says <the words> -> priced as ${GI_FRAMEWORK_CLADDING}'; a ${name(String(c.attr))} the model answered stands`);
+    const gi = codeTarget(ls, "gi_framework");   // CAT-2 (R1): `list_spec.code_targets.gi_framework`, never typed here
+    if (gi && Array.isArray(vals) && vals.includes(gi)) {
+      add(`A GI frame or framework with perforated aluminium sheet, with no ${name(String(c.attr))} answered, prices as ${gi}`,
+          `in the ${name(String(c.from_attr ?? ""))}, else the row's own text or its headings: 'GI frame with perforated Al sheet', 'GI framework and perforated aluminium sheet' -- read before the fixing words are set aside; with a line saying 'BoQ says <the words> -> priced as ${gi}'; a ${name(String(c.attr))} the model answered stands`);
     }
   }
   for (const r of (pr.read_notes ?? []) as any[]) {
@@ -1043,8 +1055,9 @@ export function itemListRuleOrder(config: unknown, items: ReadonlyArray<RuleOrde
     }
     // DU-3 (Case 8, QR-1 Q5 (a)): a duct-painting row in the 00380 context is the painting of the ducts above it
     const pw = pr.paint_row as { words?: unknown; family?: unknown; tolerance?: unknown } | undefined;
-    if (pw && typeof pw === "object" && typeof pw.tolerance === "number") {
-      add(`A row whose own words name painting (paint finish, enamel paint) and state no gauge is priced as ${String(pw.family ?? "Paint")}`,
+    // CAT-2 (R1): the family is the config's `paint_row.family` (the load gate checks it); no typed fallback
+    if (pw && typeof pw === "object" && typeof pw.tolerance === "number" && typeof pw.family === "string") {
+      add(`A row whose own words name painting (paint finish, enamel paint) and state no gauge is priced as ${pw.family}`,
           `only when it sits right after its sheet's own duct rows (the unbroken run of duct rows directly above it) and its quantity is within ${String(Math.round(pw.tolerance * 100))}% `
           + `of theirs - the note names those rows; a row failing any test keeps its outcome with a note to price it by hand`, "paint_row");
     }
@@ -2014,6 +2027,21 @@ export function itemListRuleOrder(config: unknown, items: ReadonlyArray<RuleOrde
         `the item is priced in its own unit (${list(classes.map((c) => String(pr.unit_words?.[c] ?? c)))}) and its delegated sections in the same unit; the row shows the bar '${String(pr.blank_unit_bar.line)}'; with no quantity it carries a rate only`,
         "blank_unit_bar");
   }
+  // ── 13n. CAT-1 (CAT-D0 D8; owner 2026-11-26 01:14 "2 ok", bundled 2026-11-25 13:42): a rule source whose own words are a ruled
+  // sentence carries it as `rules_page_line`, shown AS WRITTEN (the owner approved each word for word) -- one line per entry, ADDED LAST
+  // so every earlier line keeps its number. Generic: any category, any of these four keys; a config without the field adds nothing.
+  const pageLine = (v: unknown): string | null => (v && typeof v === "object" && typeof (v as { rules_page_line?: unknown }).rules_page_line === "string"
+    && (v as { rules_page_line: string }).rules_page_line.trim() ? (v as { rules_page_line: string }).rules_page_line : null);
+  for (const [a, rd] of Object.entries((pr.numbers ?? {}) as Record<string, unknown>)) {
+    const t = pageLine(rd);
+    if (t) add(t, undefined, `numbers.${a}`);
+  }
+  for (const k of ["stream_heading_default", "companion_items", "sheet_heading_notes"] as const) {
+    for (const e of (Array.isArray(pr[k]) ? pr[k] : []) as unknown[]) {
+      const t = pageLine(e);
+      if (t) add(t, undefined, k);
+    }
+  }
   // ── 14. ADP-4a (owner A1 / D1): WHY -- each line's reason on the plain wording, at the end of its detail ──
   if (plain) {
     const rulings = DERIVATION_RULINGS[String(pr.kind ?? "")] ?? {};
@@ -2144,9 +2172,12 @@ export function attributeRuleOrder(config: unknown, items: ReadonlyArray<RuleOrd
         on.length ? `on ${on.length > 1 ? `${on.slice(0, -1).join(", ")} and ${on[on.length - 1]}` : on[0]}, exactly as the catalogue writes them` : "");
   }
   // ELR-4b (owner P6, WC-b): the base prompt's insulation rule, which applies to a category whose insulation
-  // definition offers ARMOURED / UNARMOURED (boq_rate_attr_extraction_prompt.md) -- the definition is the marker
+  // definition offers armoured AND unarmoured (boq_rate_attr_extraction_prompt.md) -- the definition is the marker.
+  // CAT-3 (owner 2026-11-26 00:53): "offers" is read through the catalogue's armour LABELS -- a value the definition lists
+  // that a SKU carrying that label spells the same way -- so no catalogue spelling is typed here.
   const ins = c.attribute_definitions?.find((d) => d.id === "insulation") as { values?: unknown[] } | undefined;
-  if (["ARMOURED", "UNARMOURED"].every((v) => (ins?.values ?? []).includes(v))) {
+  const offersArmour = (want: string) => (ins?.values ?? []).some((v) => items.some((it) => itemLabel(it, "armour") === want && it.attributes?.insulation === v));
+  if ([labelValue("armour", "armoured"), labelValue("armour", "unarmoured")].every(offersArmour)) {
     add("insulation", `${label("insulation")}: the BoQ's answer`,
         "a flexible cable is unarmoured; where neither armoured nor unarmoured is stated on the row or its headings, unarmoured");
   }
@@ -2540,6 +2571,8 @@ type ElcCfg = {
   extraction_defaults?: Record<string, unknown>; rules?: Array<{ id?: string }>; synonyms?: Record<string, Record<string, unknown>>;
   composite_slots?: { repeatable?: { count?: unknown; values_from?: unknown }; fixed?: unknown[] };
   decomposition_rules?: Record<string, unknown>;
+  /** CAT-3b (QR-BUSBAR (a), chat-Claude 12:40): an attribute-mode config's code targets -- CAT-2's shape one level up (no list_spec) */
+  code_targets?: Record<string, CodeTarget>;
 };
 
 const POLE_WORDS: Record<string, string> = { SP: "single pole", DP: "double pole", TP: "three pole", FP: "four pole" };
@@ -2610,6 +2643,7 @@ function electricalFacts(c: ElcCfg, items: ReadonlyArray<RuleOrderItem>) {
   const trayFit = fitOn("width_mm");
   const mcbFit = steps.find((s) => s.step === "catalog_fit" && pv(s, "bind") === "paired_mcb");
   const busbar = steps.find((s) => s.step === "component_ref" && !!(s.ref as { attributes?: unknown } | undefined)?.attributes && !!s.conditions?.length);
+  const busbarTarget = codeTarget(c, "busbar");   // CAT-3b: `code_targets.busbar` (top level: an attribute-mode config has no list_spec)
   const sizeDef = defs.find((d) => d.inch_trade_mm && typeof d.inch_trade_mm === "object");
   return {
     // DB & switchgear -- the AI's read (slot spec, resolution rules, rules), then the build-up pipeline
@@ -2641,8 +2675,9 @@ function electricalFacts(c: ElcCfg, items: ReadonlyArray<RuleOrderItem>) {
     is_install: comp("paired_mcb") && scaleTo("install", "m_from_ctx")
       ? { input: input(pv(scaleTo("install", "m_from_ctx"), "m_from_ctx")), round: rounded("install") } : null,
     // earthing -- the match, the conditional Bus bar adder, the two markups
-    ea_item: matches && (def("type")?.values ?? []).includes("Bus bar") ? {} : null,
-    ea_busbar: busbar && dflt("with_busbar") !== undefined ? { dflt: String(dflt("with_busbar")) } : null,
+    // CAT-3b (R1, QR-BUSBAR (a)): the earthing target is the config's `code_targets.busbar`, never typed here; no target, no line
+    ea_item: matches && busbarTarget !== undefined && (def("type")?.values ?? []).includes(busbarTarget) ? { target: busbarTarget } : null,
+    ea_busbar: busbar && busbarTarget !== undefined && dflt("with_busbar") !== undefined ? { dflt: String(dflt("with_busbar")), target: busbarTarget } : null,
     ea_totals: busbar && scaleTo("supply", "markup_from_ctx") && scaleTo("install", "markup_from_ctx")
       ? { supply: input(pv(scaleTo("supply", "markup_from_ctx"), "markup_from_ctx")), install: input(pv(scaleTo("install", "markup_from_ctx"), "markup_from_ctx")),
         unrounded: rounded("supply") === "not rounded" && rounded("install") === "not rounded" } : null,
@@ -2716,9 +2751,10 @@ const ELECTRICAL_TEXT: { [K in ElcKey]: (f: NonNullable<ElcFacts[K]>) => [string
   is_enclosure: () => ["Enclosure", "IP67 when the BoQ says IP67 or waterproof, else IP44/54 splash proof; this is on the AI's read, and the calculator does not assume it"],
   is_supply: (f) => ["Supply", `The socket at '${f.socket}' + the MCB at '${f.mcb}', each rounded up to the rupee, then added`],
   is_install: (f) => ["Install", `The supply x '${f.input}', ${f.round}`],
-  ea_item: () => ["The earthing item",
-    "Matched on Material and Type exactly. A row read as Type 'Bus bar' with Material CU or GI matches no earthing item and does not price (priced by hand for now); a row read as Material 'BUS BAR' matches the Bus bar item itself"],
-  ea_busbar: (f) => ["With Bus bar", `As stated, else ${f.dflt}. With adds the Bus bar item's own supply rate; Without adds nothing`],
+  ea_item: (f) => ["The earthing item",
+    "Matched on Material and Type exactly. A row read as Type '" + f.target + "' with Material CU or GI matches no earthing item and does not "
+    + "price (priced by hand for now); a row read as Material 'BUS BAR' matches the " + f.target + " item itself"],
+  ea_busbar: (f) => [`With ${f.target}`, `As stated, else ${f.dflt}. With adds the ${f.target} item's own supply rate; Without adds nothing`],
   ea_totals: (f) => ["Supply and install",
     `Supply = (the item's supply + the Bus bar) x (1 + '${f.supply}'); install = the item's install x (1 + '${f.install}')${f.unrounded ? "; neither is rounded" : ""}`],
   cp_type: (f) => ["Conduit type", `As stated; ${f.swaps.join("; ")}`],
@@ -2749,7 +2785,7 @@ const ELECTRICAL_TEXT: { [K in ElcKey]: (f: NonNullable<ElcFacts[K]>) => [string
 
 // ── VAV-2b1: the shared-item lines (R1 - R10) -- every count and rate read from the config and the catalogue, never written here ──
 
-type SsPart = { id?: unknown; label?: unknown; per_label?: unknown; per_input?: unknown; sku?: { kind?: unknown; attr?: unknown; value?: unknown } };
+type SsPart = { id?: unknown; label?: unknown; per_label?: unknown; per_input?: unknown; sku?: { kind?: unknown; attr?: unknown; value?: unknown; item_uid?: unknown } };
 type SsShare = { id?: unknown; label?: unknown; parts?: SsPart[]; bcs_of?: unknown; replaces?: unknown };
 
 /** VAV-2b1 (R12). PURE. The band above the band of `cfm` ("3200" -> the band after the one 3200 falls in, by the edge rule). */
@@ -2858,8 +2894,13 @@ function sheetSharesLines(pr: Record<string, unknown>, items: ReadonlyArray<Rule
     const v = Number((it?.rates as { factor?: unknown } | undefined)?.factor);
     return `the Pricing Input '${pricingInputLabel(String(id ?? ""), items)}'${Number.isFinite(v) ? ` (${String(v)} today)` : ""}`;
   };
-  const sku = (p: SsPart) => items.find((x) => String(x.kind ?? "") === String(p.sku?.kind ?? "")
-    && (x.attributes as Record<string, unknown> | undefined)?.[String(p.sku?.attr ?? "")] === p.sku?.value);
+  // CAT-1 (owner 2026-11-26 00:06): a share part names its SKU by item_uid and the name is read LIVE from `attr`; the typed form stays
+  const sku = (p: SsPart) => (p.sku?.item_uid ? items.find((x) => (x as { item_uid?: unknown }).item_uid === p.sku?.item_uid)
+    : items.find((x) => String(x.kind ?? "") === String(p.sku?.kind ?? "")
+      && (x.attributes as Record<string, unknown> | undefined)?.[String(p.sku?.attr ?? "")] === p.sku?.value));
+  const skuName = (p: SsPart | undefined) => (p?.sku?.item_uid
+    ? String((sku(p)?.attributes as Record<string, unknown> | undefined)?.[String(p.sku.attr ?? "")] ?? p.sku.item_uid)
+    : String(p?.sku?.value ?? ""));
   const rates = (p: SsPart) => {
     const r = (sku(p)?.rates ?? {}) as Record<string, unknown>;
     const n = (k: string) => Number(r[k]);
@@ -2882,11 +2923,11 @@ function sheetSharesLines(pr: Record<string, unknown>, items: ReadonlyArray<Rule
       if (typeof sh.bcs_of === "string") {
         const own = parts.find((p) => p.id === sh.bcs_of);
         const o = own ? rates(own) : null;
-        sum = `BCS supply = ${parts.map((p) => `${String(p.label ?? "").toLowerCase()} x ${String(rates(p).bcsS)} (the ${String(p.sku?.value ?? "")} SKU's supply)`).join(" + ")}, x ${o ? String(1 + o.ms) : "-"}; BCS installation = ${String(own?.label ?? "").toLowerCase()} x ${o ? String(o.bcsI) : "-"}, x ${o ? String(1 + o.mi) : "-"} (the ${String(own?.sku?.value ?? "")} SKU's markups); each rounded up to the rupee`;
+        sum = `BCS supply = ${parts.map((p) => `${String(p.label ?? "").toLowerCase()} x ${String(rates(p).bcsS)} (the ${skuName(p)} SKU's supply)`).join(" + ")}, x ${o ? String(1 + o.ms) : "-"}; BCS installation = ${String(own?.label ?? "").toLowerCase()} x ${o ? String(o.bcsI) : "-"}, x ${o ? String(1 + o.mi) : "-"} (the ${skuName(own)} SKU's markups); each rounded up to the rupee`;
       } else {
         const p = parts[0];
         const r = p ? rates(p) : null;
-        sum = `total = ${String(p?.label ?? "").toLowerCase()} x the ${String(p?.sku?.value ?? "")} SKU (${r ? `${String(r.qs)} + ${String(r.qi)} quoted` : "-"}), supply and installation`;
+        sum = `total = ${String(p?.label ?? "").toLowerCase()} x the ${skuName(p)} SKU (${r ? `${String(r.qs)} + ${String(r.qi)} quoted` : "-"}), supply and installation`;
       }
       const repl = Array.isArray(sh.replaces) ? (sh.replaces as unknown[]).map((id) => String(ss.shares!.find((x) => x.id === id)?.label ?? id)) : [];
       out.push({ key: "sheet_shares", title: `The ${label} spreads the ${named} over every VAV box of the sheet`, detail: [counts, sum,

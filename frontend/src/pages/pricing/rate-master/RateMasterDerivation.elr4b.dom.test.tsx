@@ -10,12 +10,16 @@ import { describe, expect, it, vi } from "vitest";
 import path from "path";
 import { pathToFileURL } from "url";
 import { readJsonFixture } from "@/pages/pricing/calculatorPanelParity.harness";
+import { withNewestElectricalCodeTargets } from "@/pages/boq-wizard/rate-helper/codeTargetsOverlay.harness";
 import type { RateCategoryConfig, RateMasterItem } from "./rateMasterTypes";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const DATA = path.resolve(__dirname, "../../../../../nirmaan_stack/services/boq_rate_master/data");
 type Asset = { items: RateMasterItem[]; category_configs: RateCategoryConfig[] };
-const elec = readJsonFixture<never>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v70.json"))) as Asset;
+// CAT-3b (PIN CAT3B P-EA70d; QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): the earthing rules-page lines read their target from the
+// config's top-level `code_targets` (Electrical v76 on); this older asset is given the NEWEST Electrical asset's blocks, never typed
+// (CAT-2's overlay precedent). BEFORE: the v70 asset alone.
+const elec = withNewestElectricalCodeTargets(readJsonFixture<never>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v70.json"))) as Asset);
 const hvac = readJsonFixture<never>(pathToFileURL(path.join(DATA, "rate_master_hvac_all_v54.json"))) as Asset;
 const PAGE = "Electrical Pricing";
 

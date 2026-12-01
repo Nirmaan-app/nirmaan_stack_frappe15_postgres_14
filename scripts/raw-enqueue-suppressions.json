@@ -41,12 +41,6 @@
       "reason": "Statement import, Porter validation and Retry (owner, #1654): one job per batch or invoice by job id; the screen re-reads the batch status."
     }
   },
-  "nirmaan_stack/held_queue_fixture.py": {
-    "no-raw-enqueue": {
-      "count": 1,
-      "reason": "Test helper (#1795 froze it): Job.create keeps a held job in Redis for a test to poll; it is never put on a queue's list."
-    }
-  },
   "nirmaan_stack/nirmaan_stack/doctype/reminder_schedule/reminder_schedule.py": {
     "no-raw-enqueue": {
       "count": 1,

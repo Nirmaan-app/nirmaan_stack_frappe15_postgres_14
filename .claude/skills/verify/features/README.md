@@ -114,6 +114,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   fake provider that answers 429 above K in flight never halt (#1718; `BIN/fake_ai_provider.py`). The N-worker check,
   `BIN/walk_background_operations.py --workers N`.
 - [Projects](./projects.md): the project list and a project's page.
+- [Software Developer profile](./software_developer.md): a developer and an Admin see the same sidebar, dashboard
+  and Reminders panel, Users badge and Rename Email, Payment Pending Approval, the Expenses review queue, Pending
+  Invoice Approvals and Projects list, each against the env DB (ADR-0055). Walked by
+  `BIN/walk_software_developer.py`.
 - [Vendors](./vendors.md): a vendor's Work Orders tab and its PDF, the Work Order lists' Project and Vendor ⓘ links,
   and Edit Vendor's MSME ID and certificate (#1731), walked by `BIN/walk_vendor_work_orders.py` and
   `BIN/walk_vendor_msme.py`; its Payments sub-tabs and its Cheques tab, read-only for PMO (#1732), walked by
@@ -169,3 +173,6 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   per-row saves' refusals, rate cut and fill, the revision's own marks) by `BIN/walk_boq_merged_rows_spec.py`; the
   marking job on old BoQs, their locks and both priced downloads (owner's OK: they fetch from the bucket) by
   `BIN/walk_boq_merged_rows_job.py`.
+- [BoQ tendering tools](./boq_tendering_tools.md): the BoQ summary on the BoQ main page; `Sheet summary`,
+  `BoQ summary` and `Calculator` and the BCS columns on a sheet with BCS on; `AI Suggest Records` under `Rate Master`
+  for Admin and the Software Developer only; merged rows locked there. Walked by `BIN/walk_pr1803_merge.py`.

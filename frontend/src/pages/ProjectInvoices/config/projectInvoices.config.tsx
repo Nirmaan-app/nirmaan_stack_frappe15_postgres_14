@@ -326,6 +326,8 @@ export const getProjectInvoiceColumns = (
                     size: 80,
                     enableSorting: false,
                     enableHiding: false,
+                    // Buttons only: kept out of the CSV, or it adds an empty "actions" column.
+                    meta: { excludeFromExport: true },
                 } as ColumnDef<ProjectInvoice>,
             ]
             : [])
@@ -333,3 +335,21 @@ export const getProjectInvoiceColumns = (
 
     return columns;
 };
+
+/** The lookups an export needs to print names instead of ids. */
+export type ProjectInvoiceExportLookups = Pick<
+    ColumnGeneratorOptions,
+    "getProjectName" | "getCustomerName" | "getUserName" | "getGstName" | "getInflowsForInvoice"
+>;
+
+const noop = () => undefined;
+
+/**
+ * The columns a Project Invoices CSV is written from: the sheet's own columns with no Actions column,
+ * so every export of client invoices (the sheet's Export and the project Financials tab's Export)
+ * has the same 9 columns, headings and values.
+ */
+export const getProjectInvoiceExportColumns = (
+    lookups: ProjectInvoiceExportLookups
+): ColumnDef<ProjectInvoice>[] =>
+    getProjectInvoiceColumns({ ...lookups, canEdit: false, canDelete: false, onEdit: noop, onDelete: noop });

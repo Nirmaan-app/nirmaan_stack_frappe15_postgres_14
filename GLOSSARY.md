@@ -124,9 +124,9 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Mark as Done** — the Accountant's action that moves a record from *Approved* to *Reconciliation Pending*, meaning "the money has left the bank". It is the step that makes a record visible to Bulk Import: from 2026-09-16 the import settles a record only from *Reconciliation Pending*, never from *Approved*. A record still sitting at *Approved* cannot be matched to a bank line, and the import says so by name — "mark it as done first" — rather than refusing without explanation. *Avoid*: marking it paid, settling it. (2026-09-16, #1289.)
 
-- **Mode of Payment** — how a Project Payment is paid: **Online** or **Cheque**. Chosen when a PO payment is requested; a Work Order payment is always Online. From 2026-10-20 a payment is Cheque only when it is requested that way on its PO; an Online payment is never moved onto a Cheque. A Cheque payment whose Cheque is *Cancelled* is *Rejected* with it, not switched back to Online (owner, 2026-10-16). A payment whose mode is Cheque always has a Cheque linked. Every payment raised before 2026-09-19 is Online. *Avoid*: payment type (that is the PO payment term's own field — Advance, Credit, …). (Owner, 2026-10-13.)
+- **Mode of Payment** — how a Project Payment is paid: **Online** or **Cheque**. Chosen when a PO or Work Order payment is requested (a Work Order payment was always Online from 2026-10-16 until 2026-11-30). From 2026-10-20 a payment is Cheque only when it is requested that way on its PO or Work Order; an Online payment is never moved onto a Cheque. A Cheque payment whose Cheque is *Cancelled* is *Rejected* with it, not switched back to Online (owner, 2026-10-16). A payment whose mode is Cheque always has a Cheque linked. Every payment raised before 2026-09-19 is Online. *Avoid*: payment type (that is the PO payment term's own field — Advance, Credit, …). (Owner, 2026-10-13.)
 
-- **Cheque payment** — a PO's Project Payment requested with a cheque's number and date; from 2026-10-16 a Work Order is never paid by cheque (one already on a cheque finishes as it is). The cheque is already written, so there is nothing for an Accountant to pay: it is approved like an online payment, passing **through** *Approved*, and is then moved straight to *Reconciliation Pending* without a **Mark as Done**. It draws on exactly one **Payment cheque**, through one of that Cheque's lines. From 2026-10-20 a new Cheque carries exactly one payment, made with it on the PO page; an older Cheque may carry several. The payments on one Cheque are approved together or rejected together, never one without the others, and the **Cheque's total** decides which approvals they need. It is approved in full or rejected, never part-approved or re-amounted. It is never put on hold and never reverted to *Approved*: cancelling its Cheque is the way back. It is cleared by reconciling against the cheque number — no bank receipt is needed. It becomes *Paid* only when its Cheque is cleared by an imported bank-statement line, together with every other payment on that Cheque; it is never paid on its own, by a match made by hand or by editing the payment, and a *Paid* one is never set back. This holds for the payments on an **Old-type cheque** too. (Owner, 2026-09-19; approved as one Cheque, PO only, 2026-10-16; one payment per new Cheque 2026-10-20; paid only with its Cheque 2026-10-23.)
+- **Cheque payment** — a PO's or Work Order's Project Payment requested with a cheque's number and date (Work Orders were never paid by cheque from 2026-10-16 until 2026-11-30). A Work Order cheque is written for what the request leaves the vendor after TDS — ₹30,000 at 2% is a ₹29,400 cheque — and its approval withholds exactly what the cheque left off (₹600), so the payment becomes the cheque's amount, whatever the vendor's TDS % is by then. The cheque is already written, so there is nothing for an Accountant to pay: it is approved like an online payment, passing **through** *Approved*, and is then moved straight to *Reconciliation Pending* without a **Mark as Done**. It draws on exactly one **Payment cheque**, through one of that Cheque's lines. From 2026-10-20 a new Cheque carries exactly one payment, made with it on the PO page; an older Cheque may carry several. The payments on one Cheque are approved together or rejected together, never one without the others, and the **Cheque's total** decides which approvals they need. It is approved in full or rejected, never part-approved or re-amounted. It is never put on hold and never reverted to *Approved*: cancelling its Cheque is the way back. It is cleared by reconciling against the cheque number — no bank receipt is needed. It becomes *Paid* only when its Cheque is cleared by an imported bank-statement line, together with every other payment on that Cheque; it is never paid on its own, by a match made by hand or by editing the payment, and a *Paid* one is never set back. This holds for the payments on an **Old-type cheque** too. (Owner, 2026-09-19; approved as one Cheque, PO only, 2026-10-16; one payment per new Cheque 2026-10-20; paid only with its Cheque 2026-10-23; Work Orders again, TDS from the cheque, 2026-11-30.)
 
 - **Cheque** — one paper cheque the company writes, recorded on its own with a photo of it. It is identified by the name of the bank it is drawn on together with its cheque number (the first six digits of the magnetic strip at its foot); no two cheques share both. It is made out to one payee: a **Payee**, or a name typed in when whoever is paid has no Payee (no bank account on record). Every Cheque is of one **Cheque type**: a **Payment cheque** or a **Security Deposit cheque**. Each change of its status records who made it. A Cheque never pays an Expense. *Avoid*: cheque document, cheque payment (that is the Project Payment that draws on it). (Owner, 2026-10-12; revised 2026-10-13; payee made a Payee 2026-10-14; types and Pending 2026-10-16.)
 
@@ -136,7 +136,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Issue date** — the day a **Cheque** became *Issued*: for a **Payment cheque**, the day its payments reached *Approved*; for a **Security Deposit cheque**, the day it was handed over. *Avoid*: approval date (that is the payment's own). (Owner, 2026-10-16.)
 
-- **Cheque/Payment date** — one date on a **Cheque** that changes meaning once. Until the cheque is *Cleared* it is the date written on the paper, which may be later than the day the cheque was handed over. When a bank-statement line clears a **Payment cheque**, it becomes the day the bank paid it, and the paper date is not kept on the Cheque. That day is also the payment date of every payment on it. A **Security Deposit cheque** is never cleared, so its date is always the paper date. It is not the **Issue date**. *Avoid*: cheque date, clearance date (two names for what is now one date). (Owner, 2026-10-20.)
+- **Cheque/Payment date** — one date on a **Cheque** that changes meaning once. Until the cheque is *Cleared* it is the date written on the paper, which may be later than the day the cheque was handed over. When a bank-statement line clears a **Payment cheque**, it becomes the day the bank paid it, and the paper date is not kept on the Cheque. That day is also the payment date of every payment on it. A **Security Deposit cheque** is never cleared, so its date is always the paper date, and it may have none: a deposit is often handed over undated. A Payment cheque always has one. It is not the **Issue date**. *Avoid*: cheque date, clearance date (two names for what is now one date). (Owner, 2026-10-20; may be blank on a Security Deposit cheque, 2026-11-30.)
 
 - **Cheque line** — one thing a **Cheque** pays, and the amount it pays for it: a **PO** of the cheque's Vendor, in a project, with the Project Payment drawn for it if there is one yet. Work Order payments and Expenses are never on a Cheque. A Cheque's lines may span projects. A payment sits on at most one Cheque that is not *Cancelled*. *Avoid*: cheque item, allocation. (Owner, 2026-10-13; expense lines dropped 2026-10-16.)
 
@@ -371,7 +371,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **RA number** — the running number of a Work Order's *generated invoices*: 1, 2, 3, … per Work Order, assigned by the system, never typed, one above the highest number the Work Order still holds (a voided invoice keeps its number; a deleted one frees it, so the next invoice takes it again when no later one holds a higher number; a gap below the highest is never filled), and not restarted by a new financial year. A FINAL takes the next number too, but prints no "RA-n" (and no "FINAL"): its invoice number is the bare one, -2 or -3 after a voided FINAL still kept (a deleted FINAL frees its place). On an older Work Order the first one starts after the highest "RA-n" already written on its saved invoice number or its Pending / Approved Vendor Invoices. "RA" is a running-account bill. *Avoid*: RA No. (typed), bill number.
 
-- **Admin (Nirmaan)** — the elevated actor these financial-mutation rules gate on: the *Administrator* user or a holder of the *Nirmaan Admin Profile*. Deliberately narrower than the broader "privileged" role sets (e.g. PMO Executive, Accountant Lead) used on read/visibility surfaces.
+- **Admin (Nirmaan)** — the elevated actor these financial-mutation rules gate on: the *Administrator* user, an *Admin* or a *Software Developer* (see Users and logins). Deliberately narrower than the broader "privileged" role sets (e.g. PMO Executive, Accountant Lead) used on read/visibility surfaces.
 
 ## Work Order lifecycle
 
@@ -612,7 +612,7 @@ The catalogue is three levels deep: an **Items SKU** belongs to a **TDS Item** (
 
 ### Who can do what (TDS)
 
-- **Admin** (`Nirmaan Admin Profile`) — full control of the TDS Repository (groups and entries). The
+- **Admin** (and the *Software Developer*, allowed wherever Admin is) — full control of the TDS Repository (groups and entries). The
   **only** approver of Project TDS rows. Sets and clears a row's Client Status. Deletes any Project TDS
   row, at any status, unless it has a Client Status.
 - **PMO Executive** — project-level manager. Uses **Request New** to request a new Make or a Project Custom Item, manages
@@ -700,8 +700,23 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 
 ## Users and logins
 
-- **User admin** — a person who may create users and give or change role profiles: an Admin, a PMO Executive or
-  an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
+- **Admin** — a person holding the Admin role profile, and only that profile. The Administrator login passes every
+  Admin check too, but is not an Admin. A *Software Developer* is not an Admin, but wherever a rule in this glossary
+  allows an Admin, it allows a Software Developer too. *Avoid*: Admin profiles (plural), counts as Admin.
+  ([ADR-0055](docs/adr/0055-software-developer-profile-mirrors-admin.md); owner, 2026-11-27.)
+
+- **Software Developer** — a person of the company's software development team, holding the Software Developer role
+  profile. Allowed wherever an *Admin* is, with no exception, and included wherever Admin is picked to receive work
+  or a message; every such rule names the Software Developer beside Admin. One way only: a Software Developer sees
+  the reminders aimed at Admin, an Admin does not see those aimed only at Software Developers. A badge of their own;
+  there is no Software Developer Lead. *Avoid*: developer admin, tech admin, IT.
+  ([ADR-0055](docs/adr/0055-software-developer-profile-mirrors-admin.md); owner, 2026-11-27.)
+
+- **Technology** — the department the software development team belongs to, a department like any other. *Avoid*:
+  IT, Tech, Software. (Owner, 2026-11-27.)
+
+- **User admin** — a person who may create users and give or change role profiles: an Admin, a Software Developer, a
+  PMO Executive or an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
   included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
   (Owner, 2026-11-05.)
 
@@ -852,3 +867,19 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
   one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
   error. (#1794, owner 2026-11-28.)
+
+## Releases
+
+- **Release check** — the read-only verdict, PASS or FAIL, on whether a site has taken the code it runs: every patch
+  in the app's patch list has run there, and every data field has its column. It lists each gap it finds and changes
+  nothing. Run on production after a merge, by hand; not a step of the deploy. *Avoid*: migrate check, health check
+  (that one asks whether the site is up). (#1808, owner 2026-12-02.)
+
+- **Unrun patch** — a patch-list entry with no run recorded for it on the site, so the next migrate would run it. An
+  entry is matched exactly as written, its trailing `#v2`-style tag included: changing the tag makes a new entry, which
+  is unrun until a migrate runs it. A run recorded as skipped (it failed and was passed over) does not count as run.
+  *Avoid*: missing patch, pending migration.
+
+- **Data field** — a doctype field that holds a value in its doctype's own table, so it has a column there. Layout
+  fields (section, column and tab breaks, headings, HTML), child-table fields and every field of a Single doctype are
+  not data fields. *Avoid*: column field, real field.

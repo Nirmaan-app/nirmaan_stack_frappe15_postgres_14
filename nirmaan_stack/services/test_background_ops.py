@@ -23,7 +23,7 @@ from rq.exceptions import NoSuchJobError
 from rq.job import Job, JobStatus
 
 from nirmaan_stack.api import background_ops as api
-from nirmaan_stack.held_queue_fixture import HeldQueue
+from nirmaan_stack.test_held_queue_fixture import HeldQueue
 from nirmaan_stack.services import background_ops
 
 OWNER = "bgops-owner@example.com"

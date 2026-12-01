@@ -5,6 +5,7 @@ import {
     approvesThroughCheque,
     ceoNote,
     chequeApprovalRows,
+    chequeLineTdsNote,
     otherPaymentsText,
     rejectAllLabel,
     rejectNote,
@@ -118,5 +119,25 @@ describe("rejecting a cheque's payments", () => {
         expect(rejectTitle(one)).toBe("Reject payment and cancel cheque 000751");
         expect(rejectAllLabel(one)).toBe("Reject and cancel cheque");
         expect(rejectNote(one)).toMatch(/^The payment becomes Rejected and cheque 000751 becomes Cancelled\./);
+    });
+});
+
+describe("the TDS a Work Order cheque line's approval withholds (ADR-0035 Amendment D)", () => {
+    it("names the request and the TDS: ₹30,000 on a ₹29,700 cheque at 1%", () => {
+        expect(chequeLineTdsNote({ tds_from_cheque: { requested: 30000, tds: 300, rate: 1 } })).toBe(
+            "₹30,000 requested · ₹300 TDS (1%) is withheld on approval",
+        );
+    });
+
+    it("says the company pays it on top for a cheque for the whole request: ₹30,000 at 2%", () => {
+        expect(
+            chequeLineTdsNote({ tds_from_cheque: { requested: 30000, tds: 600, rate: 2, borne_by: "Company" } }),
+        ).toBe("₹30,000 requested · ₹600 TDS (2%) is paid by the company on top");
+    });
+
+    it("says nothing for a PO line, an old cheque, or a cheque with no TDS", () => {
+        expect(chequeLineTdsNote({})).toBeNull();
+        expect(chequeLineTdsNote({ tds_from_cheque: null })).toBeNull();
+        expect(chequeLineTdsNote({ tds_from_cheque: { requested: 30000, tds: 0, rate: 0 } })).toBeNull();
     });
 });
