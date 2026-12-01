@@ -77,4 +77,17 @@ printf 'Intro\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([co
   "$TODAY" "$LINK" > "$STUB/want_body"
 same_file "$STUB/edited" "$STUB/want_body" "empty section: gains its first line, the next heading kept apart"
 
+# ---- without --yes: the new body's diff is printed, and nothing is written
+fresh dry-run
+printf '## Problem\n\nThe body goes stale.\n' > "$STUB/body"
+decide 77 "$STUB/decision.md"
+rc_is 0 "no --yes: exits 0"
+has "+## Decisions (latest wins)" "no --yes: prints the new body's diff"
+has "+- $TODAY: Drop the re-scan step." "no --yes: the diff shows the new decision line"
+has "--yes" "no --yes: says how to write it"
+absent "$STUB/comment" "no --yes: no comment posted"
+absent "$STUB/edited" "no --yes: the body is not edited"
+grep -qv '^issue view' "$STUB/calls" && fail "no --yes: gh was asked to write: $(cat "$STUB/calls")"
+pass "no --yes: gh was only asked to read"
+
 echo "PASS  $N checks"

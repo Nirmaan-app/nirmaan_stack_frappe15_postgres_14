@@ -5,7 +5,11 @@
 # Usage: scripts/issue_decision.sh <issue> <file> [--yes]
 set -euo pipefail
 
-ISSUE="$1" FILE="$2"
+usage() { echo "usage: scripts/issue_decision.sh <issue> <file> [--yes]" >&2; exit 2; }
+YES="" ARGS=()
+for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) usage ;; *) ARGS+=("$a") ;; esac; done
+[ "${#ARGS[@]}" = 2 ] || usage
+ISSUE="${ARGS[0]}" FILE="${ARGS[1]}"
 TODAY="$(date +%F)"
 W="$(mktemp -d "${TMPDIR:-/tmp}/issue_decision.XXXXXX")"
 
@@ -40,6 +44,12 @@ PY
 
 gh issue view "$ISSUE" --json body | python3 -I -c 'import json,sys; sys.stdout.write(json.load(sys.stdin)["body"])' > "$W/body"
 SUMMARY="$TODAY: $(grep -m1 -v '^[[:space:]]*$' "$FILE")"
+new_body "$W/body" "$SUMMARY" "<the new comment's link>" > "$W/preview"
+diff -u --label "#$ISSUE body now" --label "#$ISSUE body after" "$W/body" "$W/preview" || true
+if [ -z "$YES" ]; then
+  echo "Nothing written. Run again with --yes to post the comment and edit the body."
+  exit 0
+fi
 { printf '## Decision (%s)\n\n' "$TODAY"; cat "$FILE"; } > "$W/comment"
 URL="$(gh issue comment "$ISSUE" --body-file "$W/comment")"
 new_body "$W/body" "$SUMMARY" "$URL" > "$W/new_body"
