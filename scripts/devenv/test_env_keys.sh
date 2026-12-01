@@ -60,6 +60,12 @@ import json, sys
 real = [["schema", "pg_temp_3"], ["schema", "pg_toast_temp_3"], ["function", "public.find_item_references(text), definition md5 399fec702026159ad0149952357a9b5c"]]
 extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
 print(json.dumps(real + [[k, n] for k, n, needle in extra if needle in sys.argv[2]]))' "${AUTH_OBJECTS:-}" "$q" ;;
+  *tabDocField*)   # secrets held outside __Auth that a save moves in: $AUTH_ELSEWHERE ("kind<TAB>name<TAB>needle")
+    python3 -c '
+import json, sys
+extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
+rows = [[k, n] for k, n, needle in extra if needle in sys.argv[2]]
+print(json.dumps(rows) if rows else "")' "${AUTH_ELSEWHERE:-}" "$q" ;;
   *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
     python3 -c '
 import json, sys
@@ -165,6 +171,19 @@ for obj in "operator	public.=(character varying,character varying)	pg_operator" 
   obj="${obj%	*}"
   not_rc 0 "reset, ${obj%%	*} ${obj#*	}: refused"; has "${obj#*	}" "reset, ${obj%%	*}: named"
   lacks "re-cloned" "reset, ${obj%%	*}: no migrate"; dropped "reset, ${obj%%	*}: the clone is dropped"
+done
+
+# A secret held outside __Auth, which the app's first save of the form encrypts into __Auth: a plain value in a
+# Password field's tabSingles row (only empty or asterisks are allowed), a default on a Password field, or a Property
+# Setter on a Password field or on an AI settings doctype. A real clone holds none of them.
+for el in "a value in tabSingles	Document AI Settings field gemini_api_key	tabSingles" \
+          "a value in tabSingles	BOQ Upload Review AI Settings field anthropic_api_key_parked	anthropic_api_key%" \
+          "a default	Document AI Settings field gemini_api_key	\"tabCustom Field\"" \
+          "a property setter	Document AI Settings gemini_api_key default	tabProperty Setter"; do
+  fresh "User	password"; AUTH_ELSEWHERE="$el" devenv reset "$TASK"
+  el="${el%	*}"
+  not_rc 0 "reset, ${el%%	*}: refused"; has "${el#*	}" "reset, ${el%%	*}: named"; lacks "$SECRET" "reset, ${el%%	*}: no value"
+  lacks "re-cloned" "reset, ${el%%	*}: no migrate"; dropped "reset, ${el%%	*}: the clone is dropped"
 done
 
 # A system row changed in place (a built-in SQL function replaced keeps its OID below 16384): the clone's system

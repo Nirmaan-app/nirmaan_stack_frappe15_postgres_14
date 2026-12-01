@@ -155,6 +155,31 @@ SYSTEM = """SELECT json_agg(json_build_array(c, h) ORDER BY c) FROM (
     UNION ALL SELECT 'pg_ts_template', oid, t::text FROM pg_ts_template t WHERE oid < 16384
   ) x GROUP BY c
 ) y"""
+# A secret can also wait outside __Auth: a Password field's value saved as plain text (a Single's tabSingles row, which
+# Frappe leaves holding asterisks), a default on a Password field, or a Property Setter giving one a default. The app's
+# first save of that form encrypts it into __Auth, after this check. A dev-data clone holds none of them, so each is
+# refused: a Password field's tabSingles row may hold only nothing or asterisks (the AI key fields count as Password
+# fields whatever the DocField rows say), no Password field has a default, and no Property Setter touches a Password
+# field or an AI settings doctype. Only names are read back, never a value.
+ELSEWHERE = r"""WITH pw AS (
+  SELECT parent AS dt, fieldname AS f FROM public."tabDocField" WHERE fieldtype = 'Password'
+  UNION SELECT dt, fieldname FROM public."tabCustom Field" WHERE fieldtype = 'Password'
+  UNION SELECT doctype, field FROM public."tabSingles"
+    WHERE (doctype = 'BOQ Upload Review AI Settings' AND field LIKE 'anthropic_api_key%')
+       OR (doctype = 'Document AI Settings' AND field = 'gemini_api_key')
+)
+SELECT json_agg(json_build_array(k, n)) FROM (
+  SELECT 'a value in tabSingles', s.doctype || ' field ' || s.field FROM public."tabSingles" s
+    JOIN pw ON pw.dt = s.doctype AND pw.f = s.field WHERE coalesce(s.value, '') !~ '^\**$'
+  UNION ALL SELECT 'a default', parent || ' field ' || fieldname FROM public."tabDocField"
+    WHERE fieldtype = 'Password' AND coalesce("default", '') <> ''
+  UNION ALL SELECT 'a default', dt || ' field ' || fieldname FROM public."tabCustom Field"
+    WHERE fieldtype = 'Password' AND coalesce("default", '') <> ''
+  UNION ALL SELECT 'a property setter', doc_type || ' ' || coalesce(field_name, '') || ' ' || property
+    FROM public."tabProperty Setter" p
+    WHERE doc_type IN ('BOQ Upload Review AI Settings', 'Document AI Settings')
+       OR EXISTS (SELECT 1 FROM pw WHERE pw.dt = p.doc_type AND pw.f = p.field_name)
+) x(k, n)"""
 DB_NAME = re.compile(r"[a-z0-9_]{1,50}")
 TEMP_SCHEMA = re.compile(r"pg_(toast_)?temp_[0-9]+")  # a backend's own, empty in a clone; never searched for functions
 
@@ -227,13 +252,14 @@ def main(db: str) -> int:
         objects = ask(db, OBJECTS)
         relations = ask(db, RELATIONS)
         rows = ask(db, PAIRS) if THE_TABLE in relations else []
+        elsewhere = sorted({(k, n) for k, n in ask(db, ELSEWHERE)})
     except ValueError as e:
         print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key: {e}", file=sys.stderr)
         return 1
     strange = unknown_objects(objects)
     others = sorted(tuple(r) for r in relations if r != THE_TABLE)
     bad = refused(rows)
-    if relations == [THE_TABLE] and not bad and not strange and not system:
+    if relations == [THE_TABLE] and not bad and not strange and not system and not elsewhere:
         print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key), and no object changes how it reads")
         return 0
     if system:
@@ -249,6 +275,10 @@ def main(db: str) -> int:
     for schema, kind in others:
         print(f"{db} holds a relation named __Auth that is not the plain table public.\"__Auth\": schema "
               f"{json.dumps(schema)}, kind {kind}", file=sys.stderr)
+    if elsewhere:
+        print(f"{db} holds a secret outside __Auth that the app's first save of the form moves into it:", file=sys.stderr)
+        for kind, name in elsewhere:
+            print(f"  {kind}: {json.dumps(name)}", file=sys.stderr)
     if bad:
         print(f"{db}'s __Auth holds secrets outside the allowed list (scripts/devenv/env_auth.py):", file=sys.stderr)
         for doctype, field in bad:
