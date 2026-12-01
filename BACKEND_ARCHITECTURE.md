@@ -83,8 +83,6 @@ nirmaan_stack/
 │   │   │   ├── delete_doc_versions.py
 │   │   │   ├── user_permission.py
 │   │   │   └── items.py
-│   │   ├── firebase/               # FCM push notifications
-│   │   │   └── firebase_admin_setup.py
 │   │   └── Notifications/          # Notification helpers
 │   │       └── pr_notifications.py
 │   │
