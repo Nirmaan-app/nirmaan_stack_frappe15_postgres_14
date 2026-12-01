@@ -867,3 +867,25 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
   one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
   error. (#1794, owner 2026-11-28.)
+
+## Dev boxes & test envs
+
+- **Box** — a machine the owner's laptop hands agent tasks to (r7, contabo, air). It holds its own copy of the repo
+  and its own copy of the dev data. *Avoid*: server, VM (contabo is one, r7 is not), desktop. (#1806, 2026-12-02.)
+
+- **Task env** — the isolated place one task's code is tested in on a box: its own checkout of a branch and its own
+  database, cloned from the **env template**. It never shares a database with another task or with the box's main
+  site. *Avoid*: sandbox, test site, bench (a task env has one, but is more than it). (#1806, 2026-12-02.)
+
+- **Env template** — the copy of a box's dev data that every **task env** database is cloned from. It is rebuilt each
+  time new data is loaded on the box, and holds no **AI provider key**. *Avoid*: base DB, seed, snapshot. (#1806,
+  2026-12-02.)
+
+- **AI provider key** — a secret that lets the app call a paid AI service (Anthropic's for BoQ review, Google's for
+  Document AI). The box's main site keeps its keys for manual work; no **task env** or **env template** may hold one,
+  since a test could spend money or print it. *Avoid*: API key (also names Map and push keys, which are not this),
+  AI token. (#1806, 2026-12-02.)
+
+- **Allowed secret** — a kind of stored password a **task env** may keep because it is known to be no **AI provider
+  key** (a user's login password, say). A task env holding any other kind is refused, even one no one has named yet.
+  *Avoid*: whitelist, safe key. (#1806, 2026-12-02.)
