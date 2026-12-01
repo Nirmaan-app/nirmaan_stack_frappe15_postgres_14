@@ -13,6 +13,8 @@
 # the file's path on this machine as its first argument and the file's own arguments after it; it must get the file
 # to the site itself if the site runs elsewhere. On a dev box, the env of a task:
 #   scripts/release_check.sh scripts/devenv/devenv.sh script <task>
+# On production, from the laptop (needs a gcloud login; the session is read-only):
+#   scripts/release_check.sh scripts/release_check_prod.sh
 #
 # Exit: 0 PASS, 1 FAIL (gaps listed), 2 the check did not run (a usage error, or the runner failed or printed no
 # verdict as its last line).
