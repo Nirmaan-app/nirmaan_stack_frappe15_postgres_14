@@ -107,6 +107,7 @@ TPL_DB="nirmaan_tpl"
 # "API Key" mode, so its other mode cannot reach Google with the site's GCP credentials. The AI switches stay on, so
 # each AI step finds no key and skips. A check that needs a key stores its own (background_operations_flows.park_key).
 TPL_NO_AI_KEYS_SQL="
+SET search_path = pg_catalog;
 DELETE FROM public.\"tabSingles\" WHERE doctype = 'Document AI Settings' AND field = 'gemini_auth_mode';
 INSERT INTO public.\"tabSingles\" (doctype, field, value) VALUES ('Document AI Settings', 'gemini_auth_mode', 'API Key');
 WITH gone AS (

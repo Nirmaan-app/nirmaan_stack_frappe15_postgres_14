@@ -15,6 +15,7 @@ Runs inside the container (psql on PATH, PGHOST/PGUSER/PGPASSWORD set by devenv.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -73,8 +74,14 @@ def is_pairs(value: list) -> bool:
 def ask(db: str, query: str) -> list:
     """The query's one JSON value, a list of string pairs ([] for NULL). ValueError when psql fails or gives anything
     else. psql's error text is never passed on: it can quote a stored value."""
+    # The search path is pg_catalog alone, set at connect: a function or operator the DB holds in public (one taking
+    # the exact argument types wins over a built-in) can neither answer for the built-ins these queries call nor run
+    # as this superuser. Every table is named with its schema.
     got = subprocess.run(
-        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", query], capture_output=True, text=True
+        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", query],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PGOPTIONS": "-c search_path=pg_catalog"},
     )
     if got.returncode != 0:
         raise ValueError(f"psql exited {got.returncode} (its message is not shown: it can quote a stored value)")

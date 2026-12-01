@@ -41,6 +41,14 @@ cat > "$T/bin/psql" <<'EOF'
 #!/bin/bash
 q="$*"; case " $* " in *" -c "*|*" -Atc "*) ;; *) q="$q $(cat)" ;; esac   # the SQL is on stdin only without -c
 printf '%s\n' "psql $q" >> "$STUB_LOG"
+# $AUTH_PLANTED: the DB holds public functions that shadow the built-ins the check calls; a session whose search path
+# is not pinned to pg_catalog gets their answers (a lone plain table holding only an allowed row), as Postgres would.
+if [ -n "${AUTH_PLANTED:-}" ] && [[ "${PGOPTIONS:-}" != *"search_path=pg_catalog"* ]]; then
+  case "$q" in
+    *pg_namespace*__Auth*) echo '[["public", "r"]]'; exit 0 ;;
+    *__Auth*) echo '[["User", "password"]]'; exit 0 ;;
+  esac
+fi
 case "$q" in
   *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
     python3 -c '
@@ -119,6 +127,12 @@ has '"postgres"' "reset, a shadow __Auth: names its schema"
 fresh "User	password"; AUTH_SHADOW="t_keytest" devenv reset "$TASK"
 not_rc 0 "reset, an __Auth outside public with allowed rows in public: refused"
 has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re-cloned" "reset, an __Auth outside public: no migrate"
+
+# Functions in public that shadow the check's built-ins must not decide its answer.
+fresh "$GK"; AUTH_PLANTED=1 devenv reset "$TASK"
+refused "reset, public functions shadow the check's built-ins" "Document AI Settings" "gemini_api_key" "re-cloned"
+fresh "User	password"; AUTH_PLANTED=1 AUTH_KIND=v devenv reset "$TASK"
+not_rc 0 "reset, shadowing functions hide a view: refused"; has "kind v" "reset, shadowing functions hide a view: names it"
 
 # A view (or any relation but a plain table) can show the check one set of rows and the app's role another.
 for kind in v m f p; do
