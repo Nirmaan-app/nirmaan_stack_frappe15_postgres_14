@@ -46,6 +46,7 @@ import {
   isAmountDescriptor,
   lookupOperandValue,
   rowLeftOutOfMargin,
+  rowHasNoBoqAmount,
   isPriceableType,
   evaluateAmountCell,
   shownAmountValue,
@@ -505,9 +506,8 @@ export function rollupByParent(
     for (const r of rows) {
       boqByIdx.set(
         r.row_index,
-        // BCS-6a: a non-priceable row ("Other": a total / note row) never adds its committed figure (see computeBcsRowCells).
-        // #1773: nor does a merged row -- a rate it still holds is dormant, like its cost above.
-        !isPriceableType(r.node_type) || isMergedRow(r) || rowLeftOutOfMargin(r, columnDescriptors, columnFormulas)
+        // BCS-6a / #1773: a non-priceable row, a merged row or a row left out adds nothing -- the grid's rule (`rowHasNoBoqAmount`).
+        rowHasNoBoqAmount(r, columnDescriptors, columnFormulas)
           ? null
           : boqTotalAmount(
               boqFormula,

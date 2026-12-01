@@ -1103,6 +1103,21 @@ export function rowLeftOutOfMargin(
 }
 
 /**
+ * Has this row NO BoQ amount for a margin? The one rule the grid's Tendered / % Margin cells and the Summary panel's and
+ * BoQ summary's BoQ amount share: a row that is not priceable (BCS-6a: an "Other" total / note row would count its
+ * committed figure twice), a merged row (#1773: any rate it holds is dormant and its own figures show blank), or a row
+ * left out of the margin (`rowLeftOutOfMargin`).
+ */
+export function rowHasNoBoqAmount(
+  row: PricedRow,
+  columnDescriptors: ColumnDescriptor[],
+  columnFormulas: ColumnFormula[],
+  draftRates: Record<string, string> = {},
+): boolean {
+  return !isPriceableType(row.node_type) || isMergedRow(row) || rowLeftOutOfMargin(row, columnDescriptors, columnFormulas, draftRates);
+}
+
+/**
  * DANGLING-REF pre-validation (the upgrade F2 deferred to F4): every DIRECT leaf ref of a
  * formula tree, once area-bound, must match a live descriptor. A ref matching NO descriptor
  * (e.g. a formula orphaned by a re-commit that moved/removed columns) -> the cell is "broken"
@@ -2575,9 +2590,8 @@ export function computeBcsRowCells(input: {
   // BCS-6a: only a PRICEABLE row (Preamble / Line Item -- `isPriceableType`, the owner-locked priceability axis) has a BoQ
   // amount for the margin. A "Total" / note row ("Other") shows the uploaded file's committed figure on screen, and counting
   // it beside its line items would add the total twice (P3 found 37,84,210 -> 75,68,420 on BOQ-26-00004 'FPS').
-  // #1773: a merged row has no BoQ amount either -- a rate it still holds is dormant and its own figures show blank.
-  const leftOut =
-    !isPriceableType(row.node_type) || isMergedRow(row) || rowLeftOutOfMargin(row, columnDescriptors, columnFormulas, rowDraftRates);
+  // #1773: nor has a merged row (`rowHasNoBoqAmount`, the rule the Summary panel shares).
+  const leftOut = rowHasNoBoqAmount(row, columnDescriptors, columnFormulas, rowDraftRates);
   const amountCell = leftOut
     ? ({ kind: "blank", reason: "no_amount" } as BcsComputedCell)
     : bcsTenderedAmountCell(

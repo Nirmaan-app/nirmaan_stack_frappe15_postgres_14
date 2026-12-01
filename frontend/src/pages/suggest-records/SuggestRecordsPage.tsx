@@ -1,6 +1,6 @@
 /**
- * SRS-2 -- "AI Suggest Records" (route /suggest-records; the sidebar item directly under Rate Master; Admin only: the
- * route is a RoleRoute on RATE_MASTER_ACCESS and every server method checks `_is_nirmaan_admin` first).
+ * SRS-2 -- "AI Suggest Records" (route /suggest-records; the sidebar item directly under Rate Master; Admin only, and the
+ * Software Developer (ADR-0055): the route is a RoleRoute on RATE_MASTER_ACCESS and every server method checks `_is_nirmaan_admin` first).
  *
  * The approved mockup (SRS-D0, 27 Nov 13:53), its four parts: the filters (run dates default to the last 30 days,
  * project, BoQ, sheet, discipline, category, rates status, run by, a description search) with Apply / Clear and the two

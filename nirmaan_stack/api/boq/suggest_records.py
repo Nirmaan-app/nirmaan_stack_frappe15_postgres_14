@@ -1,7 +1,7 @@
 """SRS-2 - the "AI Suggest Records" endpoints (owner R2 25 Nov 23:34 "only admins"; R3 QR-WHERE (a); R4 the mockup).
 
-ADMIN ONLY, checked FIRST in every method: Administrator or the Nirmaan Admin Profile (`wizard/pricing._is_nirmaan_admin`,
-imported, never copied - the Rate Master's own rule). Everyone else gets PermissionError before anything is read.
+ADMIN ONLY, checked FIRST in every method: Administrator, the Nirmaan Admin Profile or the Software Developer (ADR-0055;
+`wizard/pricing._is_nirmaan_admin`, imported, never copied - the Rate Master's own rule). Everyone else gets PermissionError before anything is read.
 Thin (CODING_STANDARDS B4): the reads, the display rules and the downloads live in `services/boq_suggest_store`.
 
   list_records(filters, page)       50 a page, newest run first           -> {rows, total, page, page_size, filters}

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// PR #1803 x spec #1773 -- THE TOOLTIP OF A BCS COST CELL THAT CANNOT BE TYPED IN (the one conflict of logic in PricingGrid.tsx).
+// THE TOOLTIP OF A BCS COST CELL THAT CANNOT BE TYPED IN: two rules meet on it.
 //   PR (BCS-FX): an Electrical row's empty installation cell says it is entered on the BoQ summary, also when the box is shut.
 //   #1773 (#1781): a merged row's BCS cells are shut and say which row to change instead.
 //   (+) a plain Electrical row, read-only: its empty installation cell's title is BCS_INSTALL_ON_SUMMARY;

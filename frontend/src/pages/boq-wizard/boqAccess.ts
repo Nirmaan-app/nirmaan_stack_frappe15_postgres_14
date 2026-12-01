@@ -143,7 +143,7 @@ export function canSeeBoqCommercials(
 }
 
 /**
- * BCS-3 (owner R2 "1a", 24 Nov 13:54; BCS-D0 Q3 (a)): may see, type and switch on the BCS COST -- Admin and Estimates.
+ * BCS-3 (owner R2 "1a", 24 Nov 13:54; BCS-D0 Q3 (a)): may see, type and switch on the BCS COST -- Admin (and the Software Developer, ADR-0055) and Estimates.
  *
  * NARROWER THAN `canSeeBoqCommercials`, ON PURPOSE (owner answer 1 "1a", 24 Nov 15:38): PMO and Billing see a sheet's rates and
  * amounts but not what the job costs us. The SAME population as the server's pricing-access set (`api/pricing/workbook.py`

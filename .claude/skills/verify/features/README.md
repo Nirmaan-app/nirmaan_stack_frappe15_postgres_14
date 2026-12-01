@@ -173,3 +173,6 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   per-row saves' refusals, rate cut and fill, the revision's own marks) by `BIN/walk_boq_merged_rows_spec.py`; the
   marking job on old BoQs, their locks and both priced downloads (owner's OK: they fetch from the bucket) by
   `BIN/walk_boq_merged_rows_job.py`.
+- [BoQ tendering tools](./boq_tendering_tools.md): the BoQ summary on the BoQ main page; `Sheet summary`,
+  `BoQ summary` and `Calculator` and the BCS columns on a sheet with BCS on; `AI Suggest Records` under `Rate Master`
+  for Admin and the Software Developer only; merged rows locked there. Walked by `BIN/walk_pr1803_merge.py`.

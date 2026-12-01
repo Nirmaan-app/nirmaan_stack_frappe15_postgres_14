@@ -995,7 +995,8 @@ export const appRoutes: RouteObject[] = [
           },
 
           // AI Suggest Records (SRS-2, owner QR-WHERE (a) 2026-11-27): every AI Suggest run's rows with their AI input,
-          // reply, final values and suggested rates. ADMIN ONLY -- Rate Master's own guard; the server checks too.
+          // reply, final values and suggested rates. ADMIN ONLY (and the Software Developer, ADR-0055) --
+          // Rate Master's own guard; the server checks too.
           {
             path: "suggest-records",
             element: <RoleRoute allowed={RATE_MASTER_ACCESS} what="the AI Suggest Records" />,

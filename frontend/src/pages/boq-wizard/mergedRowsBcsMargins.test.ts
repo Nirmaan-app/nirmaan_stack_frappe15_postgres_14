@@ -7,7 +7,7 @@
 //   (-) the Summary panel and the BoQ summary leave its amount and its cost out;
 //   (-) note point 3 ("left out") and point 4 ("rates appear incorrect") never list it;
 //   (-) note point 5 (BoQ supply, no BCS supply) never lists it on a halves sheet with no Amount (Supply) column.
-// The sheet is BOQ-26-00479's production snapshot reduced to numbers (bcs6a479.fixture.json, see bcs6aMargins.test.ts); its
+// The sheet is bcs6a479.fixture.json (numbers only, the fixture bcs6aMargins.test.ts uses); its
 // row 60 (qty 20, rates 120 + 25, BCS 85 + 10, amount on screen 2,900, cost 1,900) is marked merged into row 59.
 import { describe, expect, it } from "vitest";
 import FIX from "./bcs6a479.fixture.json";
@@ -47,6 +47,12 @@ const qtySource = FIX.bcs_state.bcs_qty_source, amountSource = FIX.bcs_state.bcs
 // Row 60's own figures in the snapshot (bcs6aMargins.test.ts pins them): 2,900 on screen, 1,900 of cost.
 const ROW60_AMOUNT = 2900, ROW60_COST = 1900;
 
+// A small made-up sheet with no Amount formula (Qty D, Supply E, Install F, Amount I) for the note points.
+const d = (col: string, vf: string) => ({ col, role: vf, value_field: vf, value_key: null, rate_subkey: null, area: null, header_label: col }) as ColumnDescriptor;
+const descs = [d("D", "qty_total"), d("E", "rate_supply"), d("F", "rate_install"), d("I", "amount_total")];
+const row = (er: number, extra: object) => ({ source_row_number: er, row_index: er, node_type: "Line Item",
+  effective_classification: "line_item", effective_parent_index: null, description: `item ${er}`, ...extra }) as unknown as PricedRow;
+
 describe("PR #1803 x #1773: the grid's BCS cells on a merged row", () => {
   it("(-) Tendered and % Margin are blank on a merged row with a dormant rate", () => {
     const c = computeBcsRowCells({
@@ -66,7 +72,7 @@ describe("PR #1803 x #1773: the Summary panel and the BoQ summary", () => {
     expect(res.bcs!.grand.cost).toBe(FIX.expected.summary_cost - ROW60_COST);
   });
 
-  it("(-) the BoQ summary's line leaves it out of the BoQ amount and of point 3, though its stored cost reaches the block", () => {
+  it("(-) the BoQ summary's line, handed the merged row's stored cost, leaves it out of the BoQ amount and of points 1 - 3", () => {
     const f = sheetFigures({ rows, descriptors, formulas, recon, bcsOn: true, qtySource, amountSource, rates: bcsRates });
     expect(f.boqAmount).toBe(FIX.expected.summary_amount - ROW60_AMOUNT);
     expect(f.exceptions!.leftOut).not.toContain(MERGED_ER);
@@ -84,10 +90,6 @@ describe("PR #1803 x #1773: the Summary panel and the BoQ summary", () => {
 });
 
 describe("PR #1803 x #1773: note point 4 ('rates appear incorrect')", () => {
-  const d = (col: string, vf: string) => ({ col, role: vf, value_field: vf, value_key: null, rate_subkey: null, area: null, header_label: col }) as ColumnDescriptor;
-  const descs = [d("D", "qty_total"), d("E", "rate_supply"), d("F", "rate_install"), d("I", "amount_total")];
-  const row = (er: number, extra: object) => ({ source_row_number: er, row_index: er, node_type: "Line Item",
-    effective_classification: "line_item", effective_parent_index: null, description: `item ${er}`, ...extra }) as unknown as PricedRow;
   // A rate with no quantity (rule 1) and an install rate far above supply (rule 2), each once on a plain row and once merged.
   const sheet = [
     row(10, { qty_total: 0, rate_supply: 500, priced_rate_supply: true }),
@@ -102,10 +104,6 @@ describe("PR #1803 x #1773: note point 4 ('rates appear incorrect')", () => {
 });
 
 describe("PR #1803 x #1773: note point 5 on a halves sheet with no Amount (Supply) column", () => {
-  const d = (col: string, vf: string) => ({ col, role: vf, value_field: vf, value_key: null, rate_subkey: null, area: null, header_label: col }) as ColumnDescriptor;
-  const descs = [d("D", "qty_total"), d("E", "rate_supply"), d("F", "rate_install"), d("I", "amount_total")];
-  const row = (er: number, extra: object) => ({ source_row_number: er, row_index: er, node_type: "Line Item",
-    effective_classification: "line_item", effective_parent_index: null, description: `item ${er}`, ...extra }) as unknown as PricedRow;
   // Both rows: qty 2 x supply 100 on screen, no BCS supply. Row 31 is merged into row 30.
   const sheet = [
     row(30, { qty_total: 2, rate_supply: 100, rate_install: 10, priced_rate_supply: true, priced_rate_install: true }),
