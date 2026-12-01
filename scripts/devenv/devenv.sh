@@ -85,7 +85,8 @@
 #
 # create, up and reset check each fresh clone before its migrate: when its __Auth holds a secret outside the allowed
 # list of non-AI Password fields (env_auth.py), such as an AI provider key a stale template kept, the clone is dropped
-# and the command stops, naming the doctype and field (never the value) and how to rebuild the template.
+# and the command stops, naming the doctype and field (never the value) and how to rebuild the template. They and
+# template-build first stop unless the container's copy of scripts/devenv is this one (same_container_copy).
 #
 # Every migrate (so create, up, reset, `run migrate` and a test that needs one) cuts the cloned DB off from real
 # people and real storage: phone push tokens cleared, outgoing mail off, uploads kept on local disk instead of the
@@ -152,6 +153,25 @@ in_container() { [ -f /.dockerenv ]; }
 # Re-run this script inside the container with the same arguments, prefixed by "_in".
 inside() {
   docker exec -i -e WALK_VITE_PORTS="${WALK_VITE_PORTS:-}" "$CONTAINER" bash "/workspace/development/$SELF_REL" _in "$@"
+}
+
+# inside() runs /workspace/development/$SELF_REL: the copy at this file's path in the tree the container mounts, which
+# is another copy when this checkout sits in a second tree. template-build (which strips the AI keys) and create, up
+# and reset (which check the clone for them, #1806) first prove that copy's scripts/devenv is this one's, entry for
+# entry (devenv_tree.py), and stop otherwise.
+same_container_copy() {
+  local tmp rc=0 dir="/workspace/development/${SELF_REL%/*}"
+  tmp="$(mktemp -d)"
+  python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$tmp/here" || rc=$?
+  [ "$rc" != 0 ] || docker exec -i "$CONTAINER" python3 -I - list "$dir" < "$SELF_DIR/devenv_tree.py" \
+    > "$tmp/container" 2>/dev/null || rc=$?
+  [ "$rc" != 0 ] || python3 -I "$SELF_DIR/devenv_tree.py" diff "$tmp/here" "$tmp/container" > "$tmp/diff" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ -s "$tmp/diff" ]; then sed 's/^/  /' "$tmp/diff" >&2; else echo "  (no listing of $dir from the container)" >&2; fi
+    rm -rf "$tmp"
+    die "$SELF_DIR differs from the one the container runs ($dir), above, so the container would run other code. Run devenv.sh from the checkout in the tree the container mounts."
+  fi
+  rm -rf "$tmp"
 }
 
 # The vite ports Docker publishes to the host (8081-8089). Each one is a walk lane. The container cannot see the
@@ -1117,9 +1137,11 @@ prune() {
 CMD="${1:-}"; shift || true
 case "$CMD" in
   template-build|template-drop)
+    [ "$CMD" = template-drop ] || same_container_copy
     inside "$CMD" ;;
   create)
     check_task "${1:-}"; shift
+    same_container_copy
     BRANCH=""; REF=""; ON=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -1152,6 +1174,7 @@ case "$CMD" in
     WT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run 'up' from inside a git worktree"
     WT="$(cd "$WT" && pwd -P)"
     case "$WT/" in "$(cd "$HERE" && pwd -P)"/*) ;; *) die "$WT is outside $HERE, so the container cannot see it. Put worktrees under $HERE." ;; esac
+    same_container_copy
     [ "$WT" = "$(cd "$M/apps/nirmaan_stack" && pwd -P)" ] \
       && echo "  note: the main bench (:8000, site localhost) also runs this checkout; this env is separate from it"
     if found="$(task_for "$WT")"; then echo "Env already exists: $found"; exit 0; fi
@@ -1180,6 +1203,7 @@ case "$CMD" in
     pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
     [ -d "$B/sites" ] || die "no env named $TASK"
     if [ "$CMD" = reset ] && held="$(run_holder "$B")"; then busy "$held"; fi
+    [ "$CMD" != reset ] || same_container_copy
     if [ "$CMD" = test ]; then
       ARGS=(); DETACH=0
       for a in "$@"; do [ "$a" = --detach ] && DETACH=1 || ARGS+=("$a"); done
