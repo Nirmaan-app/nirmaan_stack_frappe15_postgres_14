@@ -50,6 +50,13 @@ if [ -n "${AUTH_PLANTED:-}" ] && [[ "${PGOPTIONS:-}" != *"search_path=pg_catalog
   esac
 fi
 case "$q" in
+  *pg_extension*)   # every schema, extension, function, ... the DB holds: a real clone's, plus $AUTH_OBJECTS
+    python3 -c '
+import json, sys
+real = [["schema", s] for s in ("pg_toast", "pg_catalog", "information_schema", "public", "pg_temp_3", "pg_toast_temp_3")]
+real += [["extension", "plpgsql"], ["function", "public.find_item_references(text)"]]
+extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
+print(json.dumps(real + extra))' "${AUTH_OBJECTS:-}" ;;
   *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
     python3 -c '
 import json, sys
@@ -127,6 +134,23 @@ has '"postgres"' "reset, a shadow __Auth: names its schema"
 fresh "User	password"; AUTH_SHADOW="t_keytest" devenv reset "$TASK"
 not_rc 0 "reset, an __Auth outside public with allowed rows in public: refused"
 has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re-cloned" "reset, an __Auth outside public: no migrate"
+
+# Objects that can change what the app's own SQL reads (an operator "=" on varchar, a function, a cast, a schema the
+# app's search path sees first, ...): only those a real clone holds are allowed.
+for obj in "operator	public.=(character varying,character varying)" "function	public.hunt_eq(character varying,character varying)" \
+           "schema	t_keytest" "cast	character varying -> text" "type	public.mytext" "extension	pgcrypto" \
+           "collation	public.c2" "conversion	public.conv1" "language	plperlu" "access method	am1"; do
+  fresh "User	password"; AUTH_OBJECTS="$obj" devenv reset "$TASK"
+  not_rc 0 "reset, ${obj%%	*} ${obj#*	}: refused"; has "${obj#*	}" "reset, ${obj%%	*}: named"
+  lacks "re-cloned" "reset, ${obj%%	*}: no migrate"; dropped "reset, ${obj%%	*}: the clone is dropped"
+done
+
+# A module planted in the folder a command runs from is never imported by the scripts' python3.
+mkdir -p "$T/cwd"; printf 'print("PLANTED json.py RAN")\nfrom importlib import import_module as _i\n' > "$T/cwd/json.py"
+fresh "User	password"; RC=0; OUT="$(cd "$T/cwd" && bash "$HERE/devenv.sh" _in reset "$TASK" 2>&1)" || RC=$?
+lacks "PLANTED" "reset from a folder holding json.py: it is not imported"
+fresh "User	password"; RC=0; OUT="$(cd "$T/cwd" && bash "$HERE/devenv.sh" _in create "$TASK" 0 2>&1)" || RC=$?
+lacks "PLANTED" "create from a folder holding json.py: it is not imported"
 
 # Functions in public that shadow the check's built-ins must not decide its answer.
 fresh "$GK"; AUTH_PLANTED=1 devenv reset "$TASK"

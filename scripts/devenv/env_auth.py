@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -62,6 +63,56 @@ RELATIONS = (
 PAIRS = 'SELECT json_agg(DISTINCT jsonb_build_array(doctype, fieldname)) FROM public."__Auth"'
 THE_TABLE = ["public", "r"]
 
+# What the app's own SQL means depends on more than __Auth: an operator "=" on (varchar, varchar) in public, say,
+# matches the app's lookups exactly and can hand it another row as the Gemini key. So every object that can change how
+# a query resolves is listed, and only those a clone of the dev data is known to hold are allowed: the system schemas,
+# plpgsql, and the five functions production keeps in public. Anything else (an operator, a cast, a type, a collation,
+# a conversion, a language, an access method, a schema the app's search path could see) refuses the clone.
+OBJECTS = """SELECT json_agg(json_build_array(k, n)) FROM (
+  SELECT 'schema', nspname::text FROM pg_namespace
+  UNION ALL SELECT 'extension', extname::text FROM pg_extension
+  UNION ALL SELECT 'function', n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')'
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+  UNION ALL SELECT 'operator', n.nspname || '.' || o.oprname || '(' || format_type(o.oprleft, NULL) || ','
+      || format_type(o.oprright, NULL) || ')'
+    FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace WHERE n.nspname <> 'pg_catalog'
+  UNION ALL SELECT 'cast', format_type(castsource, NULL) || ' -> ' || format_type(casttarget, NULL)
+    FROM pg_cast WHERE oid >= 16384
+  UNION ALL SELECT 'type', n.nspname || '.' || t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND t.typtype <> 'c' AND t.typcategory <> 'A'
+  UNION ALL SELECT 'collation', n.nspname || '.' || c.collname FROM pg_collation c
+    JOIN pg_namespace n ON n.oid = c.collnamespace WHERE c.oid >= 16384
+  UNION ALL SELECT 'conversion', n.nspname || '.' || c.conname FROM pg_conversion c
+    JOIN pg_namespace n ON n.oid = c.connamespace WHERE c.oid >= 16384
+  UNION ALL SELECT 'language', lanname::text FROM pg_language WHERE oid >= 16384 AND lanname <> 'plpgsql'
+  UNION ALL SELECT 'access method', amname::text FROM pg_am WHERE oid >= 16384
+) x(k, n)"""
+ALLOWED_OBJECTS = frozenset(
+    [("schema", s) for s in ("pg_catalog", "information_schema", "pg_toast", "public")]
+    + [("extension", "plpgsql")]
+    + [
+        ("function", f"public.{f}")
+        for f in (
+            "change_category_name(text, text)",
+            "find_item_references(text)",
+            "replace_and_update_item_references(text, text, text, text)",
+            "replace_item_id(text, text)",
+            "update_item_references(text, text, text)",
+        )
+    ]
+)
+TEMP_SCHEMA = re.compile(r"pg_(toast_)?temp_[0-9]+")  # a backend's own, empty in a clone; never searched for functions
+
+
+def unknown_objects(objects: list[list[str]]) -> list[tuple[str, str]]:
+    return sorted(
+        {
+            (k, n)
+            for k, n in objects
+            if (k, n) not in ALLOWED_OBJECTS and not (k == "schema" and TEMP_SCHEMA.fullmatch(n))
+        }
+    )
+
 
 def refused(pairs: list[list[str]]) -> list[tuple[str, str]]:
     return sorted({(d, f) for d, f in pairs if (d, f) not in ALLOWED})
@@ -97,16 +148,23 @@ def ask(db: str, query: str) -> list:
 
 def main(db: str) -> int:
     try:
+        objects = ask(db, OBJECTS)
         relations = ask(db, RELATIONS)
         rows = ask(db, PAIRS) if THE_TABLE in relations else []
     except ValueError as e:
         print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key: {e}", file=sys.stderr)
         return 1
+    strange = unknown_objects(objects)
     others = sorted(tuple(r) for r in relations if r != THE_TABLE)
     bad = refused(rows)
-    if relations == [THE_TABLE] and not bad:
-        print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key)")
+    if relations == [THE_TABLE] and not bad and not strange:
+        print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key), and no object changes how it reads")
         return 0
+    if strange:
+        print(f"{db} holds objects a clone of the dev data does not (ALLOWED_OBJECTS in env_auth.py); any of them can "
+              "change what the app's queries read:", file=sys.stderr)
+        for kind, name in strange:
+            print(f"  {kind} {json.dumps(name)}", file=sys.stderr)
     if THE_TABLE not in relations:
         print(f'{db} has no plain table public."__Auth", so its rows are not read', file=sys.stderr)
     for schema, kind in others:

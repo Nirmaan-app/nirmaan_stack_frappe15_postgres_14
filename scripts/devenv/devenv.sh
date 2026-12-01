@@ -181,7 +181,7 @@ published_vite_ports() {
   docker port "$CONTAINER" 2>/dev/null | grep -oE '^808[1-9]' | sort -un | tr '\n' ' '
 }
 
-src_db() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_name"])' "$M/sites/localhost/site_config.json"; }
+src_db() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_name"])' "$M/sites/localhost/site_config.json"; }
 
 # Run a frappe CLI command inside the task bench, with the task's code first on sys.path.
 frappe_cmd() {
@@ -232,7 +232,7 @@ db_state() {
 # (pool_autobuild.after_migrate). An env is a dev site, and its hook reads the config DURING the migrate, so the mark
 # goes in before it, on every migrate: an env made before this line gets it on its next one.
 mark_dev_site() {
-  python3 - "$B/sites/$SITE/site_config.json" <<'PY'
+  python3 -I - "$B/sites/$SITE/site_config.json" <<'PY'
 import json, sys
 path = sys.argv[1]
 conf = json.load(open(path))
@@ -287,7 +287,7 @@ make_safe() {
     -c 'UPDATE "tabNirmaan Users" SET fcm_token = NULL WHERE fcm_token IS NOT NULL' \
     -c 'UPDATE "tabEmail Account" SET enable_outgoing = 0 WHERE enable_outgoing = 1'
   psql -v ON_ERROR_STOP=1 -qAt -d "$DB" -c 'SELECT name FROM "tabDocType"' > "$B/logs/doctypes.txt"
-  python3 - "$B/sites/$SITE/site_config.json" "$B/logs/doctypes.txt" <<'PY'
+  python3 -I - "$B/sites/$SITE/site_config.json" "$B/logs/doctypes.txt" <<'PY'
 import json, sys
 conf_path, doctypes_path = sys.argv[1:]
 conf = json.load(open(conf_path))
@@ -328,13 +328,13 @@ SQL
 
 # SO_REUSEADDR, as vite and frappe set it: a port whose last connections sit in TIME_WAIT is free to listen on, and
 # without it a just-stopped walk's port reads as taken for a minute. A port something still listens on stays taken.
-port_free() { python3 -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("0.0.0.0",int(sys.argv[1])))' "$1" 2>/dev/null; }
+port_free() { python3 -I -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("0.0.0.0",int(sys.argv[1])))' "$1" 2>/dev/null; }
 
 ensure_node_modules() {   # $1 = a frontend dir. A worktree has none: link the master checkout's (relative, so the
   local fe="$1" src=/workspace/development/nirmaan_stack_variants/master/frontend/node_modules   # link works on both sides)
   [ -e "$fe/node_modules" ] && return
   [ -d "$src" ] || die "no node_modules at $src"
-  ln -s "$(python3 -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
+  ln -s "$(python3 -I -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
 }
 
 gemini_key_state() {   # "set" when the env's Gemini key decrypts to something, else "missing"
@@ -501,8 +501,8 @@ if [ "${1:-}" = "_in" ]; then
       cp "$M"/sites/assets/assets*.json "$B/sites/assets/"
       ln -sfn "$M/apps/frappe/frappe/public" "$B/sites/assets/frappe"
       ln -sfn "$B/apps/nirmaan_stack/nirmaan_stack/public" "$B/sites/assets/nirmaan_stack"
-      PW="$(python3 -c 'import secrets;print(secrets.token_hex(12))')"
-      python3 - "$M" "$B" "$TASK" "$SITE" "$DB" "$PW" "$SLOT" <<'PY'
+      PW="$(python3 -I -c 'import secrets;print(secrets.token_hex(12))')"
+      python3 -I - "$M" "$B" "$TASK" "$SITE" "$DB" "$PW" "$SLOT" <<'PY'
 import json, sys
 m, b, task, site, db, pw, slot = sys.argv[1:]; slot = int(slot)
 common = json.load(open(f"{m}/sites/common_site_config.json"))
@@ -597,7 +597,7 @@ PY
       ;;
     reset)
       check_task "$1"
-      PW="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_password"])' "$B/sites/$SITE/site_config.json")"
+      PW="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_password"])' "$B/sites/$SITE/site_config.json")"
       # A fresh clone is unmigrated: its old record goes first, so a reset stopped before its migrate leaves the next
       # `test` to migrate.
       rm -f "$B/.migrated-schema"
@@ -893,7 +893,7 @@ preflight() {      # refuse when Postgres is short of disk; show how old the tem
   # data.sh restore stamps the data it loaded. Past 7 days, the owner supplies a fresh backup; an agent never fetches one.
   local stamp="$M/sites/localhost/data_stamp.json"
   if [ -f "$stamp" ]; then
-    python3 - "$stamp" <<'PY'
+    python3 -I - "$stamp" <<'PY'
 import json, sys, datetime
 s = json.load(open(sys.argv[1]))
 days = (datetime.datetime.now() - datetime.datetime.fromisoformat(s["backup_time"])).days
@@ -1165,7 +1165,7 @@ case "$CMD" in
     fi
     # Relative gitdir so git also works inside the container (same trick as nirmaan_stack_variants/master).
     wt="$(sed 's/^gitdir: //' "$B/apps/nirmaan_stack/.git")"
-    rel="$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$wt" "$B/apps/nirmaan_stack")"
+    rel="$(python3 -I -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$wt" "$B/apps/nirmaan_stack")"
     echo "gitdir: $rel" > "$B/apps/nirmaan_stack/.git"
     inside create "$TASK" "$(reserve_slot)"
     echo "Ready. Worktree: $B/apps/nirmaan_stack${BRANCH:+ (branch $BRANCH)}${ON:+ (on branch $ON)}   Site: $SITE   DB: $DB"
@@ -1183,7 +1183,7 @@ case "$CMD" in
     check_task "$name"; [ -e "$B" ] && die "$B already exists for another worktree"
     preflight
     mkdir -p "$B/apps"
-    ln -s "$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$WT" "$B/apps")" "$B/apps/nirmaan_stack"
+    ln -s "$(python3 -I -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$WT" "$B/apps")" "$B/apps/nirmaan_stack"
     inside create "$TASK" "$(reserve_slot)"
     echo "Ready. Task: $TASK   Site: $SITE   DB: $DB   (worktree $WT)"
     ;;

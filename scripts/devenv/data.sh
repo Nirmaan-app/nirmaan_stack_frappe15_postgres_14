@@ -98,7 +98,7 @@ restore() {
 
   # The site config: db name and password (the dump's objects belong to that role) and the encryption key.
   local keys
-  keys="$(python3 - "${conf:-}" "$SITE/site_config.json" <<'PY'
+  keys="$(python3 -I - "${conf:-}" "$SITE/site_config.json" <<'PY'
 import json, os, sys
 backup, current = sys.argv[1:]
 src = json.load(open(backup)) if backup else (json.load(open(current)) if os.path.exists(current) else {})
@@ -141,7 +141,7 @@ PY
   ok "DB $dbname loaded"
 
   mkdir -p "$SITE"/{locks,logs,private/backups}
-  python3 - "${conf:-}" "$SITE/site_config.json" <<'PY'
+  python3 -I - "${conf:-}" "$SITE/site_config.json" <<'PY'
 import json, os, sys
 backup, path = sys.argv[1:]
 cur = json.load(open(path)) if os.path.exists(path) else {}
@@ -180,7 +180,7 @@ PY
   step "4. stamp"
   local fp; fp="$(docker exec -w /workspace/development/frappe-bench "$CONTAINER" env/bin/python -I \
     apps/nirmaan_stack/scripts/devenv/db_fingerprint.py 2>/dev/null | grep '^fp_' | tr '\n' ' ' || true)"
-  python3 - "$SITE/data_stamp.json" "$(basename "$db")" "$(basename "$src")" "$fp" <<'PY'
+  python3 -I - "$SITE/data_stamp.json" "$(basename "$db")" "$(basename "$src")" "$fp" <<'PY'
 import json, re, sys, datetime
 path, dump, source, fp = sys.argv[1:]
 m = re.match(r"(\d{8})_(\d{6})", dump)
@@ -191,7 +191,7 @@ json.dump({"source": source, "dump": dump,
            "restored_at": datetime.datetime.now().isoformat(timespec="minutes"),
            "fingerprint": fp.strip()}, open(path, "w"), indent=1)
 PY
-  ok "data_stamp.json: $(python3 -c 'import json,sys;s=json.load(open(sys.argv[1]));print(s["backup_time"], s["source"])' "$SITE/data_stamp.json")"
+  ok "data_stamp.json: $(python3 -I -c 'import json,sys;s=json.load(open(sys.argv[1]));print(s["backup_time"], s["source"])' "$SITE/data_stamp.json")"
 
   step "5. template"
   "$SELF_DIR/devenv.sh" template-drop >/dev/null 2>&1 || true
