@@ -83,6 +83,10 @@
 #
 # [task] may be left out when you run the command from inside the task's worktree.
 #
+# create, up and reset check each fresh clone before its migrate: when its __Auth holds a secret outside the allowed
+# list of non-AI Password fields (env_auth.py), such as an AI provider key a stale template kept, the clone is dropped
+# and the command stops, naming the doctype and field (never the value) and how to rebuild the template.
+#
 # Every migrate (so create, up, reset, `run migrate` and a test that needs one) cuts the cloned DB off from real
 # people and real storage: phone push tokens cleared, outgoing mail off, uploads kept on local disk instead of the
 # production bucket. It also gives every enabled user with a Nirmaan Users row a Notification Settings row (without
@@ -434,13 +438,20 @@ SQL
   [ "$(psql -Atc "select count(*) from pg_database where datdba = '$src'::regrole")" = 0 ] \
     || die "role $src owns a database; REASSIGN OWNED would move it. Stopping."
   psql -v ON_ERROR_STOP=1 -qAt -d "$DB" -c "REASSIGN OWNED BY \"$src\" TO \"$DB\""
+  # A template built by an older devenv.sh kept the AI provider keys (#1806). Only an allowed list of non-AI secrets
+  # may stay in the clone (env_auth.py); otherwise it is dropped, so no env DB keeps them.
+  if ! python3 -I "$SELF_DIR/env_auth.py" "$DB"; then
+    psql -qc "DROP DATABASE IF EXISTS \"$DB\" WITH (FORCE)"
+    die "refused the clone $DB (dropped): its __Auth holds the secrets above. Nothing was migrated."
+  fi
 }
 
 # ---------------------------------------------------------------- inside the container
 if [ "${1:-}" = "_in" ]; then
   in_container || die "_in is internal"
   shift; CMD="$1"; shift
-  M=/workspace/development/frappe-bench; BENCHES=/workspace/development/benches
+  # DEVENV_IN_BENCHES is for tests only (test_env_keys.sh): inside() never passes it.
+  M=/workspace/development/frappe-bench; BENCHES="${DEVENV_IN_BENCHES:-/workspace/development/benches}"
   case "$CMD" in
     template-build)
       SRC="$(src_db)"

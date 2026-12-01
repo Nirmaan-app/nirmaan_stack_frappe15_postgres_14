@@ -8,7 +8,9 @@
 #                                       *-files.tar, *-private-files.tar, *-site_config_backup.json.
 #   data.sh send <box> <backup>         on the laptop: copy the backup to the box over SSH, run restore there, and
 #                                       delete the copy. <box> is a box name from the registry
-#                                       (scripts/devenv/boxes.sh), which holds its SSH target and checkout
+#                                       (scripts/devenv/boxes.sh), which holds its SSH target and checkout.
+#                                       It first stops, copying nothing, unless the box checkout's scripts/devenv is
+#                                       the same as this laptop's (same_tools): the restore runs the box's copy.
 #
 # restore, in order (it stops at the first failure):
 #   1. prove the backup is whole (gzip -t, tar listing)
@@ -203,7 +205,7 @@ for a in "$@"; do [ "$a" = --yes ] && YES=1 || ARGS+=("$a"); done
 case "$CMD" in
   restore) [ ${#ARGS[@]} = 1 ] || die "usage: data.sh restore <backup> --yes"; restore "${ARGS[0]}" ;;
   send) [ ${#ARGS[@]} = 2 ] || die "usage: data.sh send <box> <backup>"; send "${ARGS[0]}" "${ARGS[1]}" ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  *) sed -n '2,25p' "$0"; exit 1 ;;
 esac
 exit
 }
