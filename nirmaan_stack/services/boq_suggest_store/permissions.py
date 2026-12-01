@@ -1,6 +1,7 @@
 """SRS-1 (SRS-D0 D7; owner R-BCS-139 "2 only admins", 27 Nov walk-through): the Suggest run store is readable by
-Admins only - Administrator, or a Nirmaan Users row with the Admin profile (`pricing._is_nirmaan_admin`, imported,
-never edited; the same rule as the Rate Master's `_require_rate_admin`).
+Admins only - Administrator, or a Nirmaan Users row with the Admin profile or the Software Developer profile, which
+mirrors Admin (ADR-0055) (`pricing._is_nirmaan_admin`, imported, never edited; the same rule as the Rate Master's
+`_require_rate_admin`).
 
 Why hooks and not only DocPerm rows: System Manager - the role the three doctypes' DocPerm rows name - is also held by
 the Estimates, PMO and HR profiles (SRS-D0 roles_out.txt), and no Frappe role singles out Admin. So `hooks.py` wires
@@ -18,7 +19,8 @@ STORE_DOCTYPES = ("BoQ AI Suggest Question", "BoQ AI Suggest Run Record", "BoQ A
 
 
 def is_store_reader(user=None):
-    """True for Administrator or an Admin-profile user; False for everyone else (Guest included)."""
+    """True for Administrator, an Admin-profile user or a Software Developer-profile user; False for everyone else (Guest
+    included)."""
     user = user or frappe.session.user
     if not user or user == "Guest":
         return False

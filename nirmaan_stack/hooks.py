@@ -161,8 +161,8 @@ has_permission = {
     "Reimbursement": "nirmaan_stack.integrations.controllers.reimbursement.has_permission",
     # BCS-3 (owner 2026-11-24 "2a"): BCS cost records -- Administrator + the pricing-access set (Admin, Estimates) only.
     "BoQ Row BCS Rate": "nirmaan_stack.api.boq.wizard.bcs.has_bcs_rate_permission",
-    # SRS-1 (2026-11-27): the AI Suggest run store -- Administrator or the Admin profile only (System Manager rides on
-    # Estimates / PMO / HR too); the Suggest worker writes it by raw SQL.
+    # SRS-1 (2026-11-27): the AI Suggest run store -- Administrator, the Admin profile or the Software Developer profile
+    # (ADR-0055) only (System Manager rides on Estimates / PMO / HR too); the Suggest worker writes it by raw SQL.
     "BoQ AI Suggest Question": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",
     "BoQ AI Suggest Run Record": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",
     "BoQ AI Suggest Row Record": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",

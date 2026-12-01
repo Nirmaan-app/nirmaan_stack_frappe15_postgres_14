@@ -1,8 +1,8 @@
 /**
  * CAT-3 (owner 2026-11-26 00:18, R5: item notes are Admin-only; 01:14 the mockup). The Notes cell and the Labels cell of one Rate Master
- * row. Everyone reads the note; only an Admin sees the pencil, whose editor saves through the page's `onSaveNote` (the server gates it
- * again, first). The Labels cell shows grey chips in the row's OWN words and, for a row the rule could not label, the amber chip
- * (ANSWER 2: never an internal label value).
+ * row. Everyone reads the note; only an Admin or a Software Developer (ADR-0055) sees the pencil, whose editor saves through the
+ * page's `onSaveNote` (the server gates it again, first). The Labels cell shows grey chips in the row's OWN words and, for a row
+ * the rule could not label, the amber chip (ANSWER 2: never an internal label value).
  */
 import { useState } from "react";
 import { Pencil } from "lucide-react";
@@ -14,7 +14,7 @@ import { FLAG_TOOLTIP, flagChips, labelChips, type LabelFlag } from "./catalogue
 
 export const NOTE_COPY = {
   title: (label: string) => `Note on ${label}`,
-  hint: "A fact about this row, shown here and where the row prices. Only an Admin can edit it.",
+  hint: "A fact about this row, shown here and where the row prices. Only an Admin or a Software Developer can edit it.",
   save: "Save note",
   cancel: "Cancel",
 };

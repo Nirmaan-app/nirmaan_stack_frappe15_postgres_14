@@ -32,7 +32,7 @@ is current**: it is the text root `CLAUDE.md` carried until the move, after pass
 23:35), R5 (27 Nov 13:30, AI Suggest only). The Suggest run store keeps, per (boq, sheet_name, committed_version, excel_row), what
 was sent, what came back and the final values; a re-read replaces the record, a carried row is never written, a new committed
 version gets its own records. It is written from the ONE runner (`run_extraction(store_cb=...)`), never fails or slows a run,
-is readable only by Administrator or the Admin profile, and is purged daily after 365 days. **`rates_status` is the ONLY truth
+is readable only by Administrator, the Admin profile or the Software Developer profile (ADR-0055), and is purged daily after 365 days. **`rates_status` is the ONLY truth
 for "priced"**: the four rate fields read 0 until it says priced (Frappe Currency is NOT NULL DEFAULT 0), so no screen, report
 or download may show a 0 as a price. Details: § BoQ Rate Suggestion (RM-3) -> The Suggest run store.
 
