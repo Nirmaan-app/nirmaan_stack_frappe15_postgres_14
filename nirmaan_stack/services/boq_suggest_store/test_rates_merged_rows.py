@@ -3,8 +3,9 @@
 A Suggest run reads only rows that may take a rate, so it stores no merged row. But develop's merged-row marking runs in
 the background after the upgrade, so a run on an older BoQ can store a row that is marked merged afterwards; the store's
 rates job (and the Admin's reprice) then re-reads the sheet. Spec #1773 story 16: "merged rows left out of rate
-suggestions and rate matching". So such a row reads "rates not computed: <it is a merged row, naming its top row>" with no
-figure, and its neighbours price as before.
+suggestions and rate matching". So such a row reads "not priced: <it is a merged row, naming its top row>" with no
+figure, and its neighbours price as before. "not priced", not "rates not computed": the step ran and priced nothing for
+the row (the status contract in rates.py, owner QR-C3), so the Suggest Records chip shows no failure.
 
 The sheet is develop's committed merged-items fixture (`_CommittedFixture`): merged rows 8 (top 7), 10 and 11 (top 9),
 16 (top 15). The pricing step is a fake bundle that prices every row it is handed.
@@ -80,14 +81,14 @@ class TestStoreRatesSkipMergedRows(_CommittedFixture):
         return {r.excel_row: r for r in frappe.db.sql(
             'select * from "tabBoQ AI Suggest Row Record" where boq = %s', (self.boq_name,), as_dict=True)}
 
-    def test_a_row_marked_merged_after_its_run_is_not_priced_and_names_its_top_row(self):
+    def test_a_row_marked_merged_after_its_run_reads_not_priced_and_names_its_top_row(self):
         rr = self._pass([7, 8, 9, 10])
         with mock.patch.object(pricing_step, "load_asset", return_value=ASSET):
             out = rates.price_run_record(rr, build_dir=self.dir)
         rows = self._rows()
         for er, top in ((8, 7), (10, 9)):
             with self.subTest(row=er):
-                self.assertTrue(rows[er].rates_status.startswith(rates.NOT_COMPUTED), rows[er].rates_status)
+                self.assertTrue(rows[er].rates_status.startswith(rates.NOT_PRICED), rows[er].rates_status)
                 self.assertIn(f"row {top}", rows[er].rates_status)
                 self.assertEqual((rows[er].supply_rate, rows[er].install_rate, rows[er].combined_rate,
                                   rows[er].bcs_supply_rate), (0, 0, 0, 0))
@@ -95,4 +96,4 @@ class TestStoreRatesSkipMergedRows(_CommittedFixture):
             with self.subTest(row=er):
                 self.assertEqual(rows[er].rates_status, rates.PRICED)
                 self.assertEqual((rows[er].supply_rate, rows[er].install_rate, rows[er].combined_rate), (100, 10, 110))
-        self.assertEqual(out["counts"], {rates.PRICED: 2, "rates not computed": 2})
+        self.assertEqual(out["counts"], {rates.PRICED: 2, "not priced": 2})

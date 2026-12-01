@@ -45,6 +45,7 @@ describe("SRS-2 the status chip", () => {
   it("green priced, amber not priced, red not computed, grey pending", () => {
     expect(statusTone("priced")).toBe("priced");
     expect(statusTone("not priced: no SKU for this size")).toBe("not_priced");
+    expect(statusTone("not priced: a merged row (merged with row 7 in the client's file)")).toBe("not_priced");
     expect(statusTone("rates not computed: pricing step bundle missing")).toBe("not_computed");
     expect(statusTone("pending")).toBe("pending");
     expect(statusTone(null)).toBe("pending");

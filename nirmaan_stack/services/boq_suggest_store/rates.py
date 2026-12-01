@@ -7,7 +7,8 @@ Nothing here prices: there is no pricing logic in Python.
 
 THE STATUS (owner QR-C3, 27 Nov 15:03: `rates_status` is the ONLY truth for "priced"; a 0 is never shown as a price):
   * "priced"                        - the helper priced the row; the figures of the kinds in `rates_detail.scope` are real;
-  * "not priced: <reason>"          - the step ran and the helper priced nothing for this row (e.g. no SKU);
+  * "not priced: <reason>"          - the step ran and the helper priced nothing for this row (e.g. no SKU), or the row is
+                                      now a merged row (spec #1773), which the step leaves out;
   * "rates not computed: <reason>"  - the step could not run (no bundle, a timeout, an error, a re-committed sheet).
 A kind the helper did not price (outside `scope`) stays 0 in the column (Currency is NOT NULL on Postgres) and is never
 shown.
@@ -75,6 +76,10 @@ def not_computed(reason):
     return _clip(NOT_COMPUTED + (reason or "unknown reason"), STATUS_MAX)
 
 
+def not_priced(reason):
+    return _clip(NOT_PRICED + str(reason), STATUS_MAX)
+
+
 def row_outcome(priced_row):
     """What ONE row of `price_rows(...)["rows"]` means for the store. Pure. -> (status, {kind: figure}, detail).
 
@@ -96,7 +101,7 @@ def row_outcome(priced_row):
     if priced_row.get("priced") and scope:
         return PRICED, {k: float(values[k]) for k in scope}, detail
     reason = rec.get("reason") or "; ".join(str(b) for b in (rec.get("blanks") or [])[:3]) or "the helper priced nothing"
-    return _clip(NOT_PRICED + str(reason), STATUS_MAX), {}, detail
+    return not_priced(reason), {}, detail
 
 
 def bcs_outcome(priced_row):
@@ -266,13 +271,14 @@ def price_run_record(run_record, *, build_dir=None, timeout=None):
             if why:
                 outcomes = [(r, not_computed(why), {}, {"inputs": {"committed_version": cv}}, None) for r in recs]
             else:
-                # Spec #1773: a merged row is never priced; it names the top row that carries its figures
+                # Spec #1773: a merged row is never priced; it names the top row that carries its figures. The step
+                # ran and priced nothing for it, so it reads "not priced", not "rates not computed" (QR-C3)
                 outcomes = []
                 to_price = []
                 for r in recs:
                     top = (inputs.get(int(r["excel_row"])) or {}).get("merged_into_row")
                     if top:
-                        outcomes.append((r, not_computed(f"a merged row (merged with row {top} in the client's file)"),
+                        outcomes.append((r, not_priced(f"a merged row (merged with row {top} in the client's file)"),
                                          {}, {"inputs": {"committed_version": cv, "merged_into_row": top}}, None))
                     else:
                         to_price.append(r)
