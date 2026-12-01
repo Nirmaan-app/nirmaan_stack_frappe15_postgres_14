@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
 	chequeAmountFor,
 	chequeAmountHint,
+	chequeAmountMustMatch,
 	chequeModeOffered,
 	EMPTY_PAYMENT_MODE,
 	isChequePayment,
 	isPaymentModeComplete,
 	paymentModeArgs,
+	requestAmountAsStored,
 	paymentModeSummary,
 	type PaymentModeValue,
 } from "./paymentMode";
@@ -126,8 +128,51 @@ describe("paymentModeSummary", () => {
 });
 
 describe("chequeModeOffered", () => {
-	it("offers Cheque on a PO payment only: a Work Order payment is paid Online (spec #1477)", () => {
+	it("offers Cheque on a PO and on a Work Order payment (ADR-0035 Amendment D)", () => {
 		expect(chequeModeOffered("Procurement Orders")).toBe(true);
-		expect(chequeModeOffered("Service Requests")).toBe(false);
+		expect(chequeModeOffered("Service Requests")).toBe(true);
+		expect(chequeModeOffered("Project Expenses")).toBe(false);
+	});
+});
+
+describe("chequeAmountMustMatch", () => {
+	it("holds a Work Order cheque to its figure; a PO cheque keeps the soft warning", () => {
+		expect(chequeAmountMustMatch("Service Requests")).toBe(true);
+		expect(chequeAmountMustMatch("Procurement Orders")).toBe(false);
+	});
+
+	it("a ₹30,000 Work Order request at 2%: ₹29,400 matches, the gross does not", () => {
+		const tds: TdsForecast = { ratePct: 2, tds: 600, net: 29400 };
+		expect(chequeAmountHint(29400, 30000, tds)).toBeNull();
+		expect(chequeAmountHint(29402, 30000, tds)).toBeNull();
+		expect(chequeAmountHint(30000, 30000, tds)?.kind).toBe("gross");
+		expect(chequeAmountHint(29000, 30000, tds)?.kind).toBe("differs");
+	});
+
+	it("G9: a Work Order cheque for the whole amount must be the request to the rupee", () => {
+		const company: TdsForecast = { ratePct: 2, tds: 600, net: 30000 };
+		const whole = { wholeExact: true };
+		expect(chequeAmountHint(30000, 30000, company, whole)).toBeNull();
+		expect(chequeAmountHint(29999, 30000, company, whole)).toEqual({ kind: "differs", expected: 30000, gross: 30000, tds: 600 });
+		expect(chequeAmountHint(30001, 30000, company, whole)?.expected).toBe(30000);
+		// No forecast (no rate, a GST payment): the whole amount as the request stores it, in whole rupees.
+		expect(chequeAmountHint(29999, 30000, null, whole)?.expected).toBe(30000);
+		expect(chequeAmountHint(30000, 30000.4, null, whole)).toBeNull();
+		// A Vendor cheque keeps its ±₹2.
+		const vendor: TdsForecast = { ratePct: 2, tds: 600, net: 29400 };
+		expect(chequeAmountHint(29402, 30000, vendor, whole)).toBeNull();
+	});
+
+	it("a PO cheque keeps its ±₹2 soft warning on the whole amount", () => {
+		expect(chequeAmountHint(29999, 30000, null)).toBeNull();
+	});
+});
+
+describe("requestAmountAsStored", () => {
+	it("whole rupees, a half to the even rupee, as the server stores a request (Python's round)", () => {
+		expect(requestAmountAsStored(30000.4)).toBe(30000);
+		expect(requestAmountAsStored(30000.6)).toBe(30001);
+		expect(requestAmountAsStored(30000.5)).toBe(30000);
+		expect(requestAmountAsStored(30001.5)).toBe(30002);
 	});
 });

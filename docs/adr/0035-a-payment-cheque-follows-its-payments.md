@@ -155,3 +155,71 @@ on the local copy of production data, so nothing recorded under Amendment A need
 - The one-time patch `v3_0.drop_work_order_deposit_lines` has already run and never runs again. It stays in
   `patches.txt` as history.
 - A deposit that secures a PO and a Work Order shows on both pages, each naming the other under "Also for".
+
+## Amendment D — Work Order payments may be paid by cheque, and the cheque decides the TDS (2026-11-30)
+
+**Accepted** (owner, 2026-11-30). Reverses Decision 1's "PO payments only", Amendment A's Work Orders and
+Amendment C Decision 4. Every other rule of this ADR applies to a Work Order cheque as it does to a PO cheque:
+one cheque per payment request, one decision, Paid only when the bank import clears it.
+
+### Context
+
+Work Order vendors are paid by cheque as PO vendors are. A Work Order payment has TDS withheld at its
+approval, at the vendor's TDS % on the request amount, and the payment is cut to the net (or kept whole, the
+company bearing the tax, on a Miscellaneous / Transportation-only Work Order). A cheque is printed at the
+request, before approval. So two things could make the cheque, the payment and the bank line disagree: a cheque
+written for the wrong figure, and the vendor's rate changing between request and approval. No Work Order cheque
+payment existed on the local copy of production data when this was written.
+
+### Decision
+
+1. **A Work Order payment may be requested in Cheque mode** (`payment_rules.cheque_mode_problem` takes a PO or a
+   Work Order). The Work Order page's Request Payment offers Online / Cheque with the same cheque fields as a PO.
+2. **Rule 1, at the request: the cheque is written for what the request leaves the vendor, within ₹2**
+   (`payment_rules.wo_cheque_amount_problem`): the amount less the TDS approval would withhold today, or the whole
+   amount when the company bears it, the vendor has no rate, or it is a GST payment. A cheque for the whole
+   amount must equal it exactly: the request is stored in whole rupees (`tds_forecast.request_amount_as_stored`),
+   and approval keeps the payment whole, so a ₹29,999 cheque on ₹30,000 would leave the books ₹1 above what the
+   bank pays. The dialog keeps Request disabled until it matches ("Must be ₹30,000.00"); the server refuses it
+   too. A PO cheque keeps its soft warning.
+3. **Rule 2, at approval: the tax is what the cheque left off the request** (`payment_tds.record_deduction` →
+   `_record_cheque_deduction`, figures from `payment_rules.tds_left_off_cheque`), never the vendor's rate that day.
+   A cheque below the request withholds the difference, borne by the vendor, so the payment's net is the cheque.
+   A cheque for the whole request keeps the payment whole, and a vendor with a rate that day has the tax recorded
+   as company-borne. Every approval route (single, CEO, bulk, auto-approve, the retry before the move) takes it.
+   It applies to a cheque Request Payment made (`made_from` PO/WO Page, not Old-type); an Online payment, and a
+   payment on an older cheque, keep the vendor's rate on the day of approval.
+4. **The Work Order page's cheque card lists its Payment cheques too** ("Cheques issued for this WO"), and its
+   Transaction Details lists every payment, a cheque one at every status with its cheque chip (owner, 2026-11-30).
+   Unlike the PO page (#1519), a Work Order does not hide a waiting cheque payment.
+5. **The requester chooses who bears the TDS: Vendor (the default) or Company** (owner, 2026-11-30). Online keeps
+   Company Bears TDS after approval, but a cheque is printed before approval, so its choice is made in Request
+   Payment, on a Work Order cheque whose TDS the vendor would bear. Company: the cheque is the whole amount,
+   Rule 1 takes it only with that choice (`tds_by_company`, `payment_cheque.refuse_unless_wo_cheque_matches`),
+   the payment's timeline says so, and Rule 2 records the tax as Company-borne. Anyone who may request may choose
+   it; the approve dialog shows "… TDS is paid by the company on top". No new field: the cheque's amount is the
+   record. Rule 1 takes a whole cheque only to the rupee, so a ₹1-short whole cheque never gets in; Rule 2 still
+   reads a gap of ₹2 or less as the whole request (`tds_left_off_cheque`), never ₹1 of Vendor TDS. Every preview (the request, the approve dialogs, the Work Order page) reads the figure approval records,
+   `tds_forecast.cheque_figures`.
+6. **The bank may pay a Work Order cheque before its payment is approved** (the import's bring-forward, as for a
+   PO cheque). The import checks the line against what approval will leave each payment, its cheque line
+   (`status._payments_total_problem` reads `payment_mode.wo_cheque_amounts`), not the request still on it. A
+   ₹30,000 request on a ₹29,400 cheque, still Requested, is approved by the import (₹600 Borne By Vendor, Rule 2),
+   paid ₹29,400, and the cheque Cleared. A PO payment is checked at its own amount, as before.
+
+Worked example, vendor at 2%: a ₹30,000 request is written as a ₹29,400 cheque; L1 approves, ₹600 is withheld
+(Borne By Vendor), the payment becomes ₹29,400 and moves to Reconciliation Pending, the cheque is Issued, and the
+bank import's ₹29,400 line clears it. The Work Order's Amount Paid reads ₹30,000.
+
+### Considered options
+
+- **Refuse the approval when the vendor's rate changed after the request.** Rejected by the owner: the user would
+  have to cancel a printed cheque and request again.
+- **Store the request day's rate on the payment.** Not needed: the cheque's amount already carries it, and a new
+  field would be a second copy that could drift from the cheque.
+
+### Consequences
+
+- If the vendor's rate changes between request and approval, the cheque keeps the request day's rate (owner, Q1).
+- A vendor given a rate after the request has the tax recorded as company-borne, the payment kept whole (owner, Q2).
+- The payment's `amount` after approval always equals its cheque line's amount, so the bank import matches it.

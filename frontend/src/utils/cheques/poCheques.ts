@@ -4,21 +4,21 @@ import { WO_DOCTYPE, type LineOfRecord } from "./chequeDeposit";
 
 /**
  * The PO page's "Cheques issued for this PO" card (#1521, spec #1514, stories 20-23), and the same card on a Work
- * Order page (ADR-0035 Amendment C), pure so vitest covers it without React (F4). The card lists, through the
+ * Order page (ADR-0035 Amendments C and D), pure so vitest covers it without React (F4). The card lists, through the
  * Cheque Tracker's list (`api/cheques/list_cheques.get_cheques`), the Payment cheques with a line on the PO and
  * the Security Deposit cheques that secure the PO or Work Order.
  */
 
 /**
- * The card's words for the page it sits on. A Work Order is paid Online, never by cheque, so its card only ever
- * lists the Security Deposit cheques that secure it (ADR-0035 Amendment C).
+ * The card's words for the page it sits on. A Work Order is paid by cheque too (ADR-0035 Amendment D), so its
+ * card lists the Payment cheques that pay it beside the Security Deposit cheques that secure it, as a PO's does.
  */
 export const chequesCardCopy = (doctype: string) =>
     doctype === WO_DOCTYPE
         ? {
-            title: "Security Deposits for this WO",
-            subtitle: "Work Orders are paid online, so only Security Deposit cheques appear here: cheques handed to its vendor as a guarantee.",
-            empty: "No Security Deposit cheque secures this WO.",
+            title: "Cheques issued for this WO",
+            subtitle: "Payment cheques that pay this WO, and Security Deposit cheques handed to its vendor as a guarantee.",
+            empty: "No cheque has been issued for this WO.",
             onlyThis: "Only this WO",
         }
         : {
@@ -27,6 +27,13 @@ export const chequesCardCopy = (doctype: string) =>
             empty: "No cheque has been issued for this PO.",
             onlyThis: "Only this PO",
         };
+
+/**
+ * The card's cache key for the PO / Work Order `record`. A Request Payment in Cheque mode refreshes it on success
+ * (`useRefreshPoChequesCard`), so the new cheque shows without waiting for the `cheques:changed` socket event,
+ * which a page whose socket connected before login never receives.
+ */
+export const poChequesCardKey = (record: string) => `cheques-of-po-${record}`;
 
 /** The list filters for the card: every cheque, of either type, whose lines name `po` (or a Work Order). */
 export const poChequesFilters = (po: string): [string, "=", string][] => [["record_name", "=", po]];

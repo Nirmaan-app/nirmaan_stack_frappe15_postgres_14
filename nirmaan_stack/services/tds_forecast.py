@@ -15,6 +15,9 @@ pieces that function uses, so the two cannot disagree on the day they run:
   * the tax and whether one is written at all: `payment_tds.tds_on` and `is_withholdable`;
   * which payments are taxed: `DEDUCTIBLE_PARENTS`, never a GST payment.
 
+⚠️ EXCEPT A WORK ORDER CHEQUE (ADR-0035 Amendment D): its approval takes the tax from the cheque, not the
+rate (`cheque_figures`, the rule `payment_tds._record_cheque_deduction` records), and so does its preview.
+
 The browser computes none of this (`frontend/src/pages/ProjectPayments/hooks/useTdsForecast.ts` asks).
 """
 
@@ -22,6 +25,7 @@ import frappe
 from frappe.utils import cint, flt
 
 from nirmaan_stack.services import payment_tds, settlement
+from nirmaan_stack.services.cheques.payment_rules import tds_left_off_cheque
 
 #: The payments the Work Order page previews: waiting for an approval, so no tax is taken yet. An
 #: Approved / Paid payment carries its real deduction (`payment_tds.order_deductions`); a Rejected one
@@ -50,6 +54,36 @@ def figures(gross, rate, company_borne: bool) -> dict | None:
         "vendor_gets": gross if company_borne else flt(gross - tds, 2),
         "borne_by": payment_tds.BORNE_BY_COMPANY if company_borne else payment_tds.BORNE_BY_VENDOR,
     }
+
+
+def cheque_figures(gross, cheque_amount, rate) -> dict | None:
+    """`figures` for a Work Order payment on a cheque Request Payment made (ADR-0035 Amendment D, rule 2):
+    what its approval records, so the approve dialogs and the Work Order page show what approval does. Pure.
+
+    * the cheque left something off the request -> that gap, borne by the VENDOR, and the vendor gets the
+      cheque (₹30,000 on a ₹29,400 cheque -> ₹600 at 2%), whatever `rate` is;
+    * the cheque is the whole request -> the payment stays whole and the tax at `rate` is the COMPANY's
+      (a Misc / Transport Work Order, a request that chose Company, or a vendor with no rate at the
+      request); None when the vendor has no rate (`rate` None).
+    """
+    left_off = tds_left_off_cheque(gross, cheque_amount)
+    if left_off:
+        return {
+            "rate": left_off[1],
+            "tds": left_off[0],
+            "vendor_gets": flt(flt(gross) - left_off[0], 2),
+            "borne_by": payment_tds.BORNE_BY_VENDOR,
+        }
+    return figures(gross, rate, True) if rate is not None else None
+
+
+def _cheque_amounts(names) -> dict:
+    """`{payment: cheque line amount}` for the Work Order cheque payments among `names` whose approval
+    takes the TDS from the cheque (`payment_mode.wo_cheque_amounts`). Local import: the cheques service
+    imports the TDS module."""
+    from nirmaan_stack.services.cheques.payment_mode import wo_cheque_amounts
+
+    return wo_cheque_amounts(names)
 
 
 class Lookups:
@@ -110,10 +144,14 @@ def waiting_payment_forecasts(work_order: str) -> dict:
 
     company_borne = payment_tds.is_company_borne(payment_tds.SERVICE_REQUEST_DOCTYPE, work_order)
     rates = {vendor: payment_tds.vendor_rate(vendor) for vendor in {row.vendor for row in rows}}
+    cheques = _cheque_amounts([row.name for row in rows])
     forecasts = {}
     for row in rows:
         rate = rates[row.vendor]
-        answer = figures(row.amount, rate, company_borne) if rate is not None else None
+        if row.name in cheques:
+            answer = cheque_figures(row.amount, cheques[row.name], rate)
+        else:
+            answer = figures(row.amount, rate, company_borne) if rate is not None else None
         if answer:
             forecasts[row.name] = answer
     return forecasts
@@ -132,9 +170,16 @@ def payment_forecasts(rows, amounts=None) -> dict:
         return {}
     taxed = set(frappe.get_all(payment_tds.TDS_DOCTYPE, filters={"project_payment": ("in", names)},
                                pluck="project_payment"))
+    cheques = _cheque_amounts(names)
     lookups, forecasts = Lookups(), {}
     for row in rows:
         if row.name in taxed:
+            continue
+        if row.name in cheques and not cint(row.is_gst_payment):
+            # A cheque is never part-approved (`CHEQUE_REFUSES_SPLIT`): its stored amount is the request.
+            answer = cheque_figures(row.amount, cheques[row.name], lookups.rate(row.vendor))
+            if answer:
+                forecasts[row.name] = answer
             continue
         answer = forecast(row.document_type, row.document_name, row.vendor, amounts.get(row.name, row.amount),
                           gst_payment=bool(cint(row.is_gst_payment)), lookups=lookups)

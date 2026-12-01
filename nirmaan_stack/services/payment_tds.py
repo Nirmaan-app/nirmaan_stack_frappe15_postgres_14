@@ -129,9 +129,17 @@ CHALLAN_DOCTYPE = "TDS Challan Attachment"
 # already SENT to the government. The ordinary first split is unaffected either way: no deduction
 # exists at that moment, so each half is taxed on its own amount when it is approved.
 #
+# ⚠️ `tds_from_cheque` -- A WORK ORDER CHEQUE'S OWN DEDUCTION (`_record_cheque_deduction`, ADR-0035
+# Amendment D). A payment born Approved has its tax withheld in `after_insert`, whose first `db_set` loads
+# the doc-before-save at the request (₹30,000) before the netting `db_set` (₹29,401); the insert's own
+# `on_update` then read that netting as an edit and grossed the net up at the rounded rate (2.0%):
+# ₹600.02 instead of the ₹599 the cheque left off. The figures are the cheque's, exact; nothing to restate.
+# Set only while the payment has no doc-before-save (born Approved), so no later save carries it.
+#
 # `from_adjustment` needs no entry: `controllers/project_payments.on_update` returns on that flag
 # before it ever reaches the restatement.
-NO_RESTATE_FLAGS = ("from_outflow_import", "split_approval")
+TDS_FROM_CHEQUE_FLAG = "tds_from_cheque"
+NO_RESTATE_FLAGS = ("from_outflow_import", "split_approval", TDS_FROM_CHEQUE_FLAG)
 
 # ⚠️ BOUND TO `services/settlement`, NOT RE-SPELT. That module owns the payment lifecycle's
 # vocabulary, and this one now reads three more of its names below -- a local `"Approved"` beside a
@@ -1050,6 +1058,9 @@ def sync_payment_date(doc) -> None:
 def record_deduction(doc, *, payment_approved_on: str | None = None, update_modified: bool = True) -> str | None:
 	"""Withhold tax from one approved payment AT THE VENDOR'S CURRENT RATE. The forward path.
 
+	⚠️ EXCEPT A WORK ORDER CHEQUE (ADR-0035 Amendment D): its tax is what the cheque left off the request
+	(`_record_cheque_deduction`), so the payment, its cheque and the bank line agree.
+
 	IDEMPOTENT: an already-recorded payment returns the existing row untouched. This is reached from
 	two hooks and several approval routes (auto-approve at insert, CEO approve, CEO bulk approve, a
 	split's approved half), and a payment can legitimately be saved again while sitting in
@@ -1065,6 +1076,16 @@ def record_deduction(doc, *, payment_approved_on: str | None = None, update_modi
 	records a human editor for a change no human made, and every touched row would jump to the top
 	of a list sorted by `modified`.
 	"""
+	# A Work Order cheque: the tax is what its cheque left off the request, never the rate that day
+	# (ADR-0035 Amendment D). Local import: the cheques service imports this module.
+	from nirmaan_stack.services.cheques.payment_mode import wo_cheque_amount
+
+	cheque_amount = wo_cheque_amount(doc)
+	if cheque_amount is not None:
+		return _record_cheque_deduction(
+			doc, cheque_amount, payment_approved_on=payment_approved_on, update_modified=update_modified
+		)
+
 	rate = vendor_rate(doc.get("vendor"))
 	if rate is None:
 		return None
@@ -1096,6 +1117,42 @@ def record_deduction(doc, *, payment_approved_on: str | None = None, update_modi
 			if is_company_borne(doc.get("document_type"), doc.get("document_name"))
 			else BORNE_BY_VENDOR
 		),
+	)
+
+
+def _record_cheque_deduction(doc, cheque_amount: float, *, payment_approved_on, update_modified) -> str | None:
+	"""`record_deduction` for a Work Order cheque payment (ADR-0035 Amendment D, rule 2): the cheque is
+	already written, so approval withholds what it left off the request, and the payment's net IS the cheque.
+
+	* cheque below the request -> the difference, borne by the VENDOR (`tds_left_off_cheque`), at the rate it
+	  works out to. ₹30,000 requested on a ₹29,400 cheque -> ₹600 at 2%, payment ₹29,400, whatever the
+	  vendor's rate is today (owner, 2026-11-30, Q1).
+	* cheque for the whole request (within ₹2) -> the payment stays whole. If the vendor has a rate today, the
+	  tax is recorded on top as COMPANY-borne: a Miscellaneous / Transportation Work Order, as for any payment,
+	  a request that chose Company (`payment_cheque.refuse_unless_wo_cheque_matches`), or a vendor who had no
+	  rate at the request (owner, 2026-11-30, Q2). No rate -> nothing recorded.
+	"""
+	# Local import: the forecast module imports this one. The same `cheque_figures` the approve dialogs and
+	# the Work Order page preview, so what they show is what approval records.
+	from nirmaan_stack.services.tds_forecast import cheque_figures
+
+	gross = flt(doc.get("amount"))
+	if gross <= 0:
+		return None
+	answer = cheque_figures(gross, cheque_amount, vendor_rate(doc.get("vendor")))
+	if not answer:
+		return None
+	if doc.get_doc_before_save() is None:
+		# Born Approved, in `after_insert`: the netting below loads a doc-before-save at the request, which the
+		# insert's own `on_update` would read as an edit (`NO_RESTATE_FLAGS`). A later save loads its own.
+		doc.flags[TDS_FROM_CHEQUE_FLAG] = True
+	return write_deduction(
+		doc,
+		tds_amount=answer["tds"],
+		tds_percentage=answer["rate"],
+		payment_approved_on=payment_approved_on,
+		update_modified=update_modified,
+		borne_by=answer["borne_by"],
 	)
 
 

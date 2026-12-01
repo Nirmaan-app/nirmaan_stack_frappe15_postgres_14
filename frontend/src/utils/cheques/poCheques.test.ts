@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { alsoFor, chequesCardCopy, poChequeAmount, poChequesFilters } from "./poCheques";
+import { alsoFor, chequesCardCopy, poChequeAmount, poChequesCardKey, poChequesFilters } from "./poCheques";
 
 const PO = "PO/301/00012/26-27";
 const PO2 = "PO/301/00019/26-27";
@@ -63,10 +63,10 @@ describe("the same card on a Work Order page (ADR-0035 Amendment C)", () => {
         expect(alsoFor(lines, PO)).toEqual([WO]);
     });
 
-    it("speaks of deposits only on a Work Order, and of every cheque on a PO", () => {
+    it("speaks of every cheque on a Work Order, as on a PO (ADR-0035 Amendment D)", () => {
         expect(chequesCardCopy("Service Requests")).toMatchObject({
-            title: "Security Deposits for this WO",
-            empty: "No Security Deposit cheque secures this WO.",
+            title: "Cheques issued for this WO",
+            empty: "No cheque has been issued for this WO.",
             onlyThis: "Only this WO",
         });
         expect(chequesCardCopy("Procurement Orders")).toMatchObject({
@@ -74,5 +74,12 @@ describe("the same card on a Work Order page (ADR-0035 Amendment C)", () => {
             empty: "No cheque has been issued for this PO.",
             onlyThis: "Only this PO",
         });
+    });
+});
+
+describe("the card's cache key", () => {
+    it("is one key per PO or Work Order, which a cheque request refreshes", () => {
+        expect(poChequesCardKey("SR-00286-001161")).toBe("cheques-of-po-SR-00286-001161");
+        expect(poChequesCardKey(PO)).toBe(`cheques-of-po-${PO}`);
     });
 });

@@ -1,5 +1,6 @@
 import { PAYMENT_STATUS } from "@/constants/paymentStatus";
 import { CHEQUE_STATUS } from "@/types/NirmaanStack/Cheques";
+import { TDS_BORNE_BY, type TdsBorneBy } from "@/types/NirmaanStack/PaymentTDSDeduction";
 import { TIER_L2_ABOVE } from "@/utils/approvalTiers";
 import { formatToRoundedIndianRupee } from "@/utils/FormatPrice";
 
@@ -17,6 +18,18 @@ export const REJECT_CHEQUE_API = "nirmaan_stack.api.payments.cheque_approval.rej
 export type ChequeApprovalStage = "lead" | "ceo";
 
 /** One Cheque line as `get_cheque_approval` sends it. `payment` is null on a "No payment yet" line. */
+/**
+ * What approving a Work Order payment withholds from it: the request, and the TDS its cheque left off it at the
+ * rate that works out to (ADR-0035 Amendment D; the server's `decide._tds_from_cheque`).
+ */
+export interface ChequeLineTds {
+    requested: number;
+    tds: number;
+    rate: number;
+    /** Vendor: cut from the payment (the cheque is the request less it). Company: paid on top. Absent reads Vendor. */
+    borne_by?: TdsBorneBy;
+}
+
 export interface ChequeApprovalLine {
     payment: string | null;
     record: string | null;
@@ -24,6 +37,8 @@ export interface ChequeApprovalLine {
     project_name: string | null;
     amount: number;
     status: string | null;
+    /** A Work Order payment whose approval withholds TDS from its cheque; null or absent otherwise. */
+    tds_from_cheque?: ChequeLineTds | null;
 }
 
 /** The cheque a payment is on, as `get_cheque_approval` sends it. `problem` is null when it can be approved. */
@@ -73,6 +88,18 @@ export const chequeApprovalRows = (approval: ChequeApproval, openedPayment?: str
         paymentLabel: line.payment ?? "No payment yet",
         statusLabel: line.status ?? "—",
     }));
+
+/**
+ * The line under a Work Order payment in the approve dialog, or null: "₹30,000 requested · ₹300 TDS (1%) is
+ * withheld on approval" when the cheque is the request after TDS, or "… TDS (2%) is paid by the company on
+ * top" when it is the whole request, so the approver sees what approving costs the company.
+ */
+export const chequeLineTdsNote = (line: Pick<ChequeApprovalLine, "tds_from_cheque">): string | null => {
+    const t = line.tds_from_cheque;
+    if (!t || t.tds <= 0) return null;
+    const what = t.borne_by === TDS_BORNE_BY.COMPANY ? "is paid by the company on top" : "is withheld on approval";
+    return `${formatToRoundedIndianRupee(t.requested)} requested · ${formatToRoundedIndianRupee(t.tds)} TDS (${t.rate}%) ${what}`;
+};
 
 const paymentCount = (approval: ChequeApproval) => approval.lines.filter((l) => l.payment).length;
 
