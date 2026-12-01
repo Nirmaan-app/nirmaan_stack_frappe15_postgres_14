@@ -174,6 +174,9 @@ agent_alive() {
   "$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -q "^term_"
 }
 
+# orca_terminals <worktree on the box>: the handles of its terminals on the laptop's Orca route, one per line.
+orca_terminals() { "$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' || true; }
+
 # agent_tail <worktree on the box>: the last 15 rows of its terminal's screen (the rendered screen, not the
 # stream: a TUI repaints lines, and the stream shows each repaint as a fragment). Nothing on a box with no Orca server.
 agent_tail() {
@@ -185,7 +188,7 @@ agent_tail() {
     return 0
   fi
   [ -x "$ORCA" ] || return 0
-  t="$("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' | head -1)"
+  t="$(orca_terminals "$1" | head -1)"
   [ -n "$t" ] || return 0
   "$ORCA" terminal read "${AGENT_ROUTE[@]}" --terminal "$t" --screen --limit 15 2>/dev/null | tail -n 15 | sed 's/^/      | /'
 }
@@ -196,7 +199,8 @@ agent_nudge() {
   local t
   agent_route || return 1
   if [ "$AGENT_VIA" = box ]; then box_agent nudge "$1" "$(printf '%s' "$2" | base64 | tr -d '\n')"; return; fi
-  t="$("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' | head -1)"
+  [ -x "$ORCA" ] || return 1
+  t="$(orca_terminals "$1" | head -1)"
   [ -n "$t" ] || return 1
   "$ORCA" terminal send "${AGENT_ROUTE[@]}" --terminal "$t" --text "$2" --enter >/dev/null
 }
@@ -207,7 +211,7 @@ agent_stop() {
   agent_route || return 0
   if [ "$AGENT_VIA" = box ]; then box_agent stop "$1" 2>&1 || true; return 0; fi
   [ -x "$ORCA" ] || return 0
-  for t in $("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+'); do
+  for t in $(orca_terminals "$1"); do
     "$ORCA" terminal close "${AGENT_ROUTE[@]}" --terminal "$t" >/dev/null 2>&1 && echo "closed Orca terminal $t"
   done
 }

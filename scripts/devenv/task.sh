@@ -22,7 +22,8 @@
 #   task.sh wait <name> [--timeout <seconds>]
 #                            block until the task is finished as watch counts it (its report final), then print the
 #                            report's Status on stdout and exit 0; a stalled agent with a final report is finished.
-#                            Exit 1 when it crashed (no agent, no final report). A box that does not answer is asked
+#                            A final report whose dod.py check fails ends it too once the agent is stalled or gone,
+#                            with a WARN. Exit 1 when it crashed (no agent, no final report). A box that does not answer is asked
 #                            again, every DEVBOX_WAIT_EVERY seconds (60) like any other pass. --timeout: exit 2 after
 #                            that long. Progress goes to stderr. One SSH per pass, read only.
 #   task.sh tell <name> <file>
@@ -30,7 +31,8 @@
 #                            laptop, <date time>" heading, then type "Read the new note at the end of BRIEF.md" and
 #                            Enter into the env's terminal, the way start reached the agent: the laptop's Orca (box.<box>
 #                            .orca), or the box's own (launch = box). An idle agent misses `orca orchestration send`.
-#                            Nothing changes when the box has no brief or no way to its terminals.
+#                            Nothing changes when the box has no brief or no way to its terminals. With no terminal in
+#                            the env it STOPs after adding the note, and says so.
 #   task.sh done <name>      bring the agent's commits back to the laptop and print its report, kept at
 #                            ${XDG_STATE_HOME:-~/.local/state}/devbox/reports/<name>.md (review, merge and
 #                            push stay with you), and, for a box launch, who started it as which account
@@ -259,13 +261,15 @@ EOF
 }
 
 # row_state <watch_probe output> <name>: that task's row read into ROW_ALIVE, ROW_DOD, ROW_IDLE, ROW_LINE (its Status
-# paragraph) and ROW_STATE (task_state's word). A task with no row (the box did not answer) is unreachable.
+# paragraph), ROW_WORD (report_word's) and ROW_STATE (task_state's word). A task with no row (the box did not answer)
+# is unreachable.
 row_state() {
   local row
   ROW_ALIVE=- ROW_DOD=- ROW_IDLE=- ROW_LINE=""
   row="$(printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print; exit}')"
   [ -z "$row" ] || IFS=$'\t' read -r _ ROW_ALIVE ROW_DOD ROW_IDLE ROW_LINE <<<"$row"
-  ROW_STATE="$(task_state "$ROW_ALIVE" "$(report_word "$ROW_LINE")" "$ROW_DOD" "$ROW_IDLE")"
+  ROW_WORD="$(report_word "$ROW_LINE")"
+  ROW_STATE="$(task_state "$ROW_ALIVE" "$ROW_WORD" "$ROW_DOD" "$ROW_IDLE")"
 }
 
 # report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
@@ -273,7 +277,7 @@ row_state() {
 # "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
 report_word() {
   local word
-  if printf '%s\n' "$1" | grep -qiE 'provisional|in progress'; then echo NOT-FINAL; return; fi
+  if printf '%s\n' "$1" | grep -qiE 'provisional|in[ -]?progress'; then echo NOT-FINAL; return; fi
   word="$(printf '%s\n' "$1" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
   if [ "$word" = BLOCKED ] && ! printf '%s\n' "$1" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
     echo NOT-FINAL; return
@@ -782,13 +786,19 @@ case "$CMD" in
     LAST=""
     while :; do
       RC=0; OUT="$(watch_probe | ssh "${BOX_SSH_OPTS[@]}" "$BOX_SSH" bash -s -- "$BOX_CO" "$NAME" 2>/dev/null)" || RC=$?
+      case "$RC" in 0) WHY="" ;; 255) WHY=": did not answer over SSH" ;; *) WHY=": the probe failed on the box (exit $RC)" ;; esac
       [ "$RC" = 0 ] || OUT=""
       row_state "$OUT" "$NAME"
-      [ "$ROW_STATE" = "$LAST" ] || echo "wait  $NAME: $ROW_STATE ($(date '+%H:%M:%S'))" >&2
-      LAST="$ROW_STATE"
-      case "$ROW_STATE" in
-        finished) printf '%s\n' "$ROW_LINE"; exit 0 ;;
-        crashed) die "$NAME: crashed: no agent in its env on box $BOX_NAME and no final report. Look at the env there; task.sh start $NAME starts Claude again" ;;
+      [ "$ROW_STATE$WHY" = "$LAST" ] || echo "wait  $NAME: $ROW_STATE$WHY ($(date '+%H:%M:%S'))" >&2
+      LAST="$ROW_STATE$WHY"
+      case "$ROW_STATE:$ROW_WORD" in
+        finished:*) printf '%s\n' "$ROW_LINE"; exit 0 ;;
+        # A final report whose dod.py check fails: watch keeps such an agent unfinished (#1611), but one that stalled
+        # or is gone will not fix it, so waiting longer only hangs (#1807).
+        stalled:DONE|stalled:BLOCKED|crashed:DONE|crashed:BLOCKED)
+          echo "WARN  $NAME: its Definition of Done check fails in its env, and its agent is $ROW_STATE (task.sh status $NAME shows what the check lacks)" >&2
+          printf '%s\n' "$ROW_LINE"; exit 0 ;;
+        crashed:*) die "$NAME: crashed: no agent in its env on box $BOX_NAME and no final report. Look at the env there; task.sh start $NAME starts Claude again" ;;
       esac
       if [ -n "$END" ] && [ "$(date +%s)" -ge "$END" ]; then
         echo "STOP  $NAME: still $ROW_STATE after $TIMEOUT s (--timeout)" >&2; exit 2
@@ -799,6 +809,7 @@ case "$CMD" in
 
   tell)
     [ -n "$NOTE" ] || die "$TELL_USAGE"
+    [ ! -e "$NOTE" ] || [ -r "$NOTE" ] || die "cannot read the note at $NOTE"
     [ -s "$NOTE" ] || die "no note at $NOTE (an empty file is none)"
     agent_route || die "box $BOX_NAME has no way to its agents' terminals (box.$BOX_NAME.orca, or box.$BOX_NAME.launch = box, in $DEVBOX_REGISTRY); nothing was changed"
     [ "$AGENT_VIA" = box ] || [ -x "$ORCA" ] || die "no orca CLI at $ORCA, which reaches box $BOX_NAME's terminals; nothing was changed"

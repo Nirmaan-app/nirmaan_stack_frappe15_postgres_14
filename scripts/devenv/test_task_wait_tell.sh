@@ -130,6 +130,28 @@ wait_for s1 --timeout 5
 rc_is 0 "a stalled agent with a final report ends wait with exit 0"
 same "$OUT" "DONE: written an hour ago, then the agent sat idle." "and wait prints its Status"
 
+# A final report whose Definition of Done check fails (a stale proof, say) still ends wait once the agent is no longer
+# working: stalled, or gone. It exits 0 with the Status and WARNs that the check fails (code review of #1807).
+task s2; alive s2; quiet s2; dod s2 1; report s2 "DONE: the agent wrote this, then stalled before its last test run."
+wait_for s2 --timeout 5
+rc_is 0 "a stalled agent with a final report but a failing Definition of Done ends wait with exit 0"
+same "$OUT" "DONE: the agent wrote this, then stalled before its last test run." "and wait prints its Status"
+has "WARN  s2: its Definition of Done check fails in its env" "and warns that the check fails"
+task g1; dod g1 1; report g1 "BLOCKED: the owner must choose the backup."
+wait_for g1 --timeout 5
+rc_is 0 "a gone agent with a final report ends wait with exit 0, not as crashed"
+task g2; alive g2; dod g2 1; report g2 "DONE: still running its tests."
+wait_for g2 --timeout 2
+rc_is 2 "a working agent with a final report but a failing check is still waited for"
+task h1; alive h1; report h1 "DONE (tests in-progress)."
+wait_for h1 --timeout 2
+rc_is 2 "a report saying in-progress, hyphenated, is not final"
+run /bin/bash "$L/scripts/devenv/task.sh" watch
+case "$OUT" in *$'\n'p1*working*) check 0 "watch shows a provisional DONE report's agent as working, not finished" ;;
+  *) check 1 "watch shows a provisional DONE report's agent as working, not finished" ;; esac
+case "$OUT" in *$'\n'b0*working*) check 0 "watch shows a BLOCKED report with no reason as not finished" ;;
+  *) check 1 "watch shows a BLOCKED report with no reason as not finished" ;; esac
+
 # ---- wait: a crashed agent (none in its env) with no final report
 task c1; report c1 "DONE (provisional): tests next."
 wait_for c1 --timeout 5
@@ -239,6 +261,10 @@ r=0; [ ! -e "$CH/claude-artifacts/dod/box-t2/BRIEF.md" ] || r=1; check $r "no br
 tell t1 "$T/missing.md"
 rc_is 1 "tell with a note file that does not exist STOPs"
 has "STOP  no note at $T/missing.md" "it names the missing note"
+printf 'secret\n' > "$T/unreadable.md"; chmod 000 "$T/unreadable.md"
+tell t1 "$T/unreadable.md"
+rc_is 1 "tell with a note it cannot read STOPs"
+has "STOP  cannot read the note at $T/unreadable.md" "it says it cannot read the note"
 : > "$T/empty.md"; tell t1 "$T/empty.md"
 rc_is 1 "tell with an empty note STOPs"
 has "STOP  no note at $T/empty.md (an empty file is none)" "it calls an empty note none"
