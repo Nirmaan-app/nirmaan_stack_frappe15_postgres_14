@@ -35,6 +35,17 @@ class TestExpectedPatchLog(unittest.TestCase):
         text = "[pre_model_sync]\n[post_model_sync]\nfinally:myapp.patches.last\n"
         self.assertEqual(expected_patch_log(text), ["myapp.patches.last"])
 
+    def test_a_finally_patch_loses_every_finally_tag_as_frappe_strips_them_all(self):
+        text = "[pre_model_sync]\n[post_model_sync]\nfinally:execute:print('finally: done')\n"
+        self.assertEqual(expected_patch_log(text), ["execute:print(' done')"])
+
+    def test_only_the_two_sections_frappe_runs_are_read(self):
+        text = "[pre_model_sync]\napp.a\n[post_model_sync]\napp.b\n[notes]\napp.never_run\n"
+        self.assertEqual(expected_patch_log(text), ["app.a", "app.b"])
+
+    def test_old_form_strips_the_whole_file_before_testing_for_a_hash(self):
+        self.assertEqual(expected_patch_log("\n  # first\napp.a\n"), ["app.a"])
+
     def test_old_form_skips_only_lines_that_start_with_a_hash(self):
         # frappe.get_file_items tests "#" before stripping: an indented "#x" is a patch there, so it is here.
         text = "myapp.patches.a\n# comment\n\n  #myapp.patches.indented\n"

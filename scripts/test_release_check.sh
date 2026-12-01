@@ -3,8 +3,9 @@
 #
 #   bash scripts/test_release_check.sh [task]     (default: the env of the worktree this file sits in)
 #
-# The env must be migrated (devenv.sh test or run migrate does it). Reads only; the one thing it writes is its own
-# fixture folder under benches/<task>/tmp/, removed on exit.
+# The env must be migrated (devenv.sh test or run migrate does it). Reads the DB only. It writes its fixture folder
+# under benches/<task>/tmp/, removed on exit; the runner also leaves its copy of release_check.py there, as every
+# `devenv.sh script` run does with the file it runs.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 APP="$(cd "$HERE/.." && pwd)"
@@ -60,6 +61,11 @@ else pass "no-column field types, Single doctypes and present columns are not li
 OUT="$(bash "$HERE/release_check.sh" false 2>&1)"; CODE=$?
 [ "$CODE" = 2 ] && [ "$(tail -n 1 <<<"$OUT")" = FAIL ] && pass "a failing runner exits 2 with FAIL" \
   || { fail "failing runner: exit $CODE"; echo "$OUT"; }
+OUT="$(bash "$HERE/release_check.sh" --root 2>&1)"; CODE=$?
+[ "$CODE" = 2 ] && pass "--root with no folder exits 2" || { fail "--root with no folder: exit $CODE"; echo "$OUT"; }
+OUT="$(bash "$HERE/release_check.sh" 2>&1)"; CODE=$?
+[ "$CODE" = 2 ] && grep -q '^Exit: 0 PASS' <<<"$OUT" && pass "no runner prints the whole usage and exits 2" \
+  || { fail "no runner: exit $CODE"; echo "$OUT"; }
 
 # 4. The checker reads the app's patches.txt exactly as Frappe's migrate does.
 cat >"$FIX/same_as_frappe.py" <<'EOF'
@@ -72,9 +78,14 @@ with open(frappe.get_app_path("nirmaan_stack", "patches.txt"), encoding="utf-8")
     ours = expected_patch_log(fh.read())
 theirs = [p.replace("finally:", "") for p in get_patches_from_app("nirmaan_stack")]
 print(f"SAME {len(ours)}" if ours == theirs else f"DIFFERENT ours={len(ours)} frappe={len(theirs)}")
+from frappe.model import no_value_fields
+import test_release_check
+print("NO_VALUE SAME" if set(no_value_fields) == test_release_check.NO_VALUE else f"NO_VALUE DIFFERENT {sorted(no_value_fields)}")
 EOF
 OUT="$("$DEVENV" script "$TASK" "$FIX/same_as_frappe.py" 2>&1)"
 grep -qE '^SAME [1-9]' <<<"$OUT" && pass "patches.txt parsed as Frappe parses it ($(grep -oE '^SAME [0-9]+' <<<"$OUT" | cut -d' ' -f2) entries)" \
   || { fail "patches.txt parse differs from Frappe's:"; echo "$OUT"; }
+grep -qx 'NO_VALUE SAME' <<<"$OUT" && pass "the unit tests' no-column field types are Frappe's no_value_fields" \
+  || { fail "the unit tests' NO_VALUE differs from Frappe's:"; echo "$OUT"; }
 
 echo; [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

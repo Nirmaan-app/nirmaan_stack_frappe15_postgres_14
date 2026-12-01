@@ -23,18 +23,20 @@ def expected_patch_log(patches_text):
     """The `tabPatch Log.patch` string each patches.txt entry leaves once it has run, in file order.
 
     The rules are Frappe's own (frappe/modules/patch_handler.py): the INI form is read with configparser, which drops
-    whole-line comments (`#`, `;`) and strips the line but keeps an inline `#v2` suffix, and a `finally:` patch is
-    logged without that prefix. A file with no section header is the old form, one patch per non-comment line.
+    whole-line comments (`#`, `;`) and strips the line but keeps an inline `#v2` suffix, and only its
+    `[pre_model_sync]` and `[post_model_sync]` sections run. A `finally:` patch is logged with every `finally:` removed.
+    A file with no section header is the old form (frappe.get_file_items): the file is stripped, then each line that
+    does not start with `#` (tested before the line is stripped) is a patch.
     """
     parser = configparser.ConfigParser(allow_no_value=True, delimiters="\n")
     parser.optionxform = str
     try:
         parser.read_string(patches_text)
-        entries = [p for section in parser.sections() for p in parser[section]]
+        entries = [p for s in ("pre_model_sync", "post_model_sync") if parser.has_section(s) for p in parser[s]]
     except configparser.MissingSectionHeaderError:
-        # frappe.get_file_items: the "#" test runs on the unstripped line
-        entries = [p.strip() for p in patches_text.splitlines() if p.strip() and not p.startswith("#")]
-    return [p.replace("finally:", "", 1) if p.startswith("finally:") else p for p in entries]
+        lines = patches_text.strip().splitlines()
+        entries = [p.strip() for p in lines if p.strip() and not p.startswith("#")]
+    return [p.replace("finally:", "") if p.startswith("finally:") else p for p in entries]
 
 
 def expected_columns(doctype, no_value_fieldtypes):

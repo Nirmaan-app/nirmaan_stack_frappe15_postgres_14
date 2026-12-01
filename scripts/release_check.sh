@@ -5,19 +5,23 @@
 #
 # It lists every nirmaan_stack patches.txt entry with no `tabPatch Log` row that Frappe counts as run, and every
 # data field of a doctype JSON with no column in its table (fields of Frappe's no-column types, `no_value_fields`,
-# and Single doctypes aside). The code read is the one where the site runs: the app folder there, or --root <dir>
-# (a folder holding patches.txt and <module>/doctype/<name>/<name>.json, as the app folder does).
+# and Single doctypes aside). Fields added only as Custom Fields are not checked: the app ships none. The code read
+# is the one where the site runs: the app folder there, or --root <dir> (a folder holding patches.txt and
+# <module>/doctype/<name>/<name>.json, as the app folder does; a relative path is read from the runner's folder).
 #
-# <runner> is a command that runs a Python file with the site connected, given the file's path as its first
-# argument and the file's own arguments after it. On a dev box, this env:
+# <runner> is a command that runs a Python file with the site connected (frappe.init and frappe.connect done), given
+# the file's path on this machine as its first argument and the file's own arguments after it; it must get the file
+# to the site itself if the site runs elsewhere. On a dev box, the env of a task:
 #   scripts/release_check.sh scripts/devenv/devenv.sh script <task>
 #
-# Exit: 0 PASS, 1 FAIL (gaps listed), 2 the check did not run (the runner failed or printed no verdict).
+# Exit: 0 PASS, 1 FAIL (gaps listed), 2 the check did not run (a usage error, or the runner failed or printed no
+# verdict as its last line).
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
+usage() { sed -n '2,/^[^#]/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2; }
 ARGS=()
-if [ "${1:-}" = --root ]; then ARGS=(--root "${2:?--root needs a folder}"); shift 2; fi
-[ $# -gt 0 ] || { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+if [ "${1:-}" = --root ]; then [ $# -ge 2 ] || usage; ARGS=(--root "$2"); shift 2; fi
+[ $# -gt 0 ] || usage
 
 OUT="$("$@" "$HERE/release_check.py" "${ARGS[@]+"${ARGS[@]}"}" 2>&1)"; CODE=$?
 printf '%s\n' "$OUT"
