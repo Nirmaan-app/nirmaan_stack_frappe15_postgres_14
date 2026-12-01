@@ -52397,3 +52397,85 @@ counts: the report `BoQ main lane\VAV-FIX\2026-11-25_VAV-FIX_Report.md`.
   label (VRF page scanned too), a refused box's defaults (00140 r263), no "as written (BoQ)" on the helper's cabling, VRF / Ducting orange
   lines kept, Electrical Conduit 59.5 / 20; C9 counts unchanged, no AI call; dev_isolate --verify PASS after --yes. Screenshots: BoQ main
   lane\VAV-FIX\cert_screenshots.
+
+## Slice BCS-2 (dev2) - Electrical cost rules, HVAC v81 loaded, Electrical v73 - 2026-11-22 / 23
+
+The 18 cost rules of the BCS plan for Electrical, built in the rate file (owner 21 Nov 16:09 / 22 Nov 15:16). dev2 lane: main taken in
+by fast-forward to c2bf7d076; HVAC v81 loaded; Electrical v73 minted and loaded. As built (commits, figures and counts: the report
+`BCS lane\BCS-2\2026-11-22_BCS-2_Report.md`):
+- K1 009b679d8 - Electrical v73, the mint with the agreement guard, bcsCost.ts, the config keys `bcs_default_margin` / `summary_inputs`,
+  the Rate Master's "BoQ summary" used-by and impact shape, tests, pins. K1b 8688e6af3 - the mint's `verify` comparison (written and
+  never run before the load). K2 - docs (this entry; boq-rate-master.md "BCS cost rules (Electrical v73)").
+- Replay: 33,346 rows byte-equal to the pre-slice baseline (0 price moves). Costs: exactly the designed kinds, counts as designed; BCS-R1
+  class D 387 -> 0 and class E 772 -> 0 over 12,847 priced rows.
+- The cert on localhost:8180: C1 (by the load batch; the page shows no version number), C2 - C6, C10 as seen; C7 / C8 part by part plus
+  the calculator run on the live sheets; C9 on the Derivation tabs and the sheet formula lines (owner answer 9, "a"). CARRIED to slice
+  3's cert: C7 and C8.
+- Edit 5 was built for two of the three cost calculations: point wiring needs no refusal sentence (owner answer 7, "a").
+- NEXT SLICES (owner, 2026-11-23): BCS is also to show in the CALCULATOR, and the calculator's BCS must equal the helper's BCS for the
+  same attribute inputs, the constraint BoQ values have today. Not built here.
+
+## Slice BCS-2b (dev2) - the Electrical supply cost GENERATED from the price (Electrical v74), main taken in - 2026-11-24
+- Owner R1 / R2 / R3 ("1b", 2026-11-24 00:36): one calculation, generated at mint. Main fc03a3e1d taken in by merge 0515783c0 (three
+  conflicts, each both sides adding lines; both kept, main's first); HVAC v82 loaded on dev2.
+- services/boq_rate_master/bcs_derive.py: the general rule (supply markups named by bcs_default_margin left out) and the exceptions
+  table (wastage, drop_roundup, roundup_digits, drop_stage_round, ratio, cost_markup). Electrical v74 (sha256 a8d88a1a...) = v73 with
+  the 13 supply cost pipelines generated under their ids; prices, items, Pricing Inputs, examples byte-equal. Commits: cb9f3fada
+  (test_42 reads the committed example prices, owner answer 1 "b fix it"), 4dd36724c (K1: generator, v74, mint with the EXACT guard,
+  test_bcs_derive incl. the drift test, test_electrical_v74_bcs, moved checks per owner answers 2 "a" and 3 "1a").
+- Proof: exact guard 14,528 cases 0 differ; v74 loaded on dev2 (rmbulk-8345f1280b38), verify EQUAL; replay 33,346 rows byte-equal
+  to the baseline after main (sha 06907130); costs bit for bit on 12,847 rows / 1,633 cases / 30 examples; negative control 5,419 rows.
+- Visible change: only the wording of the Electrical supply cost lines in Rate Master (the FORMULA row); no figure anywhere.
+- Slice 3 builds on v74: run the stored `<x>_bcs` as today; a new exception is an entry in bcs_derive.PAIRS, never a hand step.
+
+## Slice BCS-3 (dev2) - the helper panel and the calculator show the BoQ and BCS sections, the conduit and pop-up box lines, the server role check - 2026-11-24
+- Owner R1 ("1 ok": slice 3 split into BCS-3 and BCS-3S), R2 "1a" (Admin and Estimates see cost), R3 / R5 / R6 (both sections in every
+  panel, green and blue at equal weight, the clicked column open, the other folded), R4 (the conduit and the pop-up box as their own
+  lines). Answers 1 "1a, 2a" (PMO / Procurement Lead lose the BCS block on screen; hooks.py gets two entries), 2 "b" (HVAC Cables, an
+  alias of Electrical wiring, stays unchanged but for the tag), 3 "a" (cert rows), 4 "a" (the dummy no-cost user).
+- Main 01c16f0e8 (VAV-2c2, HVAC v83) taken in by merge 5ed64ed96 (two doc conflicts, both sides adding lines); HVAC v83 loaded on dev2.
+- K1 62aafa975: rate-helper/PriceSection.tsx (the one section piece), rate-helper/bcsSide.ts (the cost side: the paired cost pipeline
+  read from the rate file, run through the same interpreter; the split lines read from the step trace), the panel's `target` /
+  `showCost`, the calculator's BCS section, the grid's BCS box opener + `applyBcsRate` + "On the BoQ summary", boqAccess.canSeeBcsCost.
+  K1b de4121d7a: the pop-up box line leads the cost block too (found in the cert). K2 5d7055af1: the role check on set_bcs_enabled /
+  confirm_bcs_columns / get_sheet_bcs_rates / save_row_bcs_rates (the pricing-access set), the two hooks.py entries for BoQ Row BCS
+  Rate, the rate-master data services' cost content withheld on the HTTP call only, the pages' gates.
+- Proof: replay 33,346 rows, 0 price moves (443 Electrical rows gain only the ruled lines); the screen cost = BCS-2b's cost harness on
+  12,847 rows / 1,633 cases / 30 examples and the four named rows; 1,197 split-line checks add up; switch-offs 9 of 9 red.
+- Open: the installation box's "On the BoQ summary" is cut to "On the Bo..." by the 80 px box (cert C8, Question 5); HVAC Cables gets
+  the lines and the cost side when HVAC gets its BCS; the panel's scope line still reads "Supply rate" when the BCS box opened it.
+- BCS-3S builds on this: Suggest switching BCS on and its run; the cost side is already in every Electrical suggestion (`bcs`).
+
+## Slice BCS-W (dev2) - the Electrical wording: plain words on the FORMULA row, BoQ / BCS sections, live Pricing Input remarks, BCS figures in whole rupees on screen (Electrical v75) - 2026-11-24 / 25
+- Owner R1 / R2 (2026-11-24 13:09 - 13:12), R4 (mockup approved 23:33), R5 ("1a": BCS on screen whole rupees rounded up, exact when
+  written), R6 ("ok": the installation line once); Question 1 answers 1a (remark templates), 2a (an Electrical label list beside
+  main's), 3a (the D26 quote dropped), 4a (the never-asked words, Electrical only); Question 2 answers 1a (three bcs3Panel display
+  pins moved), 2a.
+- Commits: K1 8a6469b0c (v75, the mint, bcs_derive wording, the Electrical label list, tests, the test_rate_master pin + normaliser),
+  K2 d5222ffac (the screens and their tests), K3 this docs commit; --no-verify for rule S1 only (owner Question 3 "a").
+- Main 01c16f0e8 already in (nothing to merge). Electrical v75 = v74 + texts only (123), minted by mint_electrical_v75_bcsw.py from
+  electrical_v75_bcsw_edits.json, exact guard 14,528 / 0, loaded on dev2 (live == file).
+- Screens: rateMasterFormulaSections.ts (the FORMULA cell's sections over the unchanged columnNote), pricingInputRemarks.ts +
+  PricingInputRemarkCell.tsx (remarks worked out from the row's current values), bcsSide bcsFigureText / bcsExactText / bcsLine and
+  the panel's draw-time mapping (the helper's output unchanged: replay byte-equal), the scope line "BCS supply cost", the
+  installation line once, neverAskedDisplay; itemListRuleOrder.ts Electrical "why" texts without answer codes or ruling letters.
+- Proof: replay 33,346 rows byte-equal; cost harness equal on all four populations; T1: labels 11 -> 0, fixed rupee examples 33 -> 0,
+  input factors 5 -> 0, cost-line repeats 2 -> 0; one stale figure named (the lug remark's Rs 60.19, today Rs 66.64); 9 switch-offs red.
+- Cert C1 - C11 PASS on dev2 :8180 (2026-11-25 10:12 - 10:28): row 73 BCS 2,010 on screen / 2,009.60 in the box; row 124 Use writes
+  6,664.6, then 2,927 restored; calculator W4a BCS supply 6,091; HVAC Rate Master and helper unchanged.
+- Open: the downloaded rate file keeps the old gland band text in its formula row and the remark templates as stored.
+
+## Slice BCS-W2 (dev2) - screen tidy-up: main taken in, Rate Master's column-header tags off the screen, thousands separators on BoQ figures - 2026-11-25
+- Owner R1 (13:08 / 13:14: the tags "fix now ... or remove it if not rquired"), R2 (13:08 "2. yes": BoQ figures get separators);
+  Question 1 answer (16:16 "ok for both"): 1 (a) remove all five grey words on screen, 2 (a) the download keeps its words.
+- Commits: M 73aa6a07e (main at exactly 45546905b: VAV-2c3 + VAV-FIX, HVAC v84 - v88; two docs-only both-added conflicts, main first,
+  proved), K1 0c464de7f (separators), K2 2f54a3d32 (tags), K3 this docs commit; --no-verify for rule S1 only (320 at HEAD).
+- Data: HVAC v88 loaded on dev2 after a proved backup (live == file); no migrate (main asked none).
+- Screens: bcsSide boqFigureText / boqLine drawn by RateHelperPanel (figures row, headline, folded BoQ line, working lines, item
+  lists); RateMasterDataViewer no longer derives or draws the rate-column word. Moved checks A1 - A5 (bcswPanel, vav2c1ScopeBox -
+  a main-lane test -, a pricingSheetHelper source pin) and B1 - B2 (rateMasterDataViewer source pins), released by chat-Claude.
+- Proof: replay 33,346 rows byte-equal B0 = B1 = after (f3dc92ca); tag list 22 -> 0 as answered; 3 switch-offs red; tsc 0 new;
+  vitest related 6,589 / 6,590 + rmAccess1 (known timeout) 12 / 12 alone.
+- Cert C1 - C7 PASS on dev2 :8180 (2026-11-25 17:16 - 17:23): pop-up and wiring headers without the words, HVAC ADP unchanged; row 73
+  2,925 / 1,030 with the box at 2925; calculator 7,909 / 729 / 8,638 / 3,030 with BCS 6,091; HVAC row 94 172 / 34 / 206.
+- Open: the download keeps "[BCS price]" etc. in its header cells (owner 2a) - a later slice if the file's words should change.

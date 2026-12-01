@@ -44,6 +44,7 @@ from collections import OrderedDict
 import frappe
 
 from nirmaan_stack.services.boq_category import persist
+from nirmaan_stack.services.boq_rate_master import catalogue_labels
 from nirmaan_stack.services.boq_category.ai_voter import _extract_json_array
 from nirmaan_stack.services.boq_category.context_builder import build_sheet_context
 
@@ -348,6 +349,23 @@ def _capture_common(capture_ctx, rows_batch, kind):
     }
 
 
+def _store_observe(capture_ctx, rows_batch, kind, **fields):
+    """SRS-1 (the Suggest run store): OBSERVATION ONLY. When the runner was handed a `store_cb`, it puts a list under
+    `capture_ctx["store_obs"]`; each capture point of `_extract_batch` then also appends what that call sent and got
+    back (the same objects the capture line is written from), for the store to split per row. Absent the list (every
+    caller but the Suggest worker) this does nothing. It never raises and never feeds back into the batch's result;
+    the capture line itself is unchanged (`_capture_common` reads only `boq` / `reask` from the context)."""
+    try:
+        obs = (capture_ctx or {}).get("store_obs")
+        if obs is None:
+            return
+        first = rows_batch[0] if rows_batch else {}
+        obs.append(dict(fields, kind=kind, reask=bool(capture_ctx.get("reask")),
+                        category_id=first.get("category_id"), discipline=first.get("discipline")))
+    except Exception:  # noqa: BLE001 -- an observation can never break the thing it observes
+        pass
+
+
 def _capture_run_header(boq, sheet_name, committed_version, model, row_count, categories,
                         ai_enabled):
     """THE ANTI-SILENCE DEVICE. Written once per run, UNCONDITIONALLY -- including for a run that
@@ -525,7 +543,11 @@ def _load_active_configs(disciplines=None):
     for r in rows:
         cfg = r["config"] if isinstance(r["config"], dict) else json.loads(r["config"] or "{}")
         out[(r["discipline"], r["category_id"])] = cfg
-    return out
+    # CAT-1 (owner 2026-11-24 19:35 / 2026-11-26 00:06): THE REQUEST READ POINT -- every catalogue choice list rebuilt from the
+    # live catalogue (stamp checked on every call, rebuilt first when stale) and the wording placeholders filled, through the ONE
+    # merge `catalogue_lists.serve_configs`. Every Suggest request, `_group_context` and the mints' request proofs read here.
+    from nirmaan_stack.services.boq_rate_master import catalogue_lists
+    return catalogue_lists.serve_configs(out, fresh=True)
 
 
 def load_configs_with_alias_targets(disciplines=None):
@@ -661,6 +683,11 @@ def _row_attributes(row):
     return project_item_columns(a, row)
 
 
+# CAT-1 (CAT-D1 E10 caveat 1): the order of the two live catalogue reads below. It is frappe.get_all's default made explicit plus a
+# tie-break -- NOT a sort: a content order would change 46 of 48 lists' request text (a deliberate, paid change for later).
+CATALOGUE_READ_ORDER = "modified desc, name asc"
+
+
 def catalog_values(discipline, cfg):
     """The identity attribute's CATALOG: the distinct identity-attr values across this category's
     active master items (kinds from the config). Empty when the config declares no identity
@@ -675,6 +702,9 @@ def catalog_values(discipline, cfg):
         _MASTER_ITEM,
         filters={"discipline": discipline, "kind": ["in", kinds], "active": 1},
         fields=_item_read_fields("attributes"),
+        # CAT-1 (CAT-D1 E10 caveat 1): today's order PINNED -- frappe's default `modified desc` (48 / 48 live lists, 0 ties),
+        # with `name` as the tie-break, so the request text stays byte-identical and is deterministic
+        order_by=CATALOGUE_READ_ORDER,
     )
     out = []
     seen = set()
@@ -707,6 +737,7 @@ def values_from_catalog(discipline, spec):
         _MASTER_ITEM,
         filters={"discipline": discipline, "kind": kind, "active": 1},
         fields=_item_read_fields("attributes"),
+        order_by=CATALOGUE_READ_ORDER,   # CAT-1: pinned, as catalog_values
     )
     out, seen = [], set()
     for r in rows:
@@ -2621,15 +2652,25 @@ def spn_family_tokens():
 
 def pole_plus_neutral_families():
     """The two poles-plus-neutral families the ladder walks, TPN FIRST (today's behaviour, kept
-    byte-identical) then SPN. Each names the pole the model STATES for the family (TP / SP), the
-    pole the ladder COUNTS the neutral into (FP / DP), and the literal `pole` value rung 1 looks
-    for on a catalogue row (TPN / SPN)."""
+    byte-identical) then SPN. Each names, as a `poles` LABEL VALUE (CAT-3, owner 2026-11-26 00:53: catalogue values in
+    code rules move to generated labels), the pole the model STATES for the family (3 / 1), the pole the ladder COUNTS
+    the neutral into (4 / 2), and the pole rung 1 looks for on a catalogue row (3+N / 1+N, dormant: no SKU carries it
+    yet). A row's pole is read through `_pole_label` -- `catalogue_labels`' rule over the row's own `pole` value -- so a
+    new pole spelling is recognised by the rule, never by a word typed here. `family` and `tokens` are BoQ wording and
+    stay (QR-C-1)."""
+    lv = catalogue_labels.lv
     return [
         {"family": "TPN", "tokens": four_pole_tokens(),
-         "stated_pole": "TP", "counted_pole": "FP", "named_pole": "TPN"},
+         "stated_pole": lv("poles", "3"), "counted_pole": lv("poles", "4"), "named_pole": lv("poles", "3+N")},
         {"family": "SPN", "tokens": spn_family_tokens(),
-         "stated_pole": "SP", "counted_pole": "DP", "named_pole": "SPN"},
+         "stated_pole": lv("poles", "1"), "counted_pole": lv("poles", "2"), "named_pole": lv("poles", "1+N")},
     ]
+
+
+def _pole_label(attrs):
+    """CAT-3: the `poles` label of one catalogue row's attributes (None when the row has no pole or the rule cannot read
+    it -- such a row is never a ladder candidate, exactly as an unknown spelling never matched a typed pole)."""
+    return catalogue_labels.label_of_value("poles", (attrs or {}).get("pole"))
 
 
 def four_pole_tokens():
@@ -2784,7 +2825,7 @@ def _rung1_rows(attrs, fam, pole_catalog):
     """RUNG 1 candidates: rows whose STRUCTURED `pole` is literally the family's named pole
     (SPN / TPN) at the same device, EXACT amp and same curve. Never the item NAME."""
     return [name for name, a in _same_device_and_curve(attrs, pole_catalog)
-            if a.get("pole") == fam["named_pole"] and a.get("amp_a") == attrs.get("amp_a")]
+            if _pole_label(a) == fam["named_pole"] and a.get("amp_a") == attrs.get("amp_a")]
 
 
 def _ladder_target(attrs, fam, pole_catalog):
@@ -2811,7 +2852,7 @@ def _ladder_target(attrs, fam, pole_catalog):
     if len(rung1) > 1:
         return "__ambiguous__", {"reason": "ambiguous_named_pole", "candidates": len(rung1), "rung": 1}
     above = [(a.get("amp_a"), name) for name, a in same
-             if a.get("pole") == fam["counted_pole"] and a.get("amp_a") >= amp]
+             if _pole_label(a) == fam["counted_pole"] and a.get("amp_a") >= amp]
     if not above:
         return None, {"reason": "no_rating_at_or_above", "rung": 3}
     best = min(x for x, _n in above)
@@ -2878,9 +2919,9 @@ def apply_pole_plus_neutral_ladder(row_out, row, pole_catalog, tokens=None):
             # pick, and today's code emits nothing for them; entering rung 2 there would find the
             # three mA variants ambiguous and stamp a marker on rows that never had one. From the
             # NAMED pole (a rung-1 row already picked) never: that is the idempotent case.
-            if pole == fam["stated_pole"]:
+            if _pole_label(attrs) == fam["stated_pole"]:
                 pass
-            elif pole == fam["counted_pole"]:
+            elif _pole_label(attrs) == fam["counted_pole"]:
                 if not _rung1_rows(attrs, fam, pole_catalog):
                     continue
             else:
@@ -2918,7 +2959,7 @@ def apply_pole_plus_neutral_ladder(row_out, row, pole_catalog, tokens=None):
         for _aid in row_out:
             _v = (row_out.get(_aid) or {}).get("value")
             _a = pole_catalog.get(_v) if isinstance(_v, str) else None
-            if _a and _a.get("pole") in family_poles and _a.get("device")                     and _a.get("amp_a") in named.get(str(_a.get("device")).upper(), set()):
+            if _a and _pole_label(_a) in family_poles and _a.get("device")                     and _a.get("amp_a") in named.get(str(_a.get("device")).upper(), set()):
                 named_hit = True
                 break
         if named_hit:
@@ -3107,6 +3148,8 @@ def _extract_batch(client, model, prompt_text, attr_defs, rows_batch, synonyms=N
                     stop_reason="max_tokens", usage=_usage_of(resp),
                     max_tokens=_AI_MAX_TOKENS, batch_size=len(rows_batch),
                 ))
+                _store_observe(capture_ctx, rows_batch, "ceiling_cut", model=model, attempt=attempt, content=content,
+                               payload_items=payload_items, stop_reason="max_tokens", usage=_usage_of(resp))
                 raise ReplyCeilingExceeded(len(rows_batch), _AI_MAX_TOKENS)
             text = "".join(getattr(b, "text", "") for b in resp.content)
             out = {}
@@ -3464,6 +3507,9 @@ def _extract_batch(client, model, prompt_text, attr_defs, rows_batch, synonyms=N
                 declared_attributes=sorted(defs_by_id),
                 mapping=cap_map, drops=drops,
             ))
+            _store_observe(capture_ctx, rows_batch, "batch", model=model, attempt=attempt, content=content, text=text,
+                           stop_reason=getattr(resp, "stop_reason", None), usage=_usage_of(resp),
+                           payload_items=payload_items, mapping=cap_map, drops=drops)
             return out
         except ReplyCeilingExceeded:
             # SR-2: NOT retried on purpose. The cut is deterministic for this batch -- an identical
@@ -3484,6 +3530,8 @@ def _extract_batch(client, model, prompt_text, attr_defs, rows_batch, synonyms=N
                 response_text=text, error=repr(exc),
                 transient=bool(_is_transient(exc)),
             ))
+            _store_observe(capture_ctx, rows_batch, "attempt_failed", model=model, attempt=attempt, content=content,
+                           text=text, payload_items=payload_items, error=repr(exc))
             # SR-1: classify BEFORE retrying. A TERMINAL error (usage limit / auth / invalid
             # request) will not clear in six seconds, so retrying it burns two guaranteed-failed
             # calls and delays the partial save. Fail fast and let the caller keep what it has.
@@ -3562,14 +3610,18 @@ def _extract_with_ceiling_split(call_batch, batch, depth=0):
 
 
 # ── regex corroborator (display-only) ──────────────────────────────────────────────
+# CAT-3 (owner 2026-11-26 00:53): the BoQ words stay here; what each recognises is a LABEL (`catalogue_labels`), and the
+# AI's value is compared through the same rule (`_corroborate`), so no catalogue spelling is typed in this reader.
 _MATERIAL_RE = [
-    (re.compile(r"\b(COPPER|CU)\b", re.I), "COPPER"),
-    (re.compile(r"\b(ALUMINI?UM|AL)\b", re.I), "ALUMINIUM"),
+    (re.compile(r"\b(COPPER|CU)\b", re.I), catalogue_labels.lv("conductor", "cu")),
+    (re.compile(r"\b(ALUMINI?UM|AL)\b", re.I), catalogue_labels.lv("conductor", "al")),
 ]
 _INSULATION_RE = [
-    (re.compile(r"\bUN[\s-]?ARMOU?RED\b", re.I), "UNARMOURED"),
-    (re.compile(r"\bARMOU?RED\b", re.I), "ARMOURED"),
+    (re.compile(r"\bUN[\s-]?ARMOU?RED\b", re.I), catalogue_labels.lv("armour", "unarmoured")),
+    (re.compile(r"\bARMOU?RED\b", re.I), catalogue_labels.lv("armour", "armoured")),
 ]
+# the label each regex attribute is read as (the attribute ids are the wiring config's own, unchanged)
+_CORROBORATED_LABEL = {"material": "conductor", "insulation": "armour"}
 # "3C x 2.5", "3Cx2.5", "3 core 2.5 sqmm", "2 core 4 sq mm", "4c x 16 sqmm"
 _CORE_SIZE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(?:c|core|cores)\b\s*(?:x|X|\*)?\s*(\d+(?:\.\d+)?)?\s*(?:sq\.?\s*mm|sqmm|mm)?",
@@ -3616,8 +3668,13 @@ def _corroborate(row, row_attrs):
     regex = _regex_attributes(text)
     for aid, cell in row_attrs.items():
         rx_val = regex.get(aid)
+        ai_val = cell.get("value")
+        lab = _CORROBORATED_LABEL.get(aid)
+        if lab is not None and ai_val is not None:
+            # CAT-3: the text's word is a label; the AI's catalogue value agrees when the rule gives it that label
+            ai_val = catalogue_labels.label_of_value(lab, str(ai_val))
         cell["corroborated"] = bool(
-            rx_val is not None and cell.get("value") is not None and str(rx_val) == str(cell["value"])
+            rx_val is not None and ai_val is not None and str(rx_val) == str(ai_val)
         )
     return row_attrs
 
@@ -3695,7 +3752,7 @@ def _group_context_body(cfg, catalog, disc, is_composite):
     }
 
 def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb=None, skip_rows=None,
-                   only_rows=None):
+                   only_rows=None, store_cb=None):
     """Assemble the population and extract attributes ACROSS ALL eligible categories (EA-2). Returns
     {committed_version, ai_status, model, results} where results =
     [{excel_row, description, category_id, attributes:{id:{value, confidence, corroborated}}}].
@@ -3727,6 +3784,12 @@ def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb
         tolerates a partial ai_out), returning the additive keys `complete` / `halted` /
         `halt_reason` / `attempted_rows`. ai_status is deliberately NOT widened -- it keeps its own
         3-value vocabulary, which the doctype and the frontend both treat as a contract.
+
+    SRS-1 addition (`store_cb`, also ADDITIVE -- absent => byte-identical): the Suggest run store's callback
+    (`services/boq_suggest_store/store.SuggestPass.on_batch`), called right after `checkpoint_cb` for every
+    completed sub-batch with (what the call(s) sent and got back, observed by `_store_observe`; the sub-batch's
+    result rows, built exactly as the checkpoint's; the sub-batch's own attempted rows). The callback owns its
+    writes and its failures; this function still performs no frappe.db write.
     """
     from nirmaan_stack.api.boq.wizard.ai_settings import (
         get_boq_ai_api_key,
@@ -3859,13 +3922,15 @@ def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb
             gc = group_ctx[(disc, cat)]
             for b in range(0, len(grp_rows), _BATCH):
                 batch = grp_rows[b : b + _BATCH]
+                _store_obs = []   # SRS-1: what this batch's calls sent / got back, for `store_cb` only
 
                 def _call(rows_, _gc=gc, _reask=False):
                     # `boq` is NOT on the row dict -- it lives only in this enclosing scope, so the
                     # capture's join key is threaded in from here.
                     return _extract_batch(client, model, _gc["prompt"], _gc["defs"], rows_, _gc["synonyms"], _gc["defaults"], _gc["none_guidance"], _gc["slot_spec"], _gc["resolution_rules"], _gc["rules"], _gc["pole_catalog"], _gc["code_attrs"], _gc["absent_rules"], _gc["conductor_groups"],
                                           _gc["paired_fill"], _gc["module_count_attrs"], _gc["inch_trade"], _gc.get("items_spec"),
-                                          capture_ctx={"boq": boq, **({"reask": True} if _reask else {})})
+                                          capture_ctx={"boq": boq, **({"reask": True} if _reask else {}),
+                                                       **({"store_obs": _store_obs} if store_cb else {})})
 
                 required = required_item_attrs(gc.get("items_spec"))
 
@@ -3901,6 +3966,11 @@ def run_extraction(boq, sheet_name, client=None, progress_cb=None, checkpoint_cb
                             [_row_result(r, ai_out.get(r["excel_row"])) for r in sub_batch],
                             sorted(attempted),
                         )
+                    # SRS-1 STORE: after the checkpoint (already committed), the same rows + what was sent / got back.
+                    if store_cb:
+                        store_cb(list(_store_obs), [_row_result(r, ai_out.get(r["excel_row"])) for r in sub_batch],
+                                 [r["excel_row"] for r in sub_batch])
+                        _store_obs.clear()
     except ExtractionHalted as halt:
         # Stop cleanly and KEEP everything extracted so far. Falls through to the same assembly the
         # complete path uses -- which already tolerates a partial ai_out.

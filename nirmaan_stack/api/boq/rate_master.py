@@ -30,6 +30,85 @@ def _require_login():
         frappe.throw("Login required.", frappe.PermissionError)
 
 
+# ── BCS-3 (owner R2 "1a", P5b): the COST content of the two data services, for Admin and Estimates only ────────────────
+# Cost content, decided from the rate file's own data (no typed list of items):
+#   * every pipeline whose id names BCS (the same test the helper filters on, `pricingSheetHelper.isBcsPipelineId`);
+#   * the config keys that only cost reads -- the two BCS-2 keys of config_validation's allowlist (`bcs_default_margin`,
+#     `summary_inputs`) -- and a worked example's expectation for a cost pipeline;
+#   * a Pricing Input VALUE that only cost pipelines read (a `rate_ref` field no price pipeline of the discipline reads), and
+#     an input named only by `summary_inputs` (the BoQ summary's per-sqft installation cost). The miscellaneous `ratio` stays
+#     visible: the miscellaneous PRICE reads it.
+# WHO: `bcs.may_see_bcs_cost` -- Administrator + the pricing-access set (`api/pricing/workbook.py` PRICING_ACCESS_SET).
+# WHEN: only when THIS function is the HTTP endpoint being called. A Python caller inside the server (the match path's
+# `services/boq_rate_match/pricing_step.load_asset`, which hashes the catalogue into its asset version) always gets the full
+# content, so no stored match goes stale whoever runs the job.
+_BCS_CONFIG_KEYS = ("bcs_default_margin", "summary_inputs")
+
+
+def _is_cost_pipeline(pipeline_id) -> bool:
+    return "bcs" in str(pipeline_id).lower()
+
+
+def _withhold_cost(endpoint: str) -> bool:
+    """True when this request called `endpoint` over HTTP and the user may not see cost."""
+    req = getattr(frappe.local, "request", None)
+    path = getattr(req, "path", None) or ""
+    if "/method/" not in path or not path.rstrip("/").endswith("rate_master." + endpoint):
+        return False
+    from nirmaan_stack.api.boq.wizard.bcs import may_see_bcs_cost
+
+    return not may_see_bcs_cost()
+
+
+def _config_without_cost(config):
+    """A category config without its cost content (a copy; the stored config is untouched)."""
+    if not isinstance(config, dict):
+        return config
+    out = {k: v for k, v in config.items() if k not in _BCS_CONFIG_KEYS}
+    if isinstance(config.get("pipelines"), dict):
+        out["pipelines"] = {pid: pl for pid, pl in config["pipelines"].items() if not _is_cost_pipeline(pid)}
+    if isinstance(config.get("goldens"), list):
+        goldens = []
+        for g in config["goldens"]:
+            if isinstance(g, dict) and isinstance(g.get("expect"), dict):
+                g = {**g, "expect": {pid: v for pid, v in g["expect"].items() if not _is_cost_pipeline(pid)}}
+            goldens.append(g)
+        out["goldens"] = goldens
+    return out
+
+
+def _cost_only_inputs(discipline):
+    """((kind, item) -> {fields only cost pipelines read}, {summary-only input items}) for the discipline's live configs."""
+    price, cost, summary = set(), set(), set()
+    for row in frappe.get_all(CONFIG_DOCTYPE, filters={"discipline": discipline, "active": 1}, fields=["config"]):
+        cfg = _parse_json(row.get("config"), None) or {}
+        summary.update(str(x) for x in (cfg.get("summary_inputs") or []))
+        for pid, pl in (cfg.get("pipelines") or {}).items():
+            for step in (pl or {}).get("steps") or []:
+                ref = step.get("ref") if isinstance(step, dict) and step.get("step") == "rate_ref" else None
+                if isinstance(ref, dict):
+                    (cost if _is_cost_pipeline(pid) else price).add((ref.get("kind"), ref.get("item"), step.get("target")))
+    only = {}
+    for kind, item, field in cost - price:
+        only.setdefault((kind, item), set()).add(field)
+    return only, summary
+
+
+def _items_without_cost(discipline, rows):
+    only, summary = _cost_only_inputs(discipline)
+    out = []
+    for r in rows:
+        attrs = r.get("attributes") if isinstance(r.get("attributes"), dict) else {}
+        item = attrs.get("item")
+        if item is not None and str(item) in summary:
+            continue
+        drop = only.get((r.get("kind"), item))
+        if drop and isinstance(r.get("rates"), dict):
+            r = {**r, "rates": {k: v for k, v in r["rates"].items() if k not in drop}}
+        out.append(r)
+    return out
+
+
 def _parse_json(value, default):
     if value in (None, ""):
         return default
@@ -68,6 +147,7 @@ def get_rate_master_items(discipline=None, kind=None):
             "source_sheet",
             "source_row",
             "import_batch",
+            "item_notes",   # CAT-3 (owner 2026-11-26 00:18): read by everyone with Rate Master access; edited by Admin only
         ],
         order_by="kind asc, source_row asc",
     )
@@ -150,6 +230,9 @@ def get_rate_master_items(discipline=None, kind=None):
     for (uid, rate_key), val in computed.items():
         computed_rates.setdefault(uid, {})[rate_key] = val
 
+    if _withhold_cost("get_rate_master_items"):
+        rows = _items_without_cost(discipline, rows)   # BCS-3: a user outside Admin and Estimates gets no cost-only value
+    rows = _serve_items(rows)   # CAT-3: the LAST step on the served items (a role filter, e.g. BCS's, runs before it)
     return {
         "discipline": discipline,
         "kind": kind,
@@ -183,7 +266,54 @@ def get_rate_category_config(discipline=None, category_id=None):
 
     row = rows[0]
     row["config"] = _parse_json(row.get("config"), None)
+    stored_config = row["config"]
+    withhold = _withhold_cost("get_rate_category_config")
+    if withhold:
+        row["config"] = _config_without_cost(row["config"])   # BCS-3: no cost pipeline, no cost key, outside Admin + Estimates
+    row = _serve_category_config(row)
+    if withhold:   # BCS-M1 K-F1: CAT-3's item_values (served beside the config) carries no value of a withheld row
+        row["item_values"] = _item_values_without_cost(row.get("discipline"), stored_config, row.get("item_values"))
     return row
+
+
+def _item_values_without_cost(discipline, stored_config, item_values):
+    """BCS-M1 K-F1 (BCSM1-8 Q4 (a), enforcing R-BCS-107): CAT-3's `item_values` rebuilt WITHOUT the rows `_items_without_cost`
+    drops -- the same rule, read from `_cost_only_inputs`, no new list -- so a user outside Admin + Estimates meets no value
+    (item id, name, remark) of a withheld summary-only Pricing Input in it. The same build the store uses
+    (`catalogue_values.category_item_values` over `catalogue_lists.index_items`), on the kept rows only; `stored_config` is the
+    config BEFORE the withholding, so the grid's kinds are read exactly as the store reads them. When nothing is dropped the
+    served value is returned unchanged."""
+    from nirmaan_stack.services.boq_rate_master import catalogue_lists, catalogue_values
+
+    items, _configs = catalogue_lists._read(discipline)
+    kept = _items_without_cost(discipline, items)
+    if len(kept) == len(items) or not isinstance(stored_config, dict):
+        return item_values
+    return catalogue_values.category_item_values(stored_config, catalogue_lists.index_items(kept))
+
+
+def _serve_category_config(row):
+    """CAT-1 (owner 2026-11-24 19:35 / 2026-11-26 00:06): THE SERVED READ POINT -- the catalogue lists rebuilt from the live
+    catalogue and the wording placeholders filled, through the ONE merge (`catalogue_lists.serve_config`; stamp checked at most
+    once a minute per worker). It is the LAST step on the served object: a role-based filter (the BCS lane's cost withholding)
+    runs BEFORE this call. The panel, the Calculator, Rate Master, the rules page and the server pricing step all read here."""
+    from nirmaan_stack.services.boq_rate_master import catalogue_lists
+
+    row["config"] = catalogue_lists.serve_config(row.get("discipline"), row.get("config"), fresh=False)
+    # CAT-3 (owner 2026-11-26 00:06, R7; QR-C-P2 (a)): BESIDE the config, never inside it -- every value the category's active
+    # items carry, per attribute (brand read from the row), for the Rate Master Add-row lists. Adds no other key.
+    row["item_values"] = catalogue_lists.served_item_values(row.get("discipline"), row.get("category_id"), fresh=False)
+    return row
+
+
+def _serve_items(rows):
+    """CAT-3 (owner 2026-11-26 00:11 / 01:16, R1 / R3): THE SERVED ITEMS' LAST STEP -- each item gains `labels` and
+    `label_flags`, computed from its own kind and attributes by the ONE label rule (`catalogue_labels.attach`); nothing is
+    stored. It works on the rows it is handed and adds no other key, so a role-based filter that runs BEFORE it (the BCS
+    lane's cost withholding) needs no change and nothing it removed comes back."""
+    from nirmaan_stack.services.boq_rate_master import catalogue_labels
+
+    return catalogue_labels.attach(rows)
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════
@@ -201,6 +331,8 @@ from nirmaan_stack.services.boq_rate_master import loader  # noqa: E402  (RM-4a:
 from nirmaan_stack.services.boq_rate_master import freeze  # noqa: E402  (deployment freeze guard)
 from nirmaan_stack.services.boq_rate_master import spec_reader  # noqa: E402  (slice 1c: item text -> attributes)
 from nirmaan_stack.services.boq_rate_master import csv_exporter  # noqa: E402  (12c FINISH: the computed cladding projection)
+from nirmaan_stack.services.boq_suggest_store import store as suggest_store  # noqa: E402  (SRS-1: the Suggest run store)
+from nirmaan_stack.services.boq_suggest_store import rates as suggest_rates  # noqa: E402  (SRS-2: the stored rows' rates)
 from nirmaan_stack.api.boq.wizard import pricing  # noqa: E402  (D8 gate reuse; import UP api->api)
 from nirmaan_stack.services.boq_category import persist  # noqa: E402  (the merged-row rule, spec #1773)
 
@@ -839,6 +971,43 @@ def _start_match_after_suggest(boq, sheet_name, run_id, scope, resume_run_id):
         return None
 
 
+def _switch_bcs_on_after_suggest(boq, sheet_name, committed_version, read_rows):
+    """BCS-3S (owner R1, 21 Nov 13:31 "1 yes", 16:51 "all a"): when a finished Suggest run read at least one row the user
+    filed as Electrical, BCS goes on for that sheet -- no click, no confirmation. True only when THIS call switched it on.
+
+    `read_rows` is the pass's own `attempted_rows` (on a selected-rows run, the ticked rows; carried rows were not read).
+    A row's category is the one the run reads (`extraction.assemble_population`, the same population the run took), and
+    "Electrical" is the discipline name of the classifier's engine registry (`boq_category.engines`, the single source the
+    product names its disciplines from) -- no literal list here. Writes only `BoQ Sheet.bcs_enabled`, through
+    `bcs.enable_bcs_for_suggest` (no cost, R2), then commits once. NEVER raises: a refusal (a sheet locked while the run
+    worked) or any error is rolled back, logged once, and the run's own outcome is untouched."""
+    try:
+        read = {int(x) for x in read_rows or []}
+        if not read:
+            return False
+        from nirmaan_stack.services.boq_category import engines
+
+        electrical = (engines.get_engine("electrical") or {}).get("discipline")
+        _cv, population = extraction.assemble_population(boq, sheet_name)
+        if not electrical or not any(
+            int(r["excel_row"]) in read and r.get("discipline") == electrical for r in population
+        ):
+            return False
+        from nirmaan_stack.api.boq.wizard import bcs
+
+        if not bcs.enable_bcs_for_suggest(boq, sheet_name, committed_version):
+            return False
+        frappe.db.commit()
+        return True
+    except Exception:  # noqa: BLE001 -- the switch-on is a side effect: it must never fail the run
+        try:
+            frappe.db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        frappe.log_error(title="BoQ suggest: BCS not switched on", message=frappe.get_traceback())
+        return False
+
+
 def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=None):
     """The suggest operation's work (runs as its owner, under `background_ops.run`; #1667): run
     extraction, WRITE the Suggestion Run doc (prior active -> active=0) at terminal SUCCESS, commit,
@@ -900,12 +1069,19 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
                 scope_pending=(scope - {int(x) for x in attempted_now}) if scope is not None else None,
             )
 
+        # SRS-1: the Suggest run store for this pass -- each row the AI reads is kept (input, raw reply, final values).
+        # It never raises and never touches the run (services/boq_suggest_store/store.py).
+        store = suggest_store.SuggestPass.open(
+            suggestion_run=run_name, run_id=run_id, boq=boq, sheet_name=sheet_name, committed_version=cv,
+            user=user, kind=suggest_store.pass_kind(resume_run_id, scope),
+        )
         env = extraction.run_extraction(
             boq, sheet_name,
             progress_cb=_progress,
             checkpoint_cb=_checkpoint,
             skip_rows=sorted(pending_skip),
             only_rows=sorted(scope) if scope is not None else None,
+            store_cb=store.on_batch,
         )
         cv = env["committed_version"]
         ai_status = env["ai_status"]
@@ -947,6 +1123,23 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             )
 
         frappe.db.commit()  # the operation reads "finished" only after this commit
+        store.finish(model=env.get("model"), ai_status=ai_status, run_status="complete" if complete else "partial",
+                     halt_reason=env.get("halt_reason"))  # SRS-1: after the run's commit; never raises
+        # SRS-2: the pass's stored rows get their suggested rates in a follow-up job (complete OR halted; only when the
+        # pass wrote rows). Queued after the commit above; never raises and never touches the run.
+        suggest_rates.queue_after_pass(store)
+        # BCS-3S (owner R1): a COMPLETE run whose model read at least one row filed as Electrical switches BCS on for this
+        # sheet, after the run's own commit above and before the result is published. It can never fail the run.
+        bcs_switched_on = complete and ai_status == "ran" and _switch_bcs_on_after_suggest(
+            boq, sheet_name, cv, env.get("attempted_rows")
+        )
+        # BCS-4 (owner R-BCS-140, replacing R-BCS-45): the rows this pass's model read -- complete or partial -- take the run's
+        # own output: their saved rate-helper edits are superseded (kept as history). A fail-closed pass read nothing. Never
+        # fails the run (the helper rolls back and logs).
+        if ai_status == "ran":
+            from nirmaan_stack.api.boq.wizard.helper_edits import supersede_edits_for_rows
+
+            supersede_edits_for_rows(boq, sheet_name, env.get("attempted_rows"), cv)
         payload = {
             "status": "success" if complete else "partial",
             "boq": boq,
@@ -975,6 +1168,10 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             "only_rows": sorted(int(x) for x in only_rows) if only_rows else None,
             "resumed_run_id": resume_run_id or None,
         }
+        if bcs_switched_on:
+            # BCS-3S: ONLY when THIS run switched BCS on; the completion message then adds "BCS is switched on for this
+            # sheet." (RateSuggestProgressModal.suggestBcsLine). Absent on every other run.
+            payload["bcs_switched_on"] = True
         # DEV2-B4 SEQUENCE (owner G1): historical matching follows a COMPLETE run -- after the commit above, outside
         # this run's transaction, as its own background operation. Switch OFF -> None and the payload is untouched.
         if complete:
@@ -1761,6 +1958,57 @@ def deactivate_rate_master_item(name=None):
     return {"ok": True, "active": 0}
 
 
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+# CAT-3 (owner 2026-11-26 00:18, R5: "who may edit the notes on an item? I recommend Admin only ... --agree"; 00:10, R6): ITEM
+# NOTES and THE "WHAT STOPS WORKING" LIST. Both Admin-gated FIRST (`_require_rate_admin`); everyone with Rate Master access READS
+# a note through `get_rate_master_items`. A note is edited IN PLACE (audited doc.save, no supersede, no recompute): it changes no
+# list, no price and no stamp (CAT-1's catalogue stamp and the pricing step's served-catalogue hash both leave it out).
+# ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+ITEM_NOTES_FIELD = "item_notes"
+
+
+@frappe.whitelist(methods=["POST"])
+def save_rate_master_item_note(name=None, item_notes=None):
+    """ADMIN-ONLY: save `item_notes` on one catalogue row, in place (audited doc.save; no supersede, no recompute, no stamp move).
+    Returns {ok, name, item_notes}. URL: .../rate_master.save_rate_master_item_note"""
+    _require_rate_admin()  # BEFORE resolution/write
+    freeze.guard_not_frozen()  # DEPLOYMENT FREEZE -- a write
+    if not name:
+        frappe.throw("name is required.", title="Missing field: name")
+    text = "" if item_notes is None else str(item_notes)
+    doc = frappe.get_doc(ITEM_DOCTYPE, name)  # 404s cleanly if missing
+    if not doc.active:
+        frappe.throw("This rate row is inactive; its note cannot be edited.", title="Row inactive")
+    if (doc.get(ITEM_NOTES_FIELD) or "") != text:
+        doc.set(ITEM_NOTES_FIELD, text)
+        doc.save(ignore_permissions=True, ignore_version=False)  # AUDITED; no recompute -- a note is no rate
+        frappe.db.commit()
+    return {"ok": True, "name": doc.name, "item_notes": text}
+
+
+@frappe.whitelist()
+def rate_master_item_usage(name=None, proposed_values=None):
+    """ADMIN-ONLY, READ-ONLY: what stops working if this row is DEACTIVATED (no `proposed_values`) or EDITED to `proposed_values`
+    ({attr: value}, JSON or dict; brand / kind / unit allowed). Built on CAT-1's reference registry (`item_usage`). Returns
+    {action, will_stop: [{config, path, message}], still_works: n, also: [...], labels, last_carrier_of, ms}. Never blocks."""
+    _require_rate_admin()  # BEFORE any read
+    if not name:
+        frappe.throw("name is required.", title="Missing field: name")
+    from nirmaan_stack.services.boq_rate_master import item_usage
+    discipline = frappe.db.get_value(ITEM_DOCTYPE, name, "discipline")
+    if not discipline:
+        frappe.throw("No rate row %s." % name, frappe.DoesNotExistError)
+    pv = _parse_json(proposed_values, None) if isinstance(proposed_values, str) else proposed_values
+    items, configs = item_usage.read_discipline(discipline)
+    row = next((i for i in items if i["name"] == name), None)
+    if row is None:   # an inactive row: nothing references it as a live carrier any more
+        return {"action": "edit" if pv else "deactivate", "will_stop": [], "still_works": 0, "also": [], "labels": {},
+                "last_carrier_of": [], "ms": 0.0}
+    out, ms = item_usage.timed(item_usage.usage, configs, items, row, pv if isinstance(pv, dict) else None, discipline)
+    out["ms"] = ms
+    return out
+
+
 # ── RM-4b: rate-master STRUCTURE EDITING (admin-only) ─────────────────────────────────────────────
 # The structural validator -- `_validate_config` and its vocabulary (`_KNOWN_STEP_TYPES`,
 # `_KNOWN_DEF_KEYS`, `_KNOWN_CONFIG_KEYS`), `_validate_params`, the suffix constants and the small
@@ -1980,7 +2228,24 @@ def preview_rate_master_csv(discipline=None, content_base64=None, csv_text=None,
 
     plan = csv_importer.build_plan(discipline, _decode_upload(content_base64, csv_text),
                                    category_id=(category_id or None))
-    return csv_importer.public_plan(plan)
+    out = csv_importer.public_plan(plan)
+    out["values_no_row_will_carry"] = _values_no_row_will_carry(discipline, plan)   # CAT-3 (R6): read-only, from the same plan
+    return out
+
+
+def _values_no_row_will_carry(discipline, plan):
+    """CAT-3 (owner 2026-11-26 00:10, R6): the CSV preview's "Values no row will carry after this upload" -- the catalogue as it
+    stands vs as it WOULD stand once this plan's changes apply (an update replaces its row; an add joins; a CSV never removes a
+    row). READ-ONLY. {"values": [[attr, value], ...], "will_stop": [{config, path, message}]}."""
+    from nirmaan_stack.services.boq_rate_master import item_usage
+    items, configs = item_usage.read_discipline(discipline)
+    replaced = {c.get("name") for c in plan.get("changes") or [] if c.get("kind") == "update" and c.get("name")}
+    after = [i for i in items if i["name"] not in replaced]
+    for c in plan.get("changes") or []:
+        p = c.get("_payload") or {}
+        after.append({"name": None, "item_uid": c.get("item_uid"), "kind": p.get("kind"), "brand": p.get("brand"),
+                      "unit": p.get("unit"), "attributes": p.get("attributes") or {}, "active": 1})
+    return item_usage.values_no_row_will_carry(configs, items, after, discipline)
 
 
 @frappe.whitelist(methods=["POST"])

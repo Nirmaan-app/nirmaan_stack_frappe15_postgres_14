@@ -28,6 +28,132 @@ the full corrections-owed list.
 _Moved verbatim from root `CLAUDE.md` when it was cut down to material every task needs (CLAUDE.md restructure, pass 2). CLAUDE.md now carries a one-line pointer here._ Where a rule below differs from an older copy further down this file, **this section
 is current**: it is the text root `CLAUDE.md` carried until the move, after pass 1 pruned it.
 
+**EVERY ROW AN AI SUGGEST PASS READS IS KEPT, ADMIN ONLY, ONE YEAR (SRS-1, 2026-11-27).** Owner R-BCS-138 / 139 (25 Nov 23:30 -
+23:35), R5 (27 Nov 13:30, AI Suggest only). The Suggest run store keeps, per (boq, sheet_name, committed_version, excel_row), what
+was sent, what came back and the final values; a re-read replaces the record, a carried row is never written, a new committed
+version gets its own records. It is written from the ONE runner (`run_extraction(store_cb=...)`), never fails or slows a run,
+is readable only by Administrator, the Admin profile or the Software Developer profile (ADR-0055), and is purged daily after 365 days. **`rates_status` is the ONLY truth
+for "priced"**: the four rate fields read 0 until it says priced (Frappe Currency is NOT NULL DEFAULT 0), so no screen, report
+or download may show a 0 as a price. Details: § BoQ Rate Suggestion (RM-3) -> The Suggest run store.
+
+**EVERY STORED ROW GETS ITS SUGGESTED RATES FROM THE SERVER PRICING STEP, IN A FOLLOW-UP JOB (SRS-2, 2026-11-27).** Owner R1 (25
+Nov 23:30), QR-RATES (a) / QR-WHERE (a) (27 Nov 12:50). After every Suggest pass that wrote store rows, one background operation
+prices them with `pricing_step.price_rows` (the panel's own code, never a Python copy) and writes "priced" / "not priced:
+<reason>" / "rates not computed: <reason>"; it never touches the run, and an older job never overwrites a row a later pass
+re-read. THE SAME CALL also gives the SUGGESTED BCS supply (BCS-FX, owner R-BCS-182 "Rate at the run"): the step's
+`rec.bcs_supply` (the panel's `result.bcs.values.supply_rate`) is stored in the same UPDATE - `bcs_supply_rate` and, always,
+`rates_detail.bcs = {"supply_rate": <figure or null>}` - never the row's saved BCS figure. Readers (`records.shown_bcs`) read
+`rates_detail.bcs` first: the figure; "-" for none or while pending; "not recorded (run before BCS)" for a record priced before
+BCS-FX - never recomputed by the readers (SRS-2's Admin reprice, no button, re-prices the whole record, BCS included). The records
+are read on the Admin-only "AI Suggest Records" page (`/suggest-records`, under Rate Master) and its two Excel downloads.
+Details: the same section.
+
+**THE CATALOGUE DECIDES WHAT EVERY SCREEN AND THE AI OFFER; NOTHING TYPES A CATALOGUE NAME (CAT-1 / CAT-1b / CAT-2 / CAT-3 / CAT-3b, 2026-11-26/29).** The owner's
+words, verbatim: 2026-11-24 18:42 - 19:38 (the mechanism: lists rebuilt from the catalogue, linked by reference); 2026-11-26 00:06 /
+00:10 (full coverage); 00:14 "also we need to put guards that future builds cant bypass these again" / "and the build follows this
+principle everytime"; 01:47 "a a a ok" (QR-C-1 (a): the fill mechanism and gate in CAT-1, the TypeScript fill and the wording
+conversion in CAT-1b; QR-S (a); QR-TEAM (a): C1 scoped to the BoQ / rate-master folders and the prompt files); 10:37 "2 ok. allowed"
+(the C1 baseline line); 11:15 "a" (QR-C-2 (a): whole-value texts stay typed).
+- **The lists.** Every choice list of a linked discipline (HVAC; Electrical joins in CAT-3) is REBUILT from the active catalogue
+  (`services/boq_rate_master/catalogue_lists.py`: `build`, a stamp over items + configs, the cache written after commit) at the two
+  write choke points (the loader's end, `loader.recompute_derived_after_write`) and MERGED at the two read points through ONE helper:
+  `extraction._load_active_configs` (every Suggest request; the stamp checked each call) and `rate_master.get_rate_category_config`
+  (panel, Calculator, Rate Master, rules page, the server pricing step; checked at most once a minute). The exporter reads the RAW
+  config. A value no SKU stocks is offered only when DECLARED (`unstocked_answers`, e.g. Valve operation On-Off); a SKU value never
+  offered is declared in `catalogue_excludes`.
+- **The wording.** Config wording names a catalogue value as `{{cat:<attr>=<value>}}` (`|lower`, `|trim` when the text writes it so)
+  and an item as `{{item:<item_uid>}}` / `{{item:<item_uid>:<attr>}}`; both read points fill it in the same merge. From HVAC v90 the
+  HVAC wording is placeholders (494 in 228 texts); from Electrical v76 (CAT-3b) the Electrical wording too (40 texts / 45 placeholders,
+  4 of them copied into the BCS cost pipelines by `bcs_derive` from their price step). The CSV export's column notes read the wording
+  through the same fill (`csv_exporter._load_configs`: the fill only, never the list merge). Left as typed words, on purpose: a text that IS a value (a family-list entry, a
+  label equal to a value, `category_display` - a reference the gate checks, and read raw by the CSV export and the load validators),
+  a mixed-case mention of a longer value (QR-MIXED), a category name that only contains a value ("DB and Switchgear", "Industrial
+  Socket": QR-WHOLE (b), 2026-11-29 - a fill would tie a category's name to another category's family), and a BCS cost line
+  `bcs_derive` writes from a Pricing Input's name (converting it breaks `bcs_derive.drift`). A placeholder that does not resolve is REFUSED at load, its place named; a
+  catalogue change by a route with no gate (Desk, console) prints the value as written, never braces.
+- **The gate** (`catalogue_gate.reference_problems`, called by both loader paths through
+  `config_validation.validate_catalogue_references`): every value, item and placeholder a config names resolves on the catalogue as
+  it will stand, or the load is refused with the place named. That includes every Pricing Input a config names (CAT-3b, owner R2):
+  a key named `input` / `*_input`, a `ref {kind: <x>_pricing_input, item: <id>}` (pipeline `rate_ref` steps, BCS `bcs_default_margin`
+  entries) and a `summary_inputs[]` entry - each must be an ACTIVE Pricing Input of that kind ("... names Pricing Input '<id>' - no
+  active Pricing Input has that id"); the Deactivate list names those uses too. Pinned cases (goldens, `impact_examples`) are listed
+  as INFO, never refused.
+- **The code targets (CAT-2, HVAC v91; owner 00:10 / 01:16 R1; QR-FORM ruled 2026-11-27).** A catalogue value a code rule picks as
+  ONE target is named in the config, never typed in code: `list_spec.code_targets.<role>` = `{attr, value}` or `{attr, values: [...]}`
+  (a short named list), plus `section` when the target is a SKU of a delegated section's category. A typed value the gate checks, not
+  an item_uid: the rules pick a FAMILY / type that many SKUs carry. The code reads the role (`itemListPricing.codeTarget` /
+  `codeTargetRef` / `codeTargetValues`, carried in by `itemListPricingSpec`); a config without the role leaves that rule OFF, never a
+  typed fallback. The gate checks every role STRICTLY (`catalogue_gate.code_target_refs`: the value carried by an active SKU of the
+  scope, the attribute one those SKUs carry, the section delegated) and refuses the load naming the place, e.g.
+  `hvac_valve_package > list_spec.code_targets.pibcv.value`; it also checks `list_spec.pricing.paint_row.family`. On v91: Valve
+  Package 13 roles (the review-net families PIBCV, NRV, Pressure Gauge, Ball / Sluice for the gauge, Air Vent, Ball, Strainer, 2-Way,
+  Balancing, Test Plug, Thermometer; Modulating on `operation`; Dual Plate on `nrv_type`), VRF 2 (`frame_families`,
+  `onoff_controller`), Insulation 1 (`gi_framework`), Piping 2 (`cpvc`, `pvc`); the rules page reads the same roles and
+  `paint_row.family`. Stays typed on purpose (R2): BoQ-wording patterns and note sentences, attribute names, the rules-page heading
+  word "Switch" (display wording). An ATTRIBUTE-mode config (no `list_spec`: every Electrical config) names its roles at the TOP
+  level, `code_targets.<role>`, in the same shape (no `section`), read by the same `codeTarget(c, role)` and checked by the same
+  strict gate (CAT-3b, QR-BUSBAR (a): earthing `busbar` = type "Bus bar", the rules page's two earthing lines; a list_spec config's
+  top-level block is refused). Older-asset test readers get the newest file's blocks through `codeTargetsOverlay.harness`. A NEW
+  single-target rule adds a role to its config (a new rate file) and reads it; it never types the value.
+- **Labels (CAT-3; owner 2026-11-26 00:11 R1, 00:53 R2).** A code rule that recognises a GROUP of SKUs that grows with the catalogue
+  names a LABEL, never a catalogue spelling. ONE rule (`services/boq_rate_master/catalogue_labels.py` `LABEL_RULES`: scope kinds, the
+  attribute read, regex cases, total / partial) makes each row's labels from its OWN values: conductor (`al` / `cu`), armour, poles
+  (1 / 2 / 3 / 4, and the dormant 1+N / 3+N that keep the poles-plus-neutral ladder's rung 1), cloth_cladding, cladding_gauge. A label
+  value is never a catalogue word (so C1 never counts it). NOTHING IS STORED: labels are computed on every read (the LAST step of
+  `get_rate_master_items`, `_serve_items`, after any role filter; Python readers call `label_of_value`), emitted by the exporter, and
+  verified by the loader (G-LABEL: a file whose labels differ is refused; a file without labels loads). A row the rule cannot read on a
+  TOTAL label is SAVED AND PRICED AS BEFORE and flagged (`label_flags`, the amber Rate Master chip) - never refused. Readers name a
+  label value through `lv` (Python) / `labelValue` (TypeScript), and find the SKUs' own spelling with `valueCarrying` (one distinct
+  value, else not stocked). The browser never computes a label. A screen shows a label in the ROW'S OWN words ("Conductor: Aluminium",
+  ANSWER 2), never the internal value. Moved here from code lists: the cable conductor / armour words (readCableKindWords, the
+  extraction corroborator, the rules-page armour gate), the breaker poles of the ladder, the insulation cloth claddings.
+  EVERY pricing reader is handed SERVED items: the browser feeds and the server pricing step read `get_rate_master_items`;
+  an instrument or harness that dumps items labels them the same way (`scripts/_instruments/ac5_dump.py`); a raw row prices
+  every label group as missing (PF2 showed 49 rows move). `test_cat3_pricing_feed_labels` guards the feeds.
+- **Item notes (CAT-3; owner 00:18 R5).** `BoQ Rate Master Item.item_notes` holds a fact about ONE row; Admin edits it in place
+  (`save_rate_master_item_note`, gate first; audited, no supersede, no recompute); everyone with Rate Master access reads it. Carried
+  by the loader, the exporter (emitted only when set) and the CSV round trip (a last `item_notes` column only in a file where a row
+  carries a note; an absent column keeps the notes). Left OUT of the catalogue stamp and of the pricing step's served-catalogue
+  version (`pricing_step._version_canon`): a note edit moves no stamp and no price. Config wording shows a note through
+  `{{note:<item_uid>}}`, filled by the same served fill (the gate refuses a reference to no active item or an empty note). On v92 two
+  one-item facts live there (the Automatic Air Vent's single price, the Pressure Gauge's own fittings); a fact about a GROUP of rows
+  stays in the config (QR-NOTE-2).
+- **The safety net never blocks an edit (CAT-3; owner 00:10 R6).** `rate_master_item_usage(name, proposed_values=None)` (Admin, read-only;
+  `item_usage.py`) is a DIFFERENCE of the reference gate before / after a deactivate or an edit: what will stop working (a plain line
+  and the raw place), what still works, pinned examples naming it. Rate Master's Deactivate and Edit show it and go ahead on
+  "Deactivate anyway" / "Save anyway"; the CSV preview lists "Values no row will carry after this upload". Only a rate-file LOAD refuses.
+- **The Add-row lists** read `item_values`, served BESIDE the config by `get_rate_category_config` (every value the category's grid
+  items carry; brand from the row) - the config itself is byte-identical, so the panel and the rules page never move.
+- **`item_values` never carries a row the cost withholding drops (BCS-M1 K-F1, enforcing R-BCS-107).** For a user outside
+  Admin + Estimates, `get_rate_category_config` withholds cost (BCS-3) and THEN rebuilds `item_values` over only the rows
+  `_items_without_cost` keeps (`_item_values_without_cost` in `api/boq/rate_master.py`; the same rule, read from
+  `_cost_only_inputs`, no second list), so the summary-only Electrical Pricing Input (`elec_bcs_install_per_sqft`) shows no id,
+  name or remark there. Admin, Estimates and server-side Python callers get `item_values` unchanged; where nothing is withheld it is
+  returned as served. Tests: `test_bcs3_role_check.py` (one positive, two negative). Known limit: the served cache (at most a minute
+  per worker) can still hand a no-cost user the row's values right after an Admin deactivates it.
+- **The "Change to..." family picker** (`familyChoices(spec, items)`, CAT-2 P1): with the served catalogue a family is offered only
+  when an SKU of the block's kinds carries it; an offered alias follows its target.
+- **The guards** (each green on the tree, red on one injected typed value in a new place): **C1** (`scripts/residence_check.py`, in
+  the commit hook since CAT-1b, pass mark 0; the suite twin `test_catalogue_guards.TestC1CommitGuard`) - a string literal or prompt
+  word equal to a catalogue value in the BoQ / rate-master code folders or the rate-master prompts; **G-PROSE** (`test_catalogue_guards`,
+  listed by the gate) - config wording naming a multi-word catalogue value outside a placeholder; the prompt-word guard; the
+  spec_reader ADP family guard; **G2** - every builder reads the borrowed sections through the merge.
+- **Declaring an exception.** A typed word that must stay goes in `scripts/catalogue_allowlist.json` (C1: per file, per literal,
+  count + reason + ruling) or `services/boq_rate_master/catalogue_prose_allowlist.json` (G-PROSE: per config path, per value, count).
+  Counts only go DOWN; a lower count is lowered in the same commit, and an entry at 0 is removed.
+- **Test readers of a rate FILE** read it filled: TypeScript through `readJsonFixture` (`calculatorPanelParity.harness.ts`, which
+  calls `rate-helper/catalogueFill.harness.ts`), Python through `cat1b_fill_support.read_asset`; a placeholder that does not resolve
+  throws there. `catalogueFill.parity.test.ts` + `test_cat1b_wording` hold TS fill == Python fill byte for byte. The replay dump
+  (`scripts/_instruments/ac5_dump.py`) reads the served configs. A series test that reads the RAW live config undoes v90's edits
+  through `cat1b_undo_support.as_v89`, and v91's through `cat2_undo_support.as_v90` (TypeScript: `cat2Edits.harness.undoCat2`, first in
+  the `undoVav2c3d` chain), and v92's through `cat3_undo_support.as_v91` / `cat3Edits.harness.undoCat3`. An older test that drives a
+  code-target rule on a PRE-v91 asset wraps that asset's load in `codeTargetsOverlay.harness.withNewestCodeTargets` (the role blocks
+  read from the newest asset; QR-COMPAT (a)). `readJsonFixture` also attaches the served `labels` to a raw rate file's items
+  (`labelsOverlay.harness.ts`, from `__fixtures__/catalogueLabels.json`, which `test_catalogue_labels` proves equal to the rule;
+  regenerate it after a mint).
+- **K3 correction.** CAT-1's K3 (d43f84bc6) message says "HVAC wording as placeholders"; v89 converted none (owner 01:47 QR-C-1 (a));
+  the conversion is CAT-1b's v90.
+
 **EVERY RULE A CATEGORY PRICES BY IS ON ITS RATE MASTER DERIVATION TAB, BEFORE IT DEPLOYS (owner 2026-11-15 13:30-13:41,
 verbatim: "going forwrad we need to add a derivation coverage check before deployment to ensure all rules (model + code+ anywhere
 else) are captured in the dderivation tab for that category in the rate master").** The tab lives on Rate Master > <discipline> >
@@ -63,8 +189,10 @@ in `services/boq_rate_match/` is a defect. (The older `model` field, its `claude
 `extraction._rate_editable_excel_rows` (the Suggest population and the match-card set) and `pool.rate_editable` (the
 historical pool) subtract it by #1774's rule, `persist.merged_into_row_by_node`, never by a check of their own. A
 selected-row Suggest run naming one is refused in `_guard_only_rows` before the population check, naming each merged
-row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). On data with no merged
-rows the population and the pool are unchanged.
+row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). A row a Suggest run stored
+before the merged-rows job marked it is not priced by the store's rates job: its `rates_status` reads "not priced: a
+merged row (merged with row N in the client's file)". On data with no merged rows the population and the pool are
+unchanged.
 
 **THERE IS NO COST CAP IN THE PRODUCT (owner 2026-11-02 23:23, amending R-H2AD: "that $5 limit was just for our
 purpose...a guideline...it should not be a part of the code or setting").** $5 a BoQ is a design guideline the slices
@@ -995,7 +1123,10 @@ do not settle a column it is left unlabelled rather than guessed, and the formul
 Gated on the DISCIPLINE (`RATE_LABEL_DISCIPLINES`) with an INDEPENDENT second gate on the `rate_ref`
 vocabulary — HVAC produces zero labels and its headers are byte-identical; a discipline opts in
 deliberately, never by acquiring a pipeline shape. The TypeScript mirror in `rateMasterSpec.ts` is
-pinned to the Python, like the `FORMULA_FIXTURE` pair.
+pinned to the Python, like the `FORMULA_FIXTURE` pair. **Since BCS-W2 (2026-11-25, owner Question 1 "1a / 2a") the label is
+shown in the DOWNLOAD only** (the Excel / CSV header cell `key [Label]`; the upload strips the brackets and matches by name): the
+Data Viewer's column headers no longer carry the grey word, whose "BCS" was this older meaning and clashed with the FORMULA row's
+BoQ / BCS sections. The TypeScript mirror stays as the pinned twin; no screen reads it.
 
 **THE PRICING-INPUT IMPACT PANEL PRICES THROUGH THE PRODUCT'S OWN PIPELINE, NEVER THROUGH A SECOND
 IMPLEMENTATION OF IT (owner-locked).** It used to price a SKU as `stored rate x the
@@ -2770,7 +2901,7 @@ and no stored row has an unstocked size; a typed entry would need `extract_as` a
 **ELR-4d: A DB ROW WITH NO PART REFUSES (owner R-DB-MANUAL 2026-07-31; P6 "Q3 a"; v71).** `sum_components` may declare
 `none_refusal: "<sentence>"`: when EVERY component was zeroed by `none_skips`, the pipeline returns `no_match` and
 `noneRefusalOf` reads the sentence; the helper shows it as the basis and once in the first block. A part named at quantity 0
-is not absent and still sums to 0. `db_buildup_bcs` does not declare it, because the ruling does not name it.
+is not absent and still sums to 0. `db_buildup_bcs` did not declare it in v71; since v73 it declares the same sentence (BCS-2, below).
 
 **ELR-5: AN EMPTY SWITCHES & SOCKETS ROW REFUSES TOO (owner R-SS0; P4 "Q1 a, Q2 c, Q3 b", 2026-10-31; v72).** `swsock_boq` declares
 `none_refusal: "No part of this row matched the catalogue - price it by hand."`. A `none_skips` part whose own `qty.if_attr` switched it
@@ -2778,7 +2909,7 @@ off (Back box = No) now counts as absent for that check; without this the back b
 `none_refusal` reads that set, so a pipeline that declares nothing is unchanged. A part named at quantity 0 (`from_attr`, `from_fit`) is
 still a part. Back box = Yes on an empty board still prices the 3M box. A blank plate with no quantity still asks for "Plate qty"
 (R-V1). A blanker named alone refuses as well: the blanker comes from the fit, and with no plate there is no spare module; pricing it
-alone is logged for a later slice. `swsock_bcs` does not declare the sentence (deferred to the BCS build, with R-BCS). Line 5 of the
+alone is logged for a later slice. `swsock_bcs` declares the same sentence since v73 (BCS-2, below). Line 5 of the
 tab, "Plate, back box and blanks", shows the sentence from the config.
 
 **VRF-1: THE VRF CATALOGUE IS DATA ONLY; FOUR MISC ITEMS ARE A SHARED KIND; THE TWO CONVERSION FACTORS ARE PRICING INPUTS (owner R-SRC / R-IGNORE / R-INPUTS / R-MISC / R-ITEMNAME / D-6, 2026-11-01..03; HVAC v55).**
@@ -4858,6 +4989,11 @@ invariants:
   `get_active_suggestion_run` / `record_rate_suggestion_event` /
   `get_suggestion_events`, gated by the shared D8 chain (not locked + formulas complete + category gate,
   REUSING the `pricing.py` predicates). The "already running?" marker lives in Redis keyed by (boq, sheet_name).
+- **A complete Suggest run switches BCS on (BCS-3S, owner R1):** after the run's own commit, `_suggest_worker` calls
+  `_switch_bcs_on_after_suggest`: when the model read at least one row filed as Electrical, the sheet's `bcs_enabled` goes on
+  (nothing else is written; it can never fail the run) and the operation's result carries `bcs_switched_on: true`, which the
+  completion modal turns into "BCS is switched on for this sheet.". The flag is ABSENT on every other run. Detail and the
+  invariants: `boq-pricing-editor.md` § "A Suggest run switches BCS on".
 - **SR-1 run resilience (owner-locked, MIGRATE-carrying; full as-built in `.claude/context/domain/boq-backend.md`):**
   a run is NO LONGER all-or-nothing. **The run doc IS the partial store** (never Redis — its TTL is the wrong
   lifetime): created up front at `status=running`/`active=0` and updated per completed batch via a
@@ -5224,13 +5360,122 @@ invariants:
   row -> null) is owner-locked. The helper (`pricingSheetHelper.ts`) resolves the config PER row category
   (`configsByCategory`, all 11 registry categories fetched via a child `RateConfigFetcher`); a category
   with no eligible config -> "coming soon". Groups render ONE per NON-BCS pipeline (ids containing "bcs"
-  are NEVER surfaced -- owner deferral), labelled `config.pipeline_labels?.[id]` (CONFIG DATA, added to
+  are not surfaced on a BoQ row: the Electrical cost pipelines exist and are complete since v73, and showing
+  them on a row is BCS slice 3), labelled `config.pipeline_labels?.[id]` (CONFIG DATA, added to
   wiring by an audited RM-4b edit) else a prettified id. **The `wiring_cabling` paired Cable+Termination
   display is a TEMPORARY owner special-case (Decision 2) with a NAMED SUCCESSOR: EA-4 designs the generic
   pairing/assembly mechanism and wiring migrates onto it then -- do NOT extend the named-category branch.**
 - **CLASSIFICATION-VOCABULARY GAP (standing):** `popup_boxes` + `lighting_mgmt_system` are rate-master
   categories the Electrical CLASSIFIER does not emit yet, so ZERO production rows resolve to them; the
   helper is ready but they need a classifier vocabulary update first.
+
+### The Suggest run store (SRS-1, 2026-11-27)
+
+Owner R-BCS-138 / 139 (25 Nov 23:30 - 23:35), R5 (27 Nov 13:30), the SRS-D0 review (accepted 13:53). For every row an AI Suggest
+pass READS, the database keeps what was sent, what came back and the final values, with the identifiers; Admin only; one year.
+Code: `services/boq_suggest_store/` (`split.py`, `store.py`, `permissions.py`, `purge.py`).
+
+- **What is kept.** `BoQ AI Suggest Row Record`: one per (boq, sheet_name, committed_version, excel_row) - the UNIQUE overwrite
+  key (`boq_ai_suggest_row_record_key_unique`, declared in the doctype's `on_doctype_update`); `boq_node`, project, description,
+  discipline / category, `run_record`, `run_id`, `run_date` (the purge key, indexed), `question` (sha256), `ai_input` (the row's
+  own payload element exactly as the request serialised it), `raw_reply` (the row's own reply element, its exact characters),
+  `reply_status`, `final_attributes` (the run's own result row, the same JSON text as the run doc), `coercion_trail`,
+  `earlier_replies` (`{"replies": [...]}`: a re-ask's first reply, a second-opinion verdict), `catalogue_stamp`, and the SRS-2
+  rate fields. `BoQ AI Suggest Question`: each distinct FILLED question text once (name = sha256 of the request before its
+  `ROWS:` block). `BoQ AI Suggest Run Record`: one per pass (whole_sheet / selected_rows / resume) with `catalogue_stamps`
+  {discipline: stamp}, `batches` (per call: rows, question sha, attempt, usage, failures, what could not be split, write ms) and
+  rows read / written. AI Suggest ONLY: no `source` field; historical matching gets its own store later (R5).
+- **`rates_status` is the ONLY truth for "priced" (QR-C3, ruled 2026-11-27 15:03).** Frappe makes Currency columns NOT NULL
+  DEFAULT 0 on Postgres, so every read writes the four rates as 0 with `rates_status = "pending"`; SRS-2's job fills them and
+  sets "priced" / "not priced: <reason>" / "rates not computed: <reason>". A screen, report or Excel download shows a rate ONLY
+  when the status says priced and the kind is in the pricer's scope - never a 0 as a price. The doctype's field descriptions
+  say the same.
+- **The write point: the one runner.** `extraction._extract_batch` OBSERVES each call beside its capture write
+  (`_store_observe`, only when the runner put a `store_obs` list in the capture context; the capture line is unchanged);
+  `run_extraction(store_cb=...)` hands each sub-batch's observations, its result rows (built as the checkpoint's) and its OWN
+  attempted rows to the callback right after `checkpoint_cb`; `_suggest_worker` opens the pass (`store.SuggestPass.open`),
+  passes `store_cb=store.on_batch`, and calls `store.finish` after the run's own commit. Every Suggest path (whole sheet,
+  selected rows, resume) and every category, present and future, passes through it. Absent `store_cb` every other caller is
+  byte-identical.
+- **Only rows the AI read are written (QR-C2).** A row a selected-rows pass only CARRIES never reaches the callback: its record
+  and its date stay. A re-read row's record is REPLACED (same name; everything else the new read's, rates back to 0 +
+  "pending"). A new committed version gets its own records. No backfill (QR-BACKFILL).
+- **The split** reads replies with the product's own `_extract_json_array` / `_reply_row_id`; a duplicate id keeps the LAST
+  element (as the run does); text outside the array, an element with no usable id, an id not in the batch and an unparseable
+  reply go to the Run Record's batch entry, never a row; an omitted row keeps its input with "no reply element"; a re-ask's
+  reply wins and the first goes to `earlier_replies`. A second opinion's own request / reply text is not observed (only its
+  verdict is, from the batch's drops); it is OFF on every config.
+- **Never fails or slows a run.** Each store step runs in its own savepoint and try / except: on error it rolls back only its
+  own write (the checkpoint before it is already committed), writes ONE Error Log per pass ("BoQ suggest store write failed")
+  and returns. Raw SQL upserts on purpose: the three doctypes have no doc_events and nothing derived. Measured on the SRS-1
+  paid pass: 54.4 ms and 4.8 ms per batch against 18.8 s and 1.7 s of model time.
+- **OFF under `bench run-tests`** (`store.store_enabled`), as the capture log is: older tests drive the real worker against
+  the live database and clean up only what they know. The store's own tests switch it on; one proves it is ON outside tests.
+- **Admin only.** DocPerm System Manager read / report / export only (no create / write / delete), AND `hooks.py`
+  `has_permission` + `permission_query_conditions` for the three doctypes (`permissions.py`, reusing `pricing._is_nirmaan_admin`):
+  System Manager also rides on the Estimates, PMO and HR profiles. Estimates users' runs ARE stored; they cannot read them.
+- **The purge** (`purge.run_daily`, cron "30 1 * * *"): Row Records whose run_date is more than 365 days old, 1,000 at a time,
+  a commit each, at most 200 batches a night; then Run Records older than a year that nothing points to; then Questions no
+  record references. No other table. Its Scheduled Job Type is created un-stopped by the migrate.
+- **Making a DocType in this app:** Frappe here has no `bench new-doctype`; the store's doctypes were made by a DocType insert
+  in developer mode (which creates the table at once, before any migrate). Frappe's field-named `search_index` silently made no
+  index where the name (`project`, `run_id`) already existed on another table (Postgres index names are schema-wide), so those
+  two are named in `on_doctype_update`; and EVERY index a new DocType declares (each `search_index` field and each
+  `add_index` / `add_unique` call) gets its entry in `services/index_manifest.py` in the SAME slice - `test_index_manifest`
+  fails otherwise, and `ensure_indexes()` builds the table-unique twin after the next migrate (SRS-1 K3b).
+- **The rates (SRS-2): every stored row gets the suggested rates, from the server pricing step, in a follow-up job.** After
+  `store.finish`, `_suggest_worker` calls `rates.queue_after_pass(store)`: for a pass whose Run Record wrote rows (complete OR
+  halted; never a pass that read nothing) it starts ONE `background_ops` operation (kind `boq_suggest_rates`, queue long; a raw
+  `frappe.enqueue` is refused by residence check Q1) and commits; it never raises and never touches the run (a failing queue
+  call writes one "BoQ suggest store rates trigger failed" Error Log). The job, `rates.price_run_record(run_record)`, prices the
+  pass's Row Records through `pricing_step.price_rows` (the panel's own code under `node`; no pricing logic in Python) and
+  writes `supply_rate` / `install_rate` / `combined_rate`, `rates_status`, `rates_detail` (scope, the priced lines, what was
+  read, the job's time) and `pricing_stamp` (`<code hash>|<asset version>`). Measured on dev: `price_rows` ~124 ms a row;
+  reading a sheet's inputs ~5 - 8 s; the job ran ~23 s after the run's commit (RQ queue wait) and took ~9 s for 2 rows.
+- **The row records come from the store plus the sheet (QR-INPUTS (a)).** `attributes` / `items` / `description` / category from
+  `final_attributes` (the run's own result row); the unit (`BOQ Nodes.unit`), the headings (`build_sheet_context`), the
+  resolved category / discipline (`extraction._resolved_categories`) and the page rows (`review_screen.get_committed_rows`,
+  called, never edited) are read at pricing time by the same functions `pricing_step.sheet_inputs` uses for the tracked replay,
+  ONLY when the sheet's current committed version is the record's (else "rates not computed: the sheet was re-committed
+  (version N, now M)"). `sheet_inputs` itself is not used: it reads the ACTIVE run, which skips a partial pass.
+- **The statuses.** "priced" (figures real for the kinds in `rates_detail.scope`; a kind outside it stays 0 and is never shown);
+  "not priced: <reason>" (the step ran, the helper priced nothing for the row); "rates not computed: <reason>" (no bundle, a
+  timeout, an error, a re-committed sheet, or the pricer failing on that row). A failure marks the pass's rows "rates not
+  computed" and writes ONE "BoQ suggest store rates failed" Error Log.
+- **The suggested BCS supply (BCS-FX, R-BCS-182).** The same `price_rows` call gives `rec.bcs_supply` (`serverPricingStep.ts`:
+  the helper's `result.bcs.values.supply_rate`, null when it gives none; not in the signature). Every job write records
+  `rates_detail.bcs = {"supply_rate": <figure or null>}` (null on a failed step too) and puts a figure in `bcs_supply_rate`; a
+  row the BoQ side leaves "not priced" still records the helper's BCS supply. The saved `BoQ Row BCS Rate` is never read.
+  `records.shown_bcs` is the ONE display rule (page, detail, Summary and Full Excel): `rates_detail.bcs` first, never the
+  column's 0 alone - the figure / "-" (none, or pending) / "not recorded (run before BCS)" (no `bcs` key: priced before BCS-FX;
+  the Admin reprice method re-prices the whole record, BCS included).
+- **A re-read row is never overwritten by an older job.** Each UPDATE names the read it priced (`run_record` AND `run_date`): a
+  row a later pass re-read (reset to 0 + "pending" by the store) is left for that pass's own job.
+- **The bundle must exist where the job runs.** `_build/pricing_step.mjs` (git-ignored) is made by the frontend `build` script
+  (`node scripts/build_pricing_step.mjs`; production's `bench build` runs it). Without it every row reads "rates not computed:
+  pricing step bundle missing ...". On a dev bench build it by hand from `frontend/` with that command (~5 s).
+- **The page: "AI Suggest Records"** (`/suggest-records`, `frontend/src/pages/suggest-records/`), the sidebar item directly under
+  Rate Master, both behind Rate Master's own guard (`RoleRoute allowed={RATE_MASTER_ACCESS}` / `isNirmaanAdmin`). Filters (run
+  dates default to the last 30 days, project, BoQ, sheet, discipline, category, rates status, run by, description search), a
+  server-paged list (50 a page, newest run first) with a green / amber / red / grey status chip, and the row detail below
+  (identity; the row's AI input; the shared question FOLDED; the raw reply; final values with confidence; rates with status and
+  stamps). Read only. Endpoints `api/boq/suggest_records.py` (`list_records`, `filter_options`, `get_record`, `export_records`,
+  `reprice_run_record`), each checking `pricing._is_nirmaan_admin` FIRST; the reads and the display rules live in
+  `services/boq_suggest_store/records.py` (`shown_rates`: a figure only for a priced row and a kind in scope; `final_pairs`: an
+  item's attributes labelled "<section> / <attr>", as the approved mockup).
+- **The two Excel downloads** (`services/boq_suggest_store/export.py`, openpyxl directly: `xlsx_io` writes one sheet with no
+  links). Summary (cap 50,000 rows): the approved sample's 20 columns in its order + "Read me". Full (cap 5,000): + the AI
+  question fingerprint as a LINK to its row on "AI questions" (fingerprint, category, size, part, text in parts of at most
+  30,000 characters, "Used by rows" = a COUNTIF over the records sheet), the row's AI input and raw reply. Final values: one text
+  column when the rows span more than one category, one column per attribute (the category's `attribute_definitions` order,
+  then the rest in the row's order) when they are one category. Over a cap: a clear refusal, nothing partial. A row's input or
+  reply over 30,000 characters is FLAGGED in its cell and listed on "Read me" (never cut silently). A cell starting "=" is
+  written as text.
+- **Repricing by hand:** `suggest_records.reprice_run_record(name)` (Admin only, synchronous, no screen button) prices one Run
+  Record's rows through the same function the job runs.
+- **Tests that drive the real worker on a fixture pass** that ends partial make the worker write its own "BoQ suggest run halted
+  (partial saved)" Error Log: the store family's `purge_store_fixtures` deletes it when its message names a fixture BoQ
+  (`boq=BOQ-TEST-SRS1-...`), never a real run's.
 
 ---
 
@@ -6213,3 +6458,144 @@ PricingCalculator.tsx).
   pricing unit 46 / 46 (1,911), DOM 5 / 5 (48); tsc FULL 0 new (1,185); oxlint on the BoQ folders 0 / 0. The repo-wide CI lint (yarn lint)
   reports 3 errors in ProjectPayments files no BoQ slice touched (from 2026-11-17 commits before 01c16f0e8) - to clear with the develop side.
   These logs are the deploy pre-pack's "before" (BoQ main lane\VAV-FIX\logs\2026-11-25_VAV-FIX_*_full*.log).
+
+## BCS cost rules (Electrical v73) - BCS-2 (2026-11-22 / 23) - as built
+
+The COST side of the Electrical rate file, owner R1 - R4 (2026-11-21 / 22). No BoQ price calculation, existing item or price moved
+(`test_electrical_v73_bcs.py` pins every v72 BoQ pipeline byte-equal). The cost pipelines are complete; they are still NOT surfaced
+on a BoQ row, in the helper panel or in the calculator.
+
+### The rules (each with the Pricing Input it reads; nothing is typed)
+- DEFAULT: where no cost is stated, cost = BoQ supply / (1 + supply margin). The margin is READ through the category's
+  `bcs_default_margin` (12 categories), never typed: `supply_markup` of `tray_supply`, `conduit`, `switchgear`, `earthing_supply`,
+  `indsock` (socket) / `switchgear` (paired MCB), `jb_supply`, `lms_supply`, `swsock`, `cable_arm` / `cable_unarm` by Insulation, `lug`,
+  `gland`; `ratio` of `misc_supply` and `popup_supply` (margin = 1 / ratio - 1).
+- A STATED COST MUST AGREE with that default. Rounding on the BoQ side, rounding on the cost side and a declared wastage count as
+  agreeing (`bcsAgrees`: A equal, B rounding, C wastage, D disagrees, E nothing stated - used by the tests, not by a mint). The v73
+  mint's guard compared price and cost with every markup zeroed and every round-up stripped, allowing 0.01; since v74 the mint's EXACT
+  guard compares each generated cost with the stored one (the BCS-2b section below).
+- CABLE (`cable_bcs`): the cable as before (list less the `cable_arm` / `cable_unarm` discount, plus that input's `wastage`, rounded up
+  to the rupee, x runs) PLUS the conduit at cost when Conduit included is Yes: list x (1 - `conduit` discount), one conduit per row, no
+  wastage, not rounded. It fits an unstocked conduit size exactly as `cable_boq` does.
+- POP-UP BOX (`popup_bcs`): the box at the `popup_supply` / `popup_install` ratio PLUS its modules when Includes modules is Yes: the
+  list prices the price adds x (1 - `swsock` discount), not rounded. The modules add nothing to the cost's install.
+- JUNCTION BOX (`jb_bcs`, new): list x (1 - `jb_discount`), not rounded.
+- INDUSTRIAL SOCKET (`indsock_bcs`, new): socket list x (1 - `indsock` discount) plus the paired MCB list x (1 - `switchgear` discount);
+  an interlocked socket already holds its MCB, so it adds none.
+- A COST REFUSES WHERE THE PRICE REFUSES, NEVER 0: `db_buildup_bcs` and `swsock_bcs` declare the price side's `none_refusal` sentence.
+  `pw_bcs` declares none because the price side has none: both stop at the same step ("wire1 ... missing") with the same words, and a
+  fully blank row never reaches the sum (owner answer 7, "a").
+- THE RS 42 (`elec_bcs_install_per_sqft`, "Electrical installation cost per sq ft (BCS)", `rates: {amount: 42.0}`, Rs per sq ft): named
+  in `summary_inputs` of `electrical_pricing_inputs`, read by the BoQ summary only. Rate Master shows it as used by "BoQ summary"; its
+  impact panel (`summary_only`) says the BoQ rate is not impacted. Slice 5 reads the `amount` field.
+
+### Load-bearing
+- `bcs_default_margin` and `summary_inputs` are validated keys (`_validate_bcs_keys`, `bcs_problems` in `config_validation.py`): a number
+  in a margin, an unknown field, or an input that is not active is refused by name, so a margin can only be read from a live input.
+- `bcsCost.ts` (`defaultBcsSupply`, `bcsAgrees`, `resolveBcsMargin`) holds the default and the agreement for the tests (bcsCost.test.ts,
+  electricalBcs.harness.ts); NO product code calls it yet (slice 3 decides its use); never copy the arithmetic.
+- No cost output name may collide with a price output name (`test_electrical_v73_bcs.py`).
+- `_without_bcs2` (`test_rate_master.py`) takes away EXACTLY v73's declared changes, each matched by fingerprint and each step at most
+  once, and runs FIRST in a chain; a second pass would take an undeclared copy of a declared step. `test_bn_01` - `test_bn_03` hold it.
+- The 15 point-wiring worked-example answers were corrected for two production price-list updates (v41 cable prices, v43 switch and
+  socket prices).
+
+### Known gaps
+- The Rate Master shows no whole row's cost: the calculator and the Derivation tab carry no cost figure, and the Pricing Input impact
+  panel works its "SKU rate (BCS)" out from the input's own fields, not from these pipelines.
+- `misc_bcs`'s explain text said "25% markup assumed" beside the 0.8 ratio input - replaced in v74 by the live ratio wording (BCS-2b).
+- The tracked replay reads raw items, so the LMS two-brand rows replay as no match.
+
+## BCS supply cost generated from the price (Electrical v74) - BCS-2b (2026-11-24) - as built
+
+The owner's direction (R1, 2026-11-23 01:35): "the BCS part should get worked out from the same code which works out the BoQ price, just
+leaving the final supply markup increases, and adding exceptions like wastage where applicable"; for SUPPLY only (R2, 01:38:
+"for installation we follow the rules we have specified"); one calculation, generated when the rate file is made (R3, 2026-11-24 00:36,
+"1b"). v74 = v73 with the 13 supply cost pipelines REPLACED, under the same ids, by what
+`nirmaan_stack/services/boq_rate_master/bcs_derive.py` generates from each category's price pipeline. Every price pipeline, item,
+Pricing Input, worked example and every other key is byte-equal to v73; every cost figure is v73's, bit for bit.
+
+### How a supply cost is made now
+- THE GENERAL RULE: every supply markup the category's `bcs_default_margin` names is left out of the price pipeline - each
+  `<x>_from_ctx` reading that input's `supply_markup` becomes `<x>: 0` (the factor 1 + markup becomes 1 + 0); the markup's own
+  `rate_ref` is then read by nothing and goes. Every item read, discount read, catalogue fit and refusal of the price stays.
+- THE EXCEPTIONS TABLE (`bcs_derive.PAIRS`, one entry per supply cost; each exception by kind and the input it reads):
+  - wastage - point wiring (`cable_unarm`) and wiring & cabling (`cable_arm`, `cable_unarm`): the wire's markup is replaced by the same
+    input's `wastage`, not left out.
+  - drop_roundup - cable tray, junction box, lighting, the pop-up modules, and the cable's total: the round-up after the markup goes too.
+  - roundup_digits - the cable: its round-up stays where it is but rounds to the rupee (units) instead of to tens.
+  - drop_stage_round - industrial sockets: the socket's and the paired MCB's own per-part round-ups go.
+  - ratio - miscellaneous (`misc_supply.ratio`) and the pop-up box (`popup_supply.ratio`): our share of the quote.
+  - cost_markup - lighting: the cost-only input `lms_bcs.bcs_markup`, which the price does not read.
+  DB & switchgear, switches & sockets and terminations keep their round-up to tens, as their price does.
+- A generated pipeline keeps the cost's own output names, drops the price's installation steps, and carries v73's installation
+  steps UNCHANGED where the cost has an installation output (`misc_bcs`, `popup_bcs`; R2). `tray_bcs_install` is not generated.
+  Every changed explanation line reads as a cost and names the input it reads (no typed figure); a price sentence left in a cost
+  step is refused by the generator. Each pipeline's `note` says it is worked out from the price, markup left out.
+
+### Load-bearing
+- THE EXACT GUARD (mint_electrical_v74_bcs2b.py `agree`): the generated cost, run by the product's interpreter, must equal the
+  previous file's stored cost on every agreement case, worked example and (with `--rows`) priced row - every output, no tolerance,
+  refusals alike - or the mint refuses. It replaces BCS-2's neutral guard (markups zeroed, rounding stripped, 0.01 allowed), of which
+  nothing remains for these 13 pairs.
+- THE DRIFT TEST (`test_bcs_derive.TestDrift`): the newest committed Electrical file's cost pipelines must be exactly what the
+  generator makes from that file's own price pipelines. A mint that changes a price step without regenerating its cost fails it.
+- A new Electrical mint regenerates the costs with `bcs_derive.apply(prev)`; a new exception is a new entry in `PAIRS`, never a
+  hand-written cost step. Every cost pipeline must read the same Pricing Inputs as before (asserted by the mint).
+- `_without_bcs2b` (`test_rate_master.py`) puts v74's 13 generated pipelines back to v73's, each matched by fingerprint, first inside
+  `_without_bcs2`; the next mint chains its own in front.
+- `bcsCost.ts` is NOT called by product code (only bcsCost.test.ts and electricalBcs.harness.ts import it); slice 3 decides its use.
+
+## Electrical v75 - BCS-W (2026-11-25) - plain words on the FORMULA row, the BoQ / BCS sections, live Pricing Input remarks - as built
+
+The owner's words: R1 / R2 (2026-11-24 13:09 - 13:12: internal labels off the Electrical lines, simpler explanations, "make BoQ and
+BCS explantion visibly different"), R4 (23:31, section headers, not a tag per line; the mockup approved 23:33), R7 (the standing
+rules: no stale figure in an explanation, no internal label on a product screen), Question 1 answers 1a / 2a / 3a / 4a (2026-11-25
+00:20). v75 = v74 + ONLY texts (asserted by the mint's `text_only`): every item, rate, step (but its `explain`), Pricing Input
+figure, config key and worked example byte-equal; every cost figure v74's (the exact guard, 14,528 cases, 0 differ).
+
+**v75 is the Electrical file main dev and production run after the BCS merge (8b862dbbc; main dev since CU-1, 2026-11-29).** It loads
+DIRECTLY over v72: each rate file is a whole Electrical asset, and `load_rate_master(path, replace=True)` checks the file against itself
+and the catalogue it leaves standing, never against the live version, so v73 / v74 are history, not steps. The route:
+`env/bin/python -I scripts/_instruments/mint_electrical_v75_bcsw.py load --site <site>` (its `agree` is file-only), then `... verify
+--site <site>` (live == file).
+
+### What the file carries now
+- The FORMULA-row lines: each price step a FORMULA cell shows has its own plain line (`explain`), so the shared stock phrases of
+  `rateMasterSpec.columnNote` ("read off ANOTHER catalogue row ...", "scaled") no longer reach an Electrical cell; the wiring gland
+  carries a line PER BAND (`bands[i].explain`: "Used when the cable is under 35 sq mm." / "... 35 sq mm or more."). The edits are one
+  file, `scripts/_instruments/electrical_v75_bcsw_edits.json` (each entry names the text it replaces), read by
+  `mint_electrical_v75_bcsw.py` and `test_electrical_v75_bcsw.py`.
+- The cost lines: regenerated by `bcs_derive.py` from v75's price pipelines; its wording table now says each cost line in plain
+  words without repeating the price line ("Socket at list less its discount, no markup, not rounded up."). The two installation
+  cost steps the generator carries (`popup_bcs`, `misc_bcs`) were reworded in the edits file before generation.
+- THE REMARKS ARE TEMPLATES (answer 1a): `{%col}` (the row's value as a %), `{rs:sum}` / `{rs2:sum}` / `{rs10:sum}` (a sum over THE
+  ROW'S OWN columns, in whole rupees half up / to the paisa / up to the next 10 where the sentence says so), `{bcs}` (the cost
+  sentences start). The example item and its list price stay written; no pricing rule is copied. 36 remarks: the 33 rupee examples,
+  the sq-ft (BCS) remark's section mark, and the two "discount is 0%" remarks (R7). The screen code is
+  `frontend/src/pages/pricing/rate-master/pricingInputRemarks.ts`. A downloaded Pricing Inputs sheet carries the template text.
+- Stale figure found (named, not fixed): the lug remark's "quoted at Rs 60.19" was written at an older markup; today's values give
+  Rs 66.64, which the screen now shows.
+
+### Load-bearing
+- A remark with a template mark is drawn in sections from the row's current values; a remark without one is drawn as stored (every
+  HVAC remark). `test_electrical_v75_bcsw.TestV75LiveRemarks` refuses a typed % or a worked rupee figure outside a mark.
+- The Electrical label list `scripts/electrical_text_labels.json` (answer 2a) is read TOGETHER with main's
+  `scripts/pricer_text_labels.json` (untouched) by test_electrical_v75_bcsw and bcswTexts.test.ts.
+- The FORMULA row's sections are drawn by `rateMasterFormulaSections.columnNoteSections` over `columnNote` (unchanged; the file
+  export's twin): price pipelines in the BoQ section, `*_bcs` pipelines in the BCS section, a line in both stays BoQ. The download's
+  formula row is unchanged (it still names `thickness_sqmm` for the gland bands: the band lines are screen-only).
+- The Derivation tab's Electrical texts are CODE (`itemListRuleOrder.ts`, `DERIVATION_RULINGS`), not the rate file.
+
+## Rate Master column-header tags off the screen - BCS-W2 (2026-11-25) - as built
+
+The owner's words: R1 (2026-11-25 13:08 "can we fix now??", 13:14 "yes we should do it...or remove it if not rquired"); Question 1
+answer (16:16 "ok for both"): point 1 (a) REMOVE the five grey words, point 2 (a) the download keeps its words.
+
+- What they were: the derived rate-column kind (`deriveRateColumnLabels`, the twin of `csv_exporter.derive_rate_column_labels`),
+  drawn by the Data Viewer as grey text beside a rate column's title: "List price" (13 Electrical columns), "BCS price" (3),
+  "BCS price (install)" (3), "BoQ price" (1), "BoQ price (install)" (2); HVAC carried none (`RATE_LABEL_DISCIPLINES`).
+- Now: `RateMasterDataViewer.tsx` neither derives nor draws it (the `rateLabelFor` block is gone; the rate header passes no `note`).
+  The title and the code name under it are unchanged; no column, filter, search, upload or download changed.
+- Readers found before the change: the header only, on screen; the download's header cells (kept); the upload ignores the bracketed
+  words; tests. `bcsw2RateMasterTags.dom.test.tsx` pins "no grey word on any Electrical or HVAC header" over the newest files.
