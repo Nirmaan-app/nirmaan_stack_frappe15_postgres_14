@@ -1,7 +1,7 @@
 #!/bin/bash
 # Tests data.sh send's check of the box: before it copies or restores anything, the box checkout's scripts/devenv must
 # be the same as the laptop's, entry for entry (each file's bytes and executable bit, each symlink's target, each
-# folder), with __pycache__ folders as the only exception. Any other difference stops it, naming the paths.
+# folder), with __pycache__ folders and .DS_Store files as the only exceptions. Any other difference stops it, naming the paths.
 # A temp laptop copy of scripts/devenv, a temp registry, stub ssh and scp that run the box side in a fake home. No
 # network, no real box, nothing outside a fresh folder under $TMPDIR, which each run leaves in place.
 # Run: /bin/bash scripts/devenv/test_data_send.sh
@@ -86,6 +86,15 @@ stopped "an empty folder only on the box"; has "sub" "the folder is named"
 # ---- __pycache__ on either side is the one thing allowed to differ
 level_box; mkdir -p "$BOXCO/scripts/devenv/__pycache__"; echo junk > "$BOXCO/scripts/devenv/__pycache__/dod.cpython-310.pyc"; send
 has "no bench at" "a __pycache__ on the box does not stop the send"
+
+# ---- a Finder .DS_Store file on the laptop is allowed too; anything else by that name is not
+level_box; echo junk > "$LAP/scripts/devenv/.DS_Store"; send
+has "no bench at" "a .DS_Store file on the laptop does not stop the send"
+rm "$LAP/scripts/devenv/.DS_Store"
+level_box; mkdir "$BOXCO/scripts/devenv/.DS_Store"; send
+stopped "a .DS_Store folder"
+level_box; echo x > "$BOXCO/scripts/devenv/.other"; send
+stopped "another dotfile"; has ".other" "the dotfile is named"
 
 # ---- no scripts/devenv on the box at all
 level_box; rm -rf "$BOXCO/scripts/devenv"; send

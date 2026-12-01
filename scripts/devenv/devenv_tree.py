@@ -5,8 +5,9 @@
 
 data.sh send runs `list` on the laptop's copy, and pipes this same file over SSH to run `list` on the box's (the box's
 own copy of this file is never used). Two folders are the same only when every entry matches: each folder, each
-file's bytes and executable bit, each symlink's target, any other kind of entry by its kind. The one exception is a
-real `__pycache__` folder, which Python writes on its own; Python reads a .pyc there only while it matches its source.
+file's bytes and executable bit, each symlink's target, any other kind of entry by its kind. Two exceptions, each
+written by a program on its own and read by none of the tools: a real `__pycache__` folder (Python reads a .pyc there
+only while it matches its source), and a regular file named `.DS_Store` (macOS Finder's).
 Paths are JSON strings, so a name holding a tab or a newline cannot pass for two entries.
 Standard library only: it runs on the laptop and on the box.
 """
@@ -36,6 +37,8 @@ def entries(root: str) -> list[str]:
                 elif stat.S_ISLNK(st.st_mode):
                     out.append(f"link\t{json.dumps(path)}\t{json.dumps(os.readlink(e.path))}")
                 elif stat.S_ISREG(st.st_mode):
+                    if e.name == ".DS_Store":
+                        continue
                     h = hashlib.sha256()
                     with open(e.path, "rb") as f:
                         for chunk in iter(lambda: f.read(1 << 16), b""):
@@ -49,12 +52,24 @@ def entries(root: str) -> list[str]:
     return sorted(out)
 
 
+class BadListing(Exception):
+    pass
+
+
 def by_path(lines: list[str]) -> dict[str, str]:
     got = {}
     for line in lines:
-        kind, path, detail = line.split("\t")
-        got[json.loads(path)] = f"{kind} {detail}"
+        try:
+            kind, path, detail = line.split("\t")
+            got[json.loads(path)] = f"{kind} {detail}"
+        except ValueError:
+            raise BadListing(line[:200]) from None
     return got
+
+
+def read_listing(path: str) -> list[str]:
+    with open(path) as f:
+        return [line for line in f.read().split("\n") if line]
 
 
 def differences(laptop: list[str], box: list[str]) -> list[str]:
@@ -78,8 +93,11 @@ def main(argv: list[str]) -> int:
         print("\n".join(entries(argv[1])))
         return 0
     if len(argv) == 3 and argv[0] == "diff":
-        read = lambda p: [line for line in open(p).read().split("\n") if line]  # noqa: E731
-        found = differences(read(argv[1]), read(argv[2]))
+        try:
+            found = differences(read_listing(argv[1]), read_listing(argv[2]))
+        except BadListing as e:
+            print(f"a listing holds a line that is not an entry: {e}", file=sys.stderr)
+            return 2
         print("\n".join(found))
         return 1 if found else 0
     print(__doc__, file=sys.stderr)
