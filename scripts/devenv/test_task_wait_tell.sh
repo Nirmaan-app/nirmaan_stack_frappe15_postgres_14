@@ -157,9 +157,120 @@ for bad in "--timeout" "--timeout 0" "--timeout soon" "--timeout 5 --timeout 5" 
   # shellcheck disable=SC2086
   wait_for d1 $bad
   rc_is 1 "wait d1 $bad is a usage error"
+  has "STOP  usage: task.sh wait <name> [--timeout <seconds>]" "wait d1 $bad prints wait's usage"
 done
 wait_for nobody --timeout 1
 rc_is 1 "wait on a task with no record STOPs"
+has "STOP  task nobody has no box record" "it says the task has no record"
+
+# ---- tell: a box reached through the laptop's Orca (box.<box>.orca). Stub orca logs each call and lists one terminal
+# per env folder that exists on the box.
+cat > "$T/bin/orca" <<'EOF'
+#!/bin/bash
+echo "laptop-orca $*" >> "$STUB_LOG"
+case "$1 $2" in
+  "terminal list") for a in "$@"; do case "$a" in path:*) [ ! -d "${a#path:}" ] || echo "term_t1  claude" ;; esac; done ;;
+esac
+EOF
+chmod +x "$T/bin/orca"
+git config -f "$R" box.contabo.orca env:test-orca
+brief() { mkdir -p "$CH/claude-artifacts/dod/box-$1"; printf '# Task: %s\n\nThe brief.\n' "$1" > "$CH/claude-artifacts/dod/box-$1/BRIEF.md"; }
+BRIEF_OF() { cat "$CH/claude-artifacts/dod/box-$1/BRIEF.md"; }
+tell() { run /bin/bash "$L/scripts/devenv/task.sh" tell "$@"; }
+printf 'Use the 2026-11-17 backup.\nIt has `$HOME` and "quotes" in it.\n' > "$T/note.md"
+NUDGE="Read the new note at the end of BRIEF.md"
+
+task t1; alive t1; brief t1; : > "$STUB_LOG"
+tell t1 "$T/note.md"
+rc_is 0 "tell exits 0"
+case "$(BRIEF_OF t1)" in
+  "# Task: t1"$'\n\n'"The brief."$'\n\n'"## Note from the laptop, "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "[0-9][0-9]:[0-9][0-9]$'\n\n'"$(cat "$T/note.md")")
+    check 0 "the brief keeps its text and gains the note, byte for byte, under a dated heading" ;;
+  *) check 1 "the brief keeps its text and gains the note, byte for byte, under a dated heading" "$(BRIEF_OF t1)" ;;
+esac
+log_has "laptop-orca terminal list --environment test-orca --worktree path:$(wt t1)" "tell finds the env's terminal on the box's Orca server"
+log_has "laptop-orca terminal send --environment test-orca --terminal term_t1 --text $NUDGE --enter" "tell types the nudge into it, with Enter"
+
+# ---- tell: a box that starts its agents itself (box.<box>.launch = box): box_launch.py on the box types the nudge
+# through the box's orca-ide, as it launched the agent. Stub orca-ide (on the box's PATH) logs each call.
+cat > "$T/bin/orca-ide" <<'EOF'
+#!/bin/bash
+echo "orca-ide $*" >> "$STUB_LOG"
+case "$1 $2" in
+  "terminal list") for a in "$@"; do case "$a" in path:*) [ ! -d "${a#path:}" ] || echo "term_b1  $(basename "$(dirname "$(dirname "${a#path:}")")")  connected" ;; esac; done ;;
+esac
+EOF
+chmod +x "$T/bin/orca-ide"
+git config -f "$R" box.r7.ssh t@r7-test
+git config -f "$R" box.r7.checkout work/x/variants/master
+git config -f "$R" box.r7.launch box
+RH="$T/boxes/t@r7-test"; mkdir -p "$RH/.stub" "$RH/work/x/variants/master"; : > "$RH/.stub/procs"
+RROOT="$(cd "$RH/work/x" && pwd -P)"
+task r1 r7; mkdir -p "$RROOT/benches/r1/apps/nirmaan_stack"
+mkdir -p "$RH/claude-artifacts/dod/box-r1"; printf '# Task: r1\n' > "$RH/claude-artifacts/dod/box-r1/BRIEF.md"
+: > "$STUB_LOG"
+tell r1 "$T/note.md"
+rc_is 0 "tell on a box-launch box exits 0"
+case "$(cat "$RH/claude-artifacts/dod/box-r1/BRIEF.md")" in
+  "# Task: r1"$'\n\n'"## Note from the laptop, "*$'\n\n'"$(cat "$T/note.md")") check 0 "its brief gains the note" ;;
+  *) check 1 "its brief gains the note" ;;
+esac
+log_has "orca-ide terminal list --worktree path:$RROOT/benches/r1/apps/nirmaan_stack" "the box's orca-ide finds the env's terminal"
+log_has "orca-ide terminal send --terminal term_b1 --text $NUDGE --enter" "the box's orca-ide types the nudge into it, with Enter"
+log_lacks "laptop-orca" "the laptop's Orca is not used"
+
+# ---- tell: a second note goes after the first; a note without a final newline still ends the brief with one
+printf 'Second note, no newline at its end.' > "$T/note2.md"
+tell t1 "$T/note2.md"
+rc_is 0 "a second tell exits 0"
+same "$(grep -c '^## Note from the laptop, ' "$CH/claude-artifacts/dod/box-t1/BRIEF.md")" 2 "the brief holds both notes"
+same "$(tail -n 1 "$CH/claude-artifacts/dod/box-t1/BRIEF.md")" "Second note, no newline at its end." "the newer note is last"
+same "$(tail -c 1 "$CH/claude-artifacts/dod/box-t1/BRIEF.md" | od -An -c | tr -d ' ')" '\n' "the brief ends with a newline"
+
+# ---- tell: refusals. Each changes nothing on the box, or says what it already changed.
+sum() { find "$CH/claude-artifacts" -type f -print0 | sort -z | xargs -0 cat | cksum; }
+before="$(sum)"
+task t2; alive t2; : > "$STUB_LOG"
+tell t2 "$T/note.md"
+rc_is 1 "tell with no brief on the box STOPs"
+has "no brief at contabo:~/claude-artifacts/dod/box-t2/BRIEF.md; nothing was changed" "it names the missing brief"
+log_lacks "terminal send" "no brief, no nudge"
+r=0; [ ! -e "$CH/claude-artifacts/dod/box-t2/BRIEF.md" ] || r=1; check $r "no brief is made"
+tell t1 "$T/missing.md"
+rc_is 1 "tell with a note file that does not exist STOPs"
+has "STOP  no note at $T/missing.md" "it names the missing note"
+: > "$T/empty.md"; tell t1 "$T/empty.md"
+rc_is 1 "tell with an empty note STOPs"
+has "STOP  no note at $T/empty.md (an empty file is none)" "it calls an empty note none"
+tell t1
+rc_is 1 "tell with no note file is a usage error"
+has "STOP  usage: task.sh tell <name> <file>" "it prints tell's usage"
+tell t1 "$T/note.md" "$T/note2.md"
+rc_is 1 "tell with two note files is a usage error"
+has "STOP  usage: task.sh tell <name> <file>" "it prints tell's usage for two files too"
+git config -f "$R" --unset box.contabo.orca
+tell t1 "$T/note.md"
+rc_is 1 "tell on a box with no way to its terminals STOPs"
+has "nothing was changed" "and says nothing changed"
+git config -f "$R" box.contabo.orca env:test-orca
+touch "$CH/.stub/down"
+tell t1 "$T/note.md"
+rc_is 3 "tell on a box that does not answer exits 3"
+rm "$CH/.stub/down"
+same "$(sum)" "$before" "the refusals changed nothing on the box"
+
+task t3; brief t3; : > "$STUB_LOG"
+tell t3 "$T/note.md"
+rc_is 1 "tell when the env has no terminal STOPs"
+has "the note is in the brief, but no terminal in env t3 took the nudge" "it says the note is in, and the nudge is not"
+same "$(grep -c '^## Note from the laptop, ' "$CH/claude-artifacts/dod/box-t3/BRIEF.md")" 1 "that brief holds the note"
+log_lacks "terminal send" "nothing is typed anywhere"
+
+# ---- the header usage, which task.sh prints when run without a command, names both
+run /bin/bash "$L/scripts/devenv/task.sh"
+has "#   task.sh wait <name> [--timeout <seconds>]" "the usage names wait"
+has "#   task.sh tell <name> <file>" "the usage names tell"
+has "# The brief and the report live on the box" "the usage runs to the end of the header"
 
 [ "$FAILED" = 0 ] || { echo; echo "$FAILED checks failed, $N passed"; exit 1; }
 echo; echo "all $N checks passed"

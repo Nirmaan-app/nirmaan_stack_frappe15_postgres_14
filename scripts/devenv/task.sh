@@ -19,6 +19,18 @@
 #       it made, so a rerun begins from the updated start point.
 #       Write the brief from scripts/devenv/BRIEF_TEMPLATE.md, keeping the filled copy outside the repo.
 #   task.sh status <name>    who has the branch, what the Definition of Done still lacks, where the report is
+#   task.sh wait <name> [--timeout <seconds>]
+#                            block until the task is finished as watch counts it (its report final), then print the
+#                            report's Status on stdout and exit 0; a stalled agent with a final report is finished.
+#                            Exit 1 when it crashed (no agent, no final report). A box that does not answer is asked
+#                            again, every DEVBOX_WAIT_EVERY seconds (60) like any other pass. --timeout: exit 2 after
+#                            that long. Progress goes to stderr. One SSH per pass, read only.
+#   task.sh tell <name> <file>
+#                            append the file's text to the task's BRIEF.md on the box, under a dated "## Note from the
+#                            laptop, <date time>" heading, then type "Read the new note at the end of BRIEF.md" and
+#                            Enter into the env's terminal, the way start reached the agent: the laptop's Orca (box.<box>
+#                            .orca), or the box's own (launch = box). An idle agent misses `orca orchestration send`.
+#                            Nothing changes when the box has no brief or no way to its terminals.
 #   task.sh done <name>      bring the agent's commits back to the laptop and print its report, kept at
 #                            ${XDG_STATE_HOME:-~/.local/state}/devbox/reports/<name>.md (review, merge and
 #                            push stay with you), and, for a box launch, who started it as which account
@@ -38,8 +50,9 @@
 #   task.sh pick             the box the next start without --box would get, and why (one SSH per box, read only)
 #   task.sh watch [--clean] [--every <seconds>] | --install | --uninstall
 #                            each recorded task's agent: working, stalled (alive, not finished, and nothing written to
-#                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report's Status is DONE or
-#                            BLOCKED), crashed (no agent in its env and no finished report) or unreachable (the box
+#                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report is final: Status DONE,
+#                            or BLOCKED with a reason, and not calling itself provisional or in progress; a DONE also
+#                            needs the env's dod.py check), crashed (no agent in its env and no finished report) or unreachable (the box
 #                            did not answer). One SSH per box, read only. A change prints ALERT and raises a macOS
 #                            notification;
 #                            the last state per task is kept in ${XDG_STATE_HOME:-~/.local/state}/devbox/watch/<name>.
@@ -556,7 +569,7 @@ prune_tasks() {
 
 CMD="${1:-}"
 case "$CMD" in
-  start|status|done|clean|wait) ;;
+  start|status|done|clean|wait|tell) ;;
   prune)
     [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --yes ]; } || die "usage: task.sh prune [--yes]"
     prune_tasks "$([ $# = 2 ] && echo 1 || echo 0)"
@@ -588,7 +601,7 @@ case "$CMD" in
       printf '%-28s %s\n' "$n" "$b"
     done
     exit 0 ;;
-  *) sed -n '2,69p' "$0"; exit 1 ;;
+  *) sed -n '2,/^# The whole body sits in/p' "$SELF_DIR/task.sh" | sed '$d'; exit 1 ;;
 esac
 NAME="${2:-}"
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "name: lowercase letters, digits and dashes, at most 31 (got '$NAME')"
@@ -610,8 +623,13 @@ Never push, never open a PR, never touch GitHub issues. If the task cannot be do
 EOF
 }
 
-BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""; TIMEOUT=""
+BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""; TIMEOUT=""; NOTE=""
+TELL_USAGE="usage: task.sh tell <name> <file> (the file holds the note's text)"
 while [ $# -gt 0 ]; do
+  if [ "$CMD" = tell ]; then
+    [ -z "$NOTE" ] && [ -n "$1" ] || die "$TELL_USAGE"
+    NOTE="$1"; shift; continue
+  fi
   if [ "$CMD" = wait ]; then
     [ "$1" = --timeout ] && [ -z "$TIMEOUT" ] && [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "usage: task.sh wait <name> [--timeout <seconds>]"
     TIMEOUT="$2"; shift 2; continue
@@ -777,6 +795,30 @@ case "$CMD" in
       fi
       sleep "${DEVBOX_WAIT_EVERY:-60}"
     done
+    ;;
+
+  tell)
+    [ -n "$NOTE" ] || die "$TELL_USAGE"
+    [ -s "$NOTE" ] || die "no note at $NOTE (an empty file is none)"
+    agent_route || die "box $BOX_NAME has no way to its agents' terminals (box.$BOX_NAME.orca, or box.$BOX_NAME.launch = box, in $DEVBOX_REGISTRY); nothing was changed"
+    [ "$AGENT_VIA" = box ] || [ -x "$ORCA" ] || die "no orca CLI at $ORCA, which reaches box $BOX_NAME's terminals; nothing was changed"
+    box_reach
+    ROOT="$(box_root)"; WT="$ROOT/benches/$NAME/apps/nirmaan_stack"
+    # The brief the agent was told to read; one SSH appends the heading and the note, ending it with a newline.
+    RC=0
+    { printf '\n## Note from the laptop, %s\n\n' "$(date '+%Y-%m-%d %H:%M')"; cat "$NOTE"
+      [ -z "$(tail -c 1 "$NOTE")" ] || echo; } \
+      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\"" || RC=$?
+    case "$RC" in
+      0) ok "the note is at the end of $BOX_NAME:~/$DIR/BRIEF.md" ;;
+      3) exit 3 ;;
+      4) die "no brief at $BOX_NAME:~/$DIR/BRIEF.md; nothing was changed" ;;
+      *) die "the box did not add the note to ~/$DIR/BRIEF.md (exit $RC)" ;;
+    esac
+    export BOX_STARTED=1
+    agent_nudge "$WT" "Read the new note at the end of BRIEF.md" \
+      || die "the note is in the brief, but no terminal in env $NAME took the nudge. Start the agent again: close its terminal and rerun task.sh start $NAME"
+    ok "nudged the agent in '$NAME': \"Read the new note at the end of BRIEF.md\""
     ;;
 
   status)

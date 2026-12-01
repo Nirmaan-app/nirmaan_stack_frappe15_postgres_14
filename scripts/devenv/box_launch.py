@@ -20,6 +20,7 @@ not matter. Linux only (it reads /proc). Progress goes to stderr; stdout carries
                                     the box. Prints @config <dir>
   alive <worktree>                  exit 0 when a claude process runs in <worktree>
   tail <worktree>                   the last 15 rows of its Orca terminal's screen
+  nudge <worktree> <line, base64>   type the line into its Orca terminal and press Enter (task.sh tell)
   stop <worktree>                   close its Orca terminals
   people <argv as JSON, base64>     the box side of scripts/devenv/people.sh: [<box name>, <box ssh target>, add|check|
                                     remove|list, ...]. The owner's laptop sends it; its header has the verbs
@@ -372,6 +373,16 @@ def cmd_launch(task, wt, prompt):
     print("@config", acct.home)
 
 
+def cmd_nudge(wt, line):
+    """Type one line into the env's terminal and press Enter: the terminal launch opened, so the agent reads it as a
+    message from the person (task.sh tell)."""
+    ts = terminals(wt)
+    if not ts:
+        raise Refused(f"no Orca terminal in {wt}")
+    orca("terminal", "send", "--terminal", ts[0], "--text", line, "--enter")
+    say(f"ok    typed into Orca terminal {ts[0]}")
+
+
 def cmd_tail(wt):
     ts = terminals(wt)
     if ts:
@@ -666,6 +677,7 @@ COMMANDS = {
     "launch": (3, lambda task, wt, b64: cmd_launch(task, wt, base64.b64decode(b64).decode())),
     "alive": (1, lambda wt: sys.exit(0 if claude_procs(wt) else 1)),
     "tail": (1, cmd_tail),
+    "nudge": (2, lambda wt, b64: cmd_nudge(wt, base64.b64decode(b64).decode())),
     "stop": (1, stop),
 }
 

@@ -190,6 +190,17 @@ agent_tail() {
   "$ORCA" terminal read "${AGENT_ROUTE[@]}" --terminal "$t" --screen --limit 15 2>/dev/null | tail -n 15 | sed 's/^/      | /'
 }
 
+# agent_nudge <worktree on the box> <one line>: type the line into its terminal and press Enter, the way start's
+# launch reached it (an idle agent misses `orca orchestration send`, #1807). Returns 1 when it has no terminal.
+agent_nudge() {
+  local t
+  agent_route || return 1
+  if [ "$AGENT_VIA" = box ]; then box_agent nudge "$1" "$(printf '%s' "$2" | base64 | tr -d '\n')"; return; fi
+  t="$("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' | head -1)"
+  [ -n "$t" ] || return 1
+  "$ORCA" terminal send "${AGENT_ROUTE[@]}" --terminal "$t" --text "$2" --enter >/dev/null
+}
+
 # agent_stop <worktree on the box>: close its terminals. A box with no Orca server has none.
 agent_stop() {
   local t
