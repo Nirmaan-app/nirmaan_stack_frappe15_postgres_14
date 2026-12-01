@@ -73,8 +73,13 @@ THE_TABLE = ["public", "r"]
 OBJECTS = """SELECT json_agg(json_build_array(k, n)) FROM (
   SELECT 'schema', nspname::text FROM pg_namespace WHERE oid >= 16384
   UNION ALL SELECT 'extension', extname::text FROM pg_extension WHERE oid >= 16384
-  UNION ALL SELECT 'function', n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')'
+  UNION ALL SELECT 'function', n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || '), '
+      || CASE WHEN p.prokind IN ('f', 'p') THEN 'definition md5 ' || md5(pg_get_functiondef(p.oid))
+              ELSE 'kind ' || p.prokind END
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid >= 16384
+  UNION ALL SELECT 'uses function', pg_describe_object(d.classid, d.objid, d.objsubid) || ' -> '
+      || d.refobjid::regprocedure::text
+    FROM pg_depend d WHERE d.refclassid = 'pg_proc'::regclass AND d.objid >= 16384
   UNION ALL SELECT 'operator', n.nspname || '.' || o.oprname || '(' || format_type(o.oprleft, NULL) || ','
       || format_type(o.oprright, NULL) || ')'
     FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace WHERE o.oid >= 16384
@@ -106,15 +111,19 @@ OBJECTS = """SELECT json_agg(json_build_array(k, n)) FROM (
   UNION ALL SELECT 'event trigger', evtname::text FROM pg_event_trigger
   UNION ALL SELECT 'policy', polrelid::regclass::text || '.' || polname FROM pg_policy
 ) x(k, n)"""
+# A function counts by its whole definition (pg_get_functiondef: body, language, SECURITY DEFINER, SET options), so a
+# body swapped in under an allowed name is refused. And no object of the DB's own may depend on any function (a CHECK
+# constraint, a column default, an index expression, ...): such code runs at the migrate's first write, after this
+# check, and a dev-data clone holds none. The hashes are those of production's functions, the same in every env DB.
 ALLOWED_OBJECTS = frozenset(
     [
-        ("function", f"public.{f}")
-        for f in (
-            "change_category_name(text, text)",
-            "find_item_references(text)",
-            "replace_and_update_item_references(text, text, text, text)",
-            "replace_item_id(text, text)",
-            "update_item_references(text, text, text)",
+        ("function", f"public.{f}, definition md5 {h}")
+        for f, h in (
+            ("change_category_name(text, text)", "42411039e5432c011eee0e2a0b8bc585"),
+            ("find_item_references(text)", "399fec702026159ad0149952357a9b5c"),
+            ("replace_and_update_item_references(text, text, text, text)", "e98a9fcdf0fb731c68e255641f1ca635"),
+            ("replace_item_id(text, text)", "9dcaac6823145df47525eba9171411c7"),
+            ("update_item_references(text, text, text)", "35afb129dd8f66facf77db6b9a94525a"),
         )
     ]
 )

@@ -57,7 +57,7 @@ case "$q" in
     # Postgres shows it only to a query whose text holds the needle, i.e. that reads its catalog the way that finds it)
     python3 -c '
 import json, sys
-real = [["schema", "pg_temp_3"], ["schema", "pg_toast_temp_3"], ["function", "public.find_item_references(text)"]]
+real = [["schema", "pg_temp_3"], ["schema", "pg_toast_temp_3"], ["function", "public.find_item_references(text), definition md5 399fec702026159ad0149952357a9b5c"]]
 extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
 print(json.dumps(real + [[k, n] for k, n, needle in extra if needle in sys.argv[2]]))' "${AUTH_OBJECTS:-}" "$q" ;;
   *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
@@ -142,7 +142,10 @@ has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re
 # Objects that can change what the app's own SQL reads (an operator "=" on varchar, a function, a cast, a schema the
 # app's search path sees first, ...): only those a real clone holds are allowed.
 # Each is "kind<TAB>name<TAB>needle" (see the stub). A user-made object is found by its OID (>= 16384, the first one
-# Postgres gives a user object), whatever schema it sits in, pg_catalog and information_schema included.
+# Postgres gives a user object), whatever schema it sits in, pg_catalog and information_schema included. An allowed
+# function counts by its whole definition (a SECURITY DEFINER body swapped in under its name is refused), and no
+# object of the DB's own may call a function at all (a CHECK constraint, a column default or an index expression
+# runs at the migrate's first write, after the check).
 for obj in "operator	public.=(character varying,character varying)	pg_operator" \
            "function	public.hunt_eq(character varying,character varying)	pg_proc" \
            "schema	t_keytest	pg_namespace" "cast	character varying -> text	pg_cast" "type	public.mytext	pg_type" \
@@ -155,7 +158,9 @@ for obj in "operator	public.=(character varying,character varying)	pg_operator" 
            "event trigger	hunt_evt	pg_event_trigger" "policy	public.__Auth.hunt_p	pg_policy" \
            "operator class	public.hunt_opc	pg_opclass" "operator family	public.hunt_opf	pg_opfamily" \
            "text search configuration	public.hunt_ts	pg_ts_config" \
-           "rule	public.tabSingles._RETURN	ev_type"; do
+           "rule	public.tabSingles._RETURN	ev_type" \
+           "function	public.change_category_name(text, text), definition md5 2a3aa96e6cddc9cbf7af3a2eea0c53f4	pg_get_functiondef" \
+           "uses function	constraint hunt7_c on table hunt_log -> pg_catalog.query_to_xml(text,boolean,boolean,text)	pg_depend"; do
   fresh "User	password"; AUTH_OBJECTS="$obj" devenv reset "$TASK"
   obj="${obj%	*}"
   not_rc 0 "reset, ${obj%%	*} ${obj#*	}: refused"; has "${obj#*	}" "reset, ${obj%%	*}: named"
