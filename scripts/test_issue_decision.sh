@@ -8,6 +8,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 T="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/test_issue_decision.XXXXXX")" && pwd -P)"
 echo "scratch: $T"
+export TMPDIR="$T"
 OUT="" RC=0 N=0
 fail() { echo "FAIL  $1"; echo "----- output (exit $RC):"; echo "$OUT"; exit 1; }
 pass() { N=$((N + 1)); echo "ok    $1"; }
@@ -89,5 +90,22 @@ absent "$STUB/comment" "no --yes: no comment posted"
 absent "$STUB/edited" "no --yes: the body is not edited"
 grep -qv '^issue view' "$STUB/calls" && fail "no --yes: gh was asked to write: $(cat "$STUB/calls")"
 pass "no --yes: gh was only asked to read"
+
+# ---- a body edit that fails after the comment was posted says so, and its retry command writes the body
+fresh edit-fails
+printf '## Problem\n\nThe body goes stale.\n' > "$STUB/body"
+STUB_EDIT_FAIL=1 decide 77 "$STUB/decision.md" --yes
+rc_is 1 "edit fails: exits 1"
+[ -e "$STUB/comment" ] || fail "edit fails: the comment was not posted"
+has "$LINK" "edit fails: names the comment that was posted"
+has "not updated" "edit fails: says the body was not updated"
+RETRY="$(printf '%s\n' "$OUT" | grep -m1 '^  gh issue edit 77 --body-file ' || true)"
+[ -n "$RETRY" ] || fail "edit fails: prints the retry command"
+pass "edit fails: prints the retry command"
+run bash -c "$RETRY"
+rc_is 0 "edit fails: the retry command runs"
+printf '## Problem\n\nThe body goes stale.\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "edit fails: the retry writes the body with the posted comment's link"
 
 echo "PASS  $N checks"

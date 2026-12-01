@@ -12,6 +12,7 @@ for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) usage ;; *) ARGS+=("$a") ;; e
 ISSUE="${ARGS[0]}" FILE="${ARGS[1]}"
 TODAY="$(date +%F)"
 W="$(mktemp -d "${TMPDIR:-/tmp}/issue_decision.XXXXXX")"
+trap 'rm -rf "$W"' EXIT
 
 # new_body <old body file> <summary> <link> > new body: the old body with the decision line added to its section.
 new_body() {
@@ -52,5 +53,13 @@ if [ -z "$YES" ]; then
 fi
 { printf '## Decision (%s)\n\n' "$TODAY"; cat "$FILE"; } > "$W/comment"
 URL="$(gh issue comment "$ISSUE" --body-file "$W/comment")"
+echo "Posted the decision: $URL"
 new_body "$W/body" "$SUMMARY" "$URL" > "$W/new_body"
-gh issue edit "$ISSUE" --body-file "$W/new_body"
+if ! gh issue edit "$ISSUE" --body-file "$W/new_body"; then
+  KEPT="$(mktemp "${TMPDIR:-/tmp}/issue_decision_body.XXXXXX")"
+  cp "$W/new_body" "$KEPT"
+  echo "The comment was posted ($URL), but the body of #$ISSUE was not updated. Retry the body edit alone with:" >&2
+  echo "  gh issue edit $ISSUE --body-file $KEPT" >&2
+  exit 1
+fi
+echo "Updated the Decisions section of #$ISSUE."
