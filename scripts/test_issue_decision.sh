@@ -58,4 +58,23 @@ printf '## Problem\n\nThe body goes stale.\n\n## Decisions (latest wins)\n\n- %s
   "$TODAY" "$LINK" > "$STUB/want_body"
 same_file "$STUB/edited" "$STUB/want_body" "no section: the body gains the section at its end, the rest unchanged"
 
+# ---- a body with the section gains a new top line under its heading and keeps every other byte, CRLF included
+fresh has-section
+OLD='- 2026-11-30: Keep the re-scan. ([comment](https://github.com/acme/widgets/issues/77#issuecomment-1))'
+printf '## Problem\r\n\r\nStale.  \r\n\r\n## Decisions (latest wins)\r\n\r\n%s\r\n\r\n## Notes\r\n\r\nNo newline at the end' \
+  "$OLD" > "$STUB/body"
+decide 77 "$STUB/decision.md" --yes
+rc_is 0 "has section: exits 0"
+printf '## Problem\r\n\r\nStale.  \r\n\r\n## Decisions (latest wins)\r\n\r\n- %s: Drop the re-scan step. ([comment](%s))\r\n%s\r\n\r\n## Notes\r\n\r\nNo newline at the end' \
+  "$TODAY" "$LINK" "$OLD" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "has section: a new top line, the rest of the body byte for byte"
+
+# ---- an empty section (heading only, another heading next) gains its first line
+fresh empty-section
+printf 'Intro\n\n## Decisions (latest wins)\n\n## Notes\n' > "$STUB/body"
+decide 77 "$STUB/decision.md" --yes
+printf 'Intro\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n\n## Notes\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "empty section: gains its first line, the next heading kept apart"
+
 echo "PASS  $N checks"
