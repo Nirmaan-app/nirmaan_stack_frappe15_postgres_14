@@ -53,7 +53,7 @@
 #   task.sh watch [--clean] [--every <seconds>] | --install | --uninstall
 #                            each recorded task's agent: working, stalled (alive, not finished, and nothing written to
 #                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report is final: Status DONE,
-#                            or BLOCKED with a reason, and not calling itself provisional or in progress; a DONE also
+#                            or BLOCKED with a reason, and not saying provisional or in progress; a DONE also
 #                            needs the env's dod.py check), crashed (no agent in its env and no finished report) or unreachable (the box
 #                            did not answer). One SSH per box, read only. A change prints ALERT and raises a macOS
 #                            notification;
@@ -273,24 +273,35 @@ row_state() {
 }
 
 # report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
-# that calls itself provisional or in progress is not final, whatever its first word (#1807: watcher loops ended on
-# "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
-# "Calls itself" means the words sit in the qualifier right after the first word, not in the outcome: "DONE
-# (provisional): ...", "DONE, review in progress: ...", "DONE provisional: ...". The outcome may name them freely:
-# "DONE: the PO list hides requests In Progress" is final ("In Progress" is a workflow state, "provisional" a BoQ word).
+# saying "provisional" or "in progress" is not final, whatever its first word or wherever it says it (#1807: watcher
+# loops ended on "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
+# The words are matched whole, in any case and across a wrapped line ("login progress" is not "in progress"). Two
+# domain names that hold them are not the report describing itself, outside the qualifier right after the first
+# word: the BoQ's "provisional sum(s)", and the workflow state "In Progress" written exactly so. "DONE: the PO list
+# hides requests In Progress" is final; "DONE (review In Progress): ...", "DONE: provisional, ...", "DONE (tests
+# green; review in progress)." and "DONE. Still in progress: ..." are not.
 report_word() {
-  local word rest qual=""
-  rest="$(printf '%s\n' "$1" | sed -E 's/^[^[:alnum:]]*[[:alnum:]_]*//; s/^[[:space:]*_]*//')"
+  local word text rest qual="" outcome
+  text="$(printf '%s\n' "$1" | tr '\n\r\t' '   ')"
+  rest="$(printf '%s\n' "$text" | sed -E 's/^[^[:alnum:]]*[[:alnum:]_]*//; s/^[[:space:]*_]*//')"
   case "$rest" in
+    '('*) qual="${rest%%)*}" ;;     # a parenthetical runs to its closing ")", past any ":", "." or ";" inside it
     [[:alnum:]]*)   # no punctuation after the word: a qualifier only when a colon ends it before the outcome begins
       if printf '%s\n' "$rest" | grep -qE '^[^:.;]*:'; then qual="${rest%%:*}"; fi ;;
     *) qual="$(printf '%s\n' "$rest" | sed -E 's/[:.;)].*//')" ;;
   esac
-  if printf '%s\n' "$qual" | grep -qiE '(^|[^[:alnum:]])(provisional|in[ -]?progress)([^[:alnum:]]|$)'; then
+  outcome="$(printf '%s\n' "$text" \
+    | sed -E 's/(^|[^[:alnum:]])[Pp][Rr][Oo][Vv][Ii][Ss][Ii][Oo][Nn][Aa][Ll][[:space:]]+[Ss][Uu][Mm][Ss]?([^[:alnum:]]|$)/\1#\2/g' \
+    | sed -E 's/(^|[^[:alnum:]])In[[:space:]]+Progress([^[:alnum:]]|$)/\1#\2/g')"   # twice: g skips a back-to-back one
+  outcome="$(printf '%s\n' "$outcome" \
+    | sed -E 's/(^|[^[:alnum:]])[Pp][Rr][Oo][Vv][Ii][Ss][Ii][Oo][Nn][Aa][Ll][[:space:]]+[Ss][Uu][Mm][Ss]?([^[:alnum:]]|$)/\1#\2/g' \
+    | sed -E 's/(^|[^[:alnum:]])In[[:space:]]+Progress([^[:alnum:]]|$)/\1#\2/g')"
+  if printf '%s\n%s\n' "$qual" "$outcome" \
+      | grep -qiE '(^|[^[:alnum:]])(provisional|in[[:space:]-]*progress)([^[:alnum:]]|$)'; then
     echo NOT-FINAL; return
   fi
-  word="$(printf '%s\n' "$1" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-  if [ "$word" = BLOCKED ] && ! printf '%s\n' "$1" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
+  word="$(printf '%s\n' "$text" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
+  if [ "$word" = BLOCKED ] && ! printf '%s\n' "$text" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
     echo NOT-FINAL; return
   fi
   echo "$word"

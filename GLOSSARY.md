@@ -873,8 +873,9 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 - **Box task** — an agent task the laptop hands to a dev box: the agent works there in its own env, from a brief, and
   writes a report there. *Avoid*: remote task, box job. (#1807, 2026-12-02.)
 
-- **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not call
-  itself provisional or in progress. Only a final report makes the task *finished*; a DONE one also needs its
+- **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not say
+  "provisional" or "in progress" anywhere (the BoQ's "provisional sum" and the workflow state "In Progress" in its
+  outcome do not count). Only a final report makes the task *finished*; a DONE one also needs its
   Definition of Done to pass. A report that is not final is a *draft*, whatever its first word. *Avoid*: finished
   report, done report. (#1807, 2026-12-02.)
 

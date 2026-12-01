@@ -159,6 +159,17 @@ rc_is 0 "a stalled agent's DONE report naming provisional or login progress in i
 task f3; alive f3; report f3 "DONE provisional: the affected tests are still running."
 wait_for f3 --timeout 2
 rc_is 2 "a report whose qualifier before the colon says provisional is not final"
+# The words anywhere else in the report also make it a draft: after the colon, in a later sentence, or inside a
+# parenthetical past a ";", "." or ":" (#1807 review: each of these ended wait early).
+n=0
+for r in "DONE: provisional, the affected tests are still running." "DONE. Still in progress: the review has not run." \
+  "DONE (tests green; review in progress)." "DONE (8 of 9 tests pass; provisional until the 9th runs)" \
+  "DONE (v1.2 provisional)" "DONE (review In Progress): the separate review has not run."; do
+  n=$((n + 1)); task "q$n"; alive "q$n"; report "q$n" "$r"
+  wait_for "q$n" --timeout 2
+  rc_is 2 "a report saying provisional or in progress outside its first qualifier is not final: $r"
+  same "$OUT" "" "and wait prints no Status for it: $r"
+done
 run /bin/bash "$L/scripts/devenv/task.sh" watch
 case "$OUT" in *$'\n'p1*working*) check 0 "watch shows a provisional DONE report's agent as working, not finished" ;;
   *) check 1 "watch shows a provisional DONE report's agent as working, not finished" ;; esac
