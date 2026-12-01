@@ -867,3 +867,19 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
   one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
   error. (#1794, owner 2026-11-28.)
+
+## Box tasks
+
+- **Box task** — an agent task the laptop hands to a dev box: the agent works there in its own env, from a brief, and
+  writes a report there. *Avoid*: remote task, box job. (#1807, 2026-12-02.)
+
+- **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not call
+  itself provisional or in progress. Only a final report makes the task *finished*; a DONE one also needs its
+  Definition of Done to pass. A report that is not final is a *draft*, whatever its first word. *Avoid*: finished
+  report, done report. (#1807, 2026-12-02.)
+
+- **Note from the laptop** — text added to a running box task's brief after it started, under its own dated heading,
+  so the brief stays the one place the agent takes instructions from. *Avoid*: message, ping. (#1807, 2026-12-02.)
+
+- **Nudge** — the one line typed into a box agent's terminal that tells it to read the newest note from the laptop. It
+  carries no instruction of its own. *Avoid*: message, orchestration send. (#1807, 2026-12-02.)
