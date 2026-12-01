@@ -16,6 +16,10 @@ Service Requests are called "Work Orders" in the UI. They represent service-base
   recount them (a payment's `status`, `amount`, `document_type`, `document_name`, both the WO it leaves and the
   one it joins; a refund's) and the judge `services/amount_paid_drift.mismatches` are in `procurement.md`
   § Load-bearing invariants, shared with POs.
+- **A WO payment may be Online or Cheque; a cheque is written for the net and decides the TDS (ADR-0035
+  Amendment D).** The request refuses a cheque not written for what it leaves the vendor (±₹2), and approval
+  withholds request − cheque, never the vendor's rate that day (`payment-tds.md` § cheque payments). A cheque
+  payment shows in the WO page's cheques card, and in Transaction Details at every status (unlike the PO page).
 - **A new WO payment passes the invoice check (#1488, GLOSSARY *Invoice check*).** Raised (every payment not
   Rejected, base and GST, gross of vendor-borne TDS) − `amount_invoiced` must be < ₹100, measured BEFORE the new
   payment. It lives in the pure `services/work_order_payment_limit` (`invoice_check`, `request_refusal`) and is

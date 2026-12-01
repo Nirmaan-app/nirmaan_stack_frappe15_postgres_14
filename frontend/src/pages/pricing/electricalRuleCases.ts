@@ -28,6 +28,7 @@ import { attrNoteText, isSuggestion, type ExtractedAttr, type HelperResult } fro
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { PANEL_ROW, panelCtx, readJsonFixture, type ParityCase } from "./calculatorPanelParity.harness";
+import { withNewestElectricalCodeTargets } from "@/pages/boq-wizard/rate-helper/codeTargetsOverlay.harness";
 
 /** Located by path, not by `import.meta.url`, so the jsdom tests can load it too (jsdom's module URL is not a file URL). */
 const readJson = <T,>(...parts: string[]): T => readJsonFixture<T>(pathToFileURL(path.resolve(__dirname, ...parts)));
@@ -37,8 +38,11 @@ export interface ElectricalAsset {
   items: Array<Omit<RateMasterItem, "discipline">>;
   category_configs: RateCategoryConfig[];
 }
-/** The live Electrical asset (v72, ELR-5; v71 at ELR-4d; v70 at ELR-4c). */
-export const ELECTRICAL_ASSET = readJson<ElectricalAsset>("../../../../nirmaan_stack/services/boq_rate_master/data/rate_master_electrical_all_v72.json");
+/** The live Electrical asset (v73, BCS-2; v72 at ELR-5; v71 at ELR-4d). */
+// CAT-3b (PIN CAT3B P-EA73; QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): the earthing rules-page lines read their target from the
+// config's top-level `code_targets` (Electrical v76 on); this older asset is given the NEWEST Electrical asset's blocks, never typed
+// (CAT-2's overlay precedent). BEFORE: the v73 asset alone (the rules page typed "Bus bar" itself).
+export const ELECTRICAL_ASSET = withNewestElectricalCodeTargets(readJson<ElectricalAsset>("../../../../nirmaan_stack/services/boq_rate_master/data/rate_master_electrical_all_v73.json"));
 export const ELECTRICAL_CONFIGS = new Map<string, RateCategoryConfig>(ELECTRICAL_ASSET.category_configs.map((c) => [c.category_id, c]));
 export const ELECTRICAL_ITEMS: RateMasterItem[] = ELECTRICAL_ASSET.items.map((it) => ({ ...it, discipline: ELECTRICAL_ASSET.discipline } as RateMasterItem));
 

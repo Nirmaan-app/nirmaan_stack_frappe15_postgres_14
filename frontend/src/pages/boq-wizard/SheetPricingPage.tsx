@@ -30,10 +30,10 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useFrappeGetCall, useFrappeGetDoc, useFrappePostCall, FrappeContext, type FrappeConfig } from "frappe-react-sdk";
 import { useUserData } from "@/hooks/useUserData";
-import { isNirmaanAdmin } from "@/constants/roles";
+import { isNirmaanAdmin, isDeveloperProfile } from "@/constants/roles";
 import type { RateMasterItem } from "@/pages/pricing/rate-master/rateMasterTypes";
 import { BoqPresence } from "./BoqPresence";
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, Undo2, Unlock, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, IndianRupee, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, TableProperties, Undo2, Unlock, X } from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -210,11 +210,14 @@ import {
   rateKindOfDescriptor,
   rateKindsOf,
 } from "./rate-helper/rateSuggestionModel";
-import { RateHelperPanel, type UseMeta } from "./rate-helper/RateHelperPanel";
+import { RateHelperPanel, type HelperView, type SavedHelperEdit, type SavedHelperEdits, type UseMeta } from "./rate-helper/RateHelperPanel";
 import { buildHelperList, makePreviouslyPricedHelper, type MatchRunData } from "./rate-helper/rateHelperRegistry";
 import type { MatchDetail, PreviousMatch } from "./rate-helper/rateHelperTypes";
-import { canOpenBoqHub } from "./boqAccess";
+import { canOpenBoqHub, canSeeBcsCost } from "./boqAccess";
 import { dropMergedRowEntries, withoutDormantValues } from "./mergedRows";
+// TB-1: the tendering page's two floating tools (the BoQ summary, the Calculator look-up)
+import { BOQ_SUMMARY_WINDOW_TITLE, BoqSummaryWindow } from "./BoqSummaryWindow";
+import { CALCULATOR_WINDOW_TITLE, CalculatorWindow } from "./CalculatorWindow";
 import {
   buildExtractionByRow,
   rowUsesPreRunHelper,
@@ -409,6 +412,44 @@ interface PartialSuggestRun {
   attempted_count?: number;
 }
 
+/** BCS-4: get_row_helper_edits -- the sheet's current saved rate-helper edits, by Excel row (JSON keys arrive as strings). */
+interface GetRowHelperEditsResponse {
+  boq: string;
+  sheet_name: string;
+  committed_version: number;
+  rows: Record<string, SavedHelperEdits>;
+}
+
+/** BCS-4: this page session's changes laid over the read, per row and field -- an edit, or null for a cleared field;
+ *  `cleared` = the whole row was cleared (Revert) after the read. */
+export interface HelperEditOverlayRow {
+  cleared?: boolean;
+  fields: Record<string, SavedHelperEdit | null>;
+}
+
+/** BCS-4: the pause before a helper change is sent -- PricingGrid's AUTOSAVE_MS (1 s), the page's other debounced save. */
+export const HELPER_EDIT_SAVE_PAUSE_MS = 1000;
+const EMPTY_HELPER_EDIT_OVERLAY: Record<number, HelperEditOverlayRow> = {};
+
+/** BCS-4. PURE. One row's saved edits as the panel should see them: the read, then this session's overlay on top (a
+ *  cleared row drops the read; a null field drops that key). Returns `undefined` for a row with nothing, and the READ's
+ *  own object when nothing is laid over it, so the panel's seed memo keeps its reference. */
+export function helperEditsForRow(
+  read: Record<string, SavedHelperEdits> | undefined,
+  overlay: Record<number, HelperEditOverlayRow>,
+  excelRow: number,
+): SavedHelperEdits | undefined {
+  const base = read?.[String(excelRow)];
+  const over = overlay[excelRow];
+  if (!over) return base && Object.keys(base).length > 0 ? base : undefined;
+  const merged: SavedHelperEdits = over.cleared ? {} : { ...(base ?? {}) };
+  for (const [k, v] of Object.entries(over.fields)) {
+    if (v === null) delete merged[k];
+    else merged[k] = v;
+  }
+  return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 /** DEV2-B5 S4 (G14 (a)): the `?row=` value as an Excel row, or null (absent, not a whole number, or below 1). Pure. */
 export function rowParamOf(value: string | null): number | null {
   if (value === null || !/^\d+$/.test(value.trim())) return null;
@@ -442,6 +483,10 @@ export function normalizeOverrideReason(raw: string): string | null {
   const trimmed = raw.slice(0, CATEGORY_OVERRIDE_REASON_MAX_LEN).trim();
   return trimmed || null;
 }
+
+/** BCS-3: the panel's `col` when the BCS box opened it -- a label, never a sheet column letter. */
+const BCS_HELPER_COL = "BCS";
+const EMPTY_EXCEL_ROW_SET: ReadonlySet<number> = new Set<number>();
 
 const SheetPricingPage = () => {
   const { boqId, sheetName } = useParams<{ boqId: string; sheetName: string }>();
@@ -580,6 +625,14 @@ const SheetPricingPage = () => {
   // and % Margin blank, and still editable. That is the same class of confident falsehood
   // PE-SPIN-1 closed on three other fetches, and worse than all of them: a spinner is visibly
   // unfinished, this was finished-looking and wrong. See pricingLoadState.BCS_RATES_STATES.
+  // BCS-3 (owner R2 "1a"; answer 1 "1a"): cost is for Admin and Estimates only. For anyone else the cost read is never made,
+  // the BCS columns and the BCS switch do not show, and every cost service refuses on the server (bcs.py). "Loading" reads
+  // as no access until the role is known, so the block can only appear, never appear and vanish.
+  const { user_id: bcsViewer, role: bcsViewerRole } = useUserData();
+  const showBcsCost = canSeeBcsCost(bcsViewerRole, bcsViewer);
+  // TB-1 (owner 19:29 "4 a"): the two new buttons are for the SAME people (Admin + Estimates; = the Calculator pages'
+  // PricingRoute). Its own name, so the BCS switch's gate stays the first `showBcsCost` gate in this file (bcs3Access pin).
+  const canUseTenderingTools = showBcsCost;
   const {
     data: bcsRatesData,
     error: bcsRatesFetchError,
@@ -593,7 +646,7 @@ const SheetPricingPage = () => {
       sheet_name: sheetName ?? "", // VERBATIM (#152)
       committed_version: liveCommitVersion ?? 0,
     },
-    boqId && sheetName && liveCommitVersion !== null ? undefined : null,
+    showBcsCost && boqId && sheetName && liveCommitVersion !== null ? undefined : null,
   );
 
   // HV-10: the per-row MULTI-ENGINE resolved verdicts for THIS sheet (get_sheet_categories_resolved).
@@ -959,7 +1012,7 @@ const SheetPricingPage = () => {
   // `role` read + everything marked "G3b" when the override is removed (owner commitment: once
   // classification engines cover all disciplines).
   const { user_id: currentUser, role } = useUserData();
-  const showCategoryOverrideControl = isNirmaanAdmin(role, currentUser);
+  const showCategoryOverrideControl = isNirmaanAdmin(role, currentUser) || isDeveloperProfile(role);
   const { call: acquirePricingLock } = useFrappePostCall(
     "nirmaan_stack.api.boq.wizard.pricing.acquire_pricing_lock",
   );
@@ -1095,6 +1148,13 @@ const SheetPricingPage = () => {
   });
   // Summary panel (parent-tree amount rollups) -- pull-in, computed page-side.
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // TB-1 (R2, R1, R6): the two floating windows. Only open / closed lives here (one page render per open or close); each
+  // window keeps its own position and size (TB-R0 Q6 Risk 1). The closers are stable so the memo'd windows never re-render
+  // on a page render.
+  const [boqSummaryWinOpen, setBoqSummaryWinOpen] = useState(false);
+  const [calculatorWinOpen, setCalculatorWinOpen] = useState(false);
+  const closeBoqSummaryWin = useCallback(() => setBoqSummaryWinOpen(false), []);
+  const closeCalculatorWin = useCallback(() => setCalculatorWinOpen(false), []);
   // ── BCS-S13: the % Margin RANGE FILTER ────────────────────────────────────────
   // "Show me every line between 10% and 25%." Opened from a funnel on the % Margin column header
   // (`MarginRangeFilter`) and applied as ONE MORE TERM of the existing view-filter predicate, so
@@ -1205,6 +1265,8 @@ const SheetPricingPage = () => {
     excelRow: number;
     col: string;
     kind: string;
+    /** BCS-3: which box opened the panel -- a rate cell, or the row's BCS supply cost box */
+    target: "rate" | "bcs";
   } | null>(null);
   // RM-3 suggest run: the run whose extraction drives the badges/panel (from the active run on
   // load [version-keyed] OR a just-completed press). The async run's modal/poll state mirrors the
@@ -1244,9 +1306,13 @@ const SheetPricingPage = () => {
   // A match the finished suggest could not start (another match holds the sheet): its reason, shown as failed.
   const [matchNotStarted, setMatchNotStarted] = useState<string | null | undefined>(undefined);
   // The finished suggest operation's result (#1667): handled once, for the operation this sheet's slot follows.
+  // BCS-4 (R-BCS-140): set by the helper-edits block below; a finished run reads the sheet's saved edits again
+  const helperEditsAfterRunRef = useRef<() => void>(() => undefined);
   const onSuggestFinished = useCallback(
     (raw: unknown) => {
       const msg = (raw ?? {}) as SuggestRunResult;
+      // BCS-4 (owner R-BCS-140): the run (complete or partial) replaced the saved helper edits of the rows its model read
+      helperEditsAfterRunRef.current();
       // SR-1 K3/K4: pass the WHOLE result through. A field-by-field copy dropped first_selected_run (AC5 C2) and
       // pass_attempted_count (SR-1 QR-1 call 6), so every additive worker key silently never reached the modal. The
       // modal reads named keys only; the extra keys (committed_version, match, only_rows) are harmless there.
@@ -1454,6 +1520,9 @@ const SheetPricingPage = () => {
     setLastSavedAt(null);
     setTakenOver(false);
     setSummaryOpen(false);
+    // TB-1: the BoQ summary window's live line is THIS sheet's, so it closes with the sheet (re-opening reads the others
+    // once). The Calculator window is not per-sheet (a look-up, like `expanded`) and stays open.
+    setBoqSummaryWinOpen(false);
     setSelectedVersion(null); // version-view: a new sheet always opens on its live version
     setCopyForwardOpen(false); // copy-forward dialog is per-sheet
     setCopyForwardMsg(null);
@@ -1962,6 +2031,94 @@ const SheetPricingPage = () => {
   // construction. The history payload also reports editable=false (server belt to this suspenders).
   const locked = editable === false || takenOver || isLocked || isViewingHistory;
 
+  // ── BCS-4 (owner R1 / R2 / R-BCS-140; design BCS-D0 P3, mockup screen 2): the rate helper's SAVED per-row edits ─────
+  // ONE read per sheet + committed version (the BCS-rates load's shape; a new version reads none of the old one's, R4).
+  // The panel seeds the opened row's overrides from it before its first compute. A change is laid over the read AT ONCE
+  // (`helperEditOverlay`, so another view of the row -- or the full-screen panel -- carries it before the post returns),
+  // then saved after the grid's autosave pause, queued per row so a save and a clear never cross. Writes go ONLY to
+  // helper_edits -- never save_cell_price / save_row_bcs_rates -- and a typed final value is never sent. A locked,
+  // taken-over or history view saves nothing (the server refuses as well); the change then stays in the panel session.
+  const { data: helperEditsData, mutate: mutateHelperEdits } = useFrappeGetCall<{ message: GetRowHelperEditsResponse }>(
+    "nirmaan_stack.api.boq.wizard.helper_edits.get_row_helper_edits",
+    { boq_name: boqId ?? "", sheet_name: sheetName ?? "", committed_version: commitVersion ?? 0 }, // sheet_name VERBATIM (#152)
+    RATE_HELPER_ENABLED && boqId && sheetName && commitVersion !== null ? undefined : null,
+  );
+  const helperEditScope = `${boqId ?? ""}|${sheetName ?? ""}|${commitVersion ?? ""}`;
+  const [helperEditOverlay, setHelperEditOverlay] = useState<{ scope: string; rows: Record<number, HelperEditOverlayRow> }>(
+    () => ({ scope: helperEditScope, rows: {} }),
+  );
+  // another sheet or version starts from its own read alone (no effect: the stale overlay is never read)
+  const overlayRows = helperEditOverlay.scope === helperEditScope ? helperEditOverlay.rows : EMPTY_HELPER_EDIT_OVERLAY;
+  const setOverlayRow = useCallback((row: number, next: (prev: HelperEditOverlayRow | undefined) => HelperEditOverlayRow) => {
+    setHelperEditOverlay((o) => {
+      const rowsNow = o.scope === helperEditScope ? o.rows : EMPTY_HELPER_EDIT_OVERLAY;
+      return { scope: helperEditScope, rows: { ...rowsNow, [row]: next(rowsNow[row]) } };
+    });
+  }, [helperEditScope]);
+  const { call: saveHelperEditCall } = useFrappePostCall("nirmaan_stack.api.boq.wizard.helper_edits.save_row_helper_edit");
+  const { call: clearHelperEditsCall } = useFrappePostCall("nirmaan_stack.api.boq.wizard.helper_edits.clear_row_helper_edits");
+  const helperEditTimersRef = useRef(new Map<string, { timer: number; run: () => void }>());
+  const helperEditQueueRef = useRef(new Map<number, Promise<unknown>>());
+  const queueHelperEditWrite = useCallback((row: number, write: () => Promise<unknown>) => {
+    const prev = helperEditQueueRef.current.get(row) ?? Promise.resolve();
+    // A failed write is not retried and shows nothing new on screen (UI CHANGE CONTROL): the change stays in the panel
+    // session, as every change did before this slice, and the next reload shows what the server kept.
+    const next = prev.then(write).catch((e: unknown) => console.warn("BoQ rate helper: a change was not saved for the row", e));
+    helperEditQueueRef.current.set(row, next);
+  }, []);
+  const helperEditsWritable = !locked && commitVersion !== null && !!boqId && !!sheetName;
+  const handleSaveHelperEdit = useCallback((attrId: string, value: string, fromView: HelperView) => {
+    if (!helperPanel || !helperEditsWritable) return;
+    const row = helperPanel.excelRow;
+    const target = { boq_name: boqId!, sheet_name: sheetName!, committed_version: commitVersion!, excel_row: row };
+    const categoryId = liveCategoriesByExcelRow.get(row)?.effective_category_id ?? null;
+    setOverlayRow(row, (prev) => ({ cleared: prev?.cleared, fields: { ...(prev?.fields ?? {}), [attrId]: { value, from_kind: fromView } } }));
+    const key = `${row}|${attrId}`;
+    const timers = helperEditTimersRef.current;
+    const pending = timers.get(key);
+    if (pending) window.clearTimeout(pending.timer);
+    const run = () => {
+      timers.delete(key);
+      queueHelperEditWrite(row, () => saveHelperEditCall({ ...target, attr_id: attrId, value, from_kind: fromView, ...(categoryId ? { category_id: categoryId } : {}) }));
+    };
+    timers.set(key, { timer: window.setTimeout(run, HELPER_EDIT_SAVE_PAUSE_MS), run });
+  }, [helperPanel, helperEditsWritable, boqId, sheetName, commitVersion, liveCategoriesByExcelRow, setOverlayRow, queueHelperEditWrite, saveHelperEditCall]);
+  const handleClearHelperEdits = useCallback((attrId?: string) => {
+    if (!helperPanel || !helperEditsWritable) return;
+    const row = helperPanel.excelRow;
+    const target = { boq_name: boqId!, sheet_name: sheetName!, committed_version: commitVersion!, excel_row: row };
+    // the clear wins over a change of the same field (Revert: of any field of the row) still waiting to be sent
+    for (const [key, p] of helperEditTimersRef.current) {
+      if (attrId === undefined ? key.startsWith(`${row}|`) : key === `${row}|${attrId}`) {
+        window.clearTimeout(p.timer);
+        helperEditTimersRef.current.delete(key);
+      }
+    }
+    setOverlayRow(row, (prev) => (attrId === undefined
+      ? { cleared: true, fields: {} }
+      : { cleared: prev?.cleared, fields: { ...(prev?.fields ?? {}), [attrId]: null } }));
+    queueHelperEditWrite(row, () => clearHelperEditsCall({ ...target, ...(attrId ? { attr_id: attrId } : {}) }));
+  }, [helperPanel, helperEditsWritable, boqId, sheetName, commitVersion, setOverlayRow, queueHelperEditWrite, clearHelperEditsCall]);
+  // a change still waiting when the page goes is sent at once, not dropped
+  useEffect(() => () => {
+    for (const p of [...helperEditTimersRef.current.values()]) {
+      window.clearTimeout(p.timer);
+      p.run();
+    }
+  }, []);
+  // R-BCS-140: a finished Suggest run replaced the saved edits of the rows it read (server side): read them again and drop
+  // this session's overlay. Reached through a ref because onSuggestFinished is declared above this block.
+  useLayoutEffect(() => {
+    helperEditsAfterRunRef.current = () => {
+      setHelperEditOverlay({ scope: helperEditScope, rows: {} });
+      void mutateHelperEdits();
+    };
+  });
+  const helperPanelSavedEdits = useMemo(
+    () => (helperPanel ? helperEditsForRow(helperEditsData?.message?.rows, overlayRows, helperPanel.excelRow) : undefined),
+    [helperPanel, helperEditsData, overlayRows],
+  );
+
   // Acquire the single-editor lock on FIRST edit-intent (A2 / ADR-0011). Called from the grid's
   // onDirtyChange (fires when the user first modifies a cell, BEFORE any save), so a second
   // viewer flips read-only within a socket round-trip -- not on a failed save. Idempotent per
@@ -2221,9 +2378,20 @@ const SheetPricingPage = () => {
   // so the block never flashes empty-then-fills. `stale` IS usable -- the last good costs stay on
   // screen and editable, flagged by the amber strip, the same trade the sheet and grid fetches make.
   const bcsBlockConfigured =
-    bcsToggle === "on" && bcsReady && !isViewingHistory && liveCommitVersion !== null;
+    showBcsCost && bcsToggle === "on" && bcsReady && !isViewingHistory && liveCommitVersion !== null;
   const bcsRatesLoad = bcsRatesLoadState({ data: bcsRatesData, error: bcsRatesFetchError });
   const bcsColumnsVisible = bcsBlockConfigured && bcsRatesLoad.isUsable;
+  // BCS-3 (R-BCS-29, P3e): the rows whose installation cost box reads "On the BoQ summary" -- every row whose category's
+  // config is Electrical (the discipline that has a BCS calculation). Category-pick stable; the SHARED empty set otherwise.
+  const bcsInstallOnSummaryRows = useMemo(() => {
+    if (!bcsColumnsVisible) return EMPTY_EXCEL_ROW_SET;
+    const s = new Set<number>();
+    liveCategoriesByExcelRow.forEach((c, excelRow) => {
+      const cfg = c?.effective_category_id ? configsByCategory.get(c.effective_category_id) : undefined;
+      if (cfg?.discipline === "Electrical") s.add(excelRow);
+    });
+    return s.size > 0 ? s : EMPTY_EXCEL_ROW_SET;
+  }, [bcsColumnsVisible, liveCategoriesByExcelRow, configsByCategory]);
   /** BCS is set up on this version, but its stored costs could not be read. */
   const bcsCostsUnreadable = bcsBlockConfigured && bcsRatesLoad.isFailed;
   const handleRetryBcsRates = () => {
@@ -3191,10 +3359,16 @@ const SheetPricingPage = () => {
       const d = columnDescriptors.find((dd) => dd.col === col);
       const kind = d ? rateKindOfDescriptor(d) : null;
       if (!kind) return;
-      setHelperPanel({ excelRow, col, kind });
+      setHelperPanel({ excelRow, col, kind, target: "rate" });
     },
     [columnDescriptors],
   );
+
+  // BCS-3 (owner R6): the row's BCS supply cost box opens the SAME panel on its BCS section. `col` is a label, never a sheet
+  // column: "Use this value" from this target writes the BCS supply through the grid's typed cost path, never a rate cell.
+  const handleBcsHelperClick = useCallback((excelRow: number) => {
+    setHelperPanel({ excelRow, col: BCS_HELPER_COL, kind: "supply_rate", target: "bcs" });
+  }, []);
 
   // USE: apply the value + optimistically mark used + record the Use telemetry (fire-and-forget).
   const handleUseSuggestion = useCallback(
@@ -3209,6 +3383,14 @@ const SheetPricingPage = () => {
         return;
       }
       const excelRow = helperPanel.excelRow;
+      if (helperPanel.target === "bcs") {
+        // BCS-3: the BCS supply (the single box on a combined-only sheet) through the typed cost path -> save_row_bcs_rates.
+        // No Suggestion Event is recorded and no rate badge is marked: the cost box has no badge, and the slice writes no
+        // row beyond the cost itself.
+        gridRef.current?.applyBcsRate(excelRow, value);
+        setHelperPanel(null);
+        return;
+      }
       gridRef.current?.applyRate(excelRow, col, value);
       usedPairsRef.current.add(`${excelRow}::${col}`);
       setSuggestionsByExcelRow((prev) => markSuggestionUsed(prev, excelRow, col));
@@ -3973,19 +4155,23 @@ const SheetPricingPage = () => {
 
         {/* Row 2: action buttons. Full screen FIRST (always rendered -- orthogonal to editability);
             the editing toolbar (Lock, Freeze, Summary, Review, Price any row, Save now) is !isGridOnly. */}
-        <div className="flex flex-wrap items-center gap-2">
+        {/* TB-1 R4 step 1 (owner 20:00 / 20:02: one line at laptop width): compact buttons -- 8 px side padding, 4 px icon
+            and button gaps; the text stays 14 px. */}
+        {/* TB-1 (owner 23:14): the two floating windows open BELOW this row (FloatingWindow measures it by this attribute). */}
+        <div className="flex flex-wrap items-center gap-1" data-floating-anchor="tendering-action-row">
           {/* Slice 4c: full-screen toggle -- ALWAYS rendered, reachable on a read-only / grid-only
               sheet too (full-screen is orthogonal to editability). */}
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             aria-pressed={expanded}
             onClick={() => setExpanded((v) => !v)}
-            title={expanded ? "Exit full screen (Esc)" : "Expand the editor to full screen"}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only; the name stays the hover text and the screen-reader name
+            aria-label={expanded ? "Exit full screen" : "Full screen"}
+            title={expanded ? "Exit full screen (Esc)" : "Full screen - expand the editor to full screen"}
           >
             {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            {expanded ? "Exit full screen" : "Full screen"}
           </Button>
           {!isGridOnly && (
           <>
@@ -3998,17 +4184,20 @@ const SheetPricingPage = () => {
             size="sm"
             variant={isLocked ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               isLocked &&
                 "bg-teal-600 text-white hover:bg-teal-700 dark:bg-teal-700 dark:hover:bg-teal-800",
             )}
             aria-pressed={isLocked}
             onClick={handleToggleLock}
             disabled={lockToggling || !sheetLoad.isUsable || commitVersion === null || isViewingHistory}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only (still loudly teal when locked); the name stays the hover text
+            // and the screen-reader name
+            aria-label={isLocked ? "Unlock" : "Lock"}
             title={
               isLocked
-                ? "This sheet is locked (read-only). Click to unlock and allow edits."
-                : "Lock this sheet read-only (no rates / formulas / annotations). Anyone can unlock."
+                ? "Unlock - this sheet is locked (read-only). Click to unlock and allow edits."
+                : "Lock - lock this sheet read-only (no rates / formulas / annotations). Anyone can unlock."
             }
           >
             {lockToggling ? (
@@ -4018,7 +4207,6 @@ const SheetPricingPage = () => {
             ) : (
               <ShieldOff className="h-4 w-4" />
             )}
-            {isLocked ? "Unlock" : "Lock"}
           </Button>
           {/* Frozen-left Slice 1: pin the anchor columns (through Description) so the descriptor /
               Remarks columns scroll horizontally past them. State-aware (loud when on); default
@@ -4028,29 +4216,33 @@ const SheetPricingPage = () => {
             size="sm"
             variant={frozen ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               frozen && "bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-700 dark:hover:bg-sky-800",
             )}
             aria-pressed={frozen}
             onClick={() => setFrozen((v) => !v)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only (still sky blue when on); the name stays the hover text and the
+            // screen-reader name
+            aria-label={frozen ? "Unfreeze" : "Freeze columns"}
             title={
               frozen
-                ? "Unfreeze columns -- let every column scroll normally."
-                : "Freeze the left columns (through Description) so the rest scroll horizontally."
+                ? "Unfreeze -- let every column scroll normally."
+                : "Freeze columns -- freeze the left columns (through Description) so the rest scroll horizontally."
             }
           >
             {frozen ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
-            {frozen ? "Unfreeze" : "Freeze columns"}
           </Button>
           {/* V1 A/B toggle (windowed vs classic render). Small + unobtrusive (ghost, muted); session-
               scoped, default ON. Flipping never remounts / touches data / drafts / lock. Classic is
               the byte-identical fallback. */}
-          <Button
-            size="sm"
-            variant="ghost"
-            className="gap-1.5 text-muted-foreground"
-            aria-pressed={virtualized}
+          {/* TB-1 R4 step 2: "Fast render" as a small on/off switch -- the same state, the same click, the same titles and
+              the same disabled rule as the ghost button it replaces; the words "Fast render" stay on screen. */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={virtualized}
+            aria-label="Fast render"
             onClick={() => setVirtualized((v) => !v)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
             title={
@@ -4058,26 +4250,70 @@ const SheetPricingPage = () => {
                 ? "Windowed rendering is ON (faster on big sheets). Click to use the classic full render."
                 : "Classic full render. Click to turn on windowed (faster) rendering."
             }
+            className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 text-sm text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {virtualized ? "Fast render: on" : "Fast render: off"}
-          </Button>
+            Fast render
+            <span
+              aria-hidden
+              className={cn(
+                "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                virtualized ? "bg-primary" : "bg-input",
+              )}
+            >
+              <span
+                className={cn(
+                  "inline-block h-3 w-3 rounded-full bg-background shadow transition-transform",
+                  virtualized ? "translate-x-3.5" : "translate-x-0.5",
+                )}
+              />
+            </span>
+          </button>
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => setSummaryOpen((o) => !o)}
             disabled={!sheetLoad.isUsable || rows.length === 0}
             title="Toggle the parent-tree amount summary"
           >
             <Sigma className="h-4 w-4" />
-            Summary
+            {/* TB-1 R3 (owner 19:56): renamed so it reads apart from the new "BoQ summary"; it works exactly as before. */}
+            Sheet summary
           </Button>
+          {/* TB-1 R3 / R5: the two floating tools, right after "Sheet summary", for Admin + Estimates only. Each toggles its
+              window (aria-pressed); the windows are mounted below the header, outside the grid (no new PricingGrid prop). */}
+          {canUseTenderingTools && (
+            <>
+              <Button
+                size="sm"
+                variant={boqSummaryWinOpen ? "secondary" : "outline"}
+                className="gap-1 px-2"
+                aria-pressed={boqSummaryWinOpen}
+                onClick={() => setBoqSummaryWinOpen((o) => !o)}
+                disabled={!boqId || !sheetName}
+                title="Open the BoQ summary (every sheet, our cost and margin) in a window you can move and resize"
+              >
+                <TableProperties className="h-4 w-4" />
+                {BOQ_SUMMARY_WINDOW_TITLE}
+              </Button>
+              <Button
+                size="sm"
+                variant={calculatorWinOpen ? "secondary" : "outline"}
+                className="gap-1 px-2"
+                aria-pressed={calculatorWinOpen}
+                onClick={() => setCalculatorWinOpen((o) => !o)}
+                title="Price look-up: the Electrical / HVAC Calculator in a window (nothing is written to the sheet)"
+              >
+                <IndianRupee className="h-4 w-4" />
+                {CALCULATOR_WINDOW_TITLE}
+              </Button>
+            </>
+          )}
           {/* Slice 4a/4b-A: the review-list toggle (remarks + all computed flags). */}
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => setReviewOpen((o) => !o)}
             disabled={!sheetLoad.isUsable}
             title="Rows flagged for review (remarks + computed flags)"
@@ -4092,7 +4328,7 @@ const SheetPricingPage = () => {
             size="sm"
             variant={override ? "default" : "outline"}
             className={cn(
-              "gap-1.5",
+              "gap-1 px-2",
               override &&
                 "bg-amber-500 text-white hover:bg-amber-600 dark:bg-amber-600 dark:hover:bg-amber-700",
             )}
@@ -4114,14 +4350,15 @@ const SheetPricingPage = () => {
           <Button
             size="sm"
             variant="outline"
-            className="gap-1.5"
+            className="gap-1 px-2"
             onClick={() => gridRef.current?.flush()}
             // Disabled when locked: a read-only grid accumulates no drafts, so flush is a no-op.
             disabled={locked}
-            title="Flush any pending edits and save now"
+            // TB-1 R4 step 3 (owner TB1-1 (a)): an icon only; the name stays the hover text and the screen-reader name
+            aria-label="Save now"
+            title="Save now - flush any pending edits and save now"
           >
             <Save className="h-4 w-4" />
-            Save now
           </Button>
           {/* AMENDMENT C / C3: carry the ORIGINAL's rates + annotations into this revision sheet.
               Placed immediately after Save now (owner-directed) and filled EMERALD when it is
@@ -4134,7 +4371,7 @@ const SheetPricingPage = () => {
               size="sm"
               variant={carryState.kind === "ready" ? "default" : "outline"}
               className={cn(
-                "gap-1.5",
+                "gap-1 px-2",
                 carryState.kind === "ready" &&
                   "bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-700 dark:hover:bg-emerald-800",
               )}
@@ -4159,6 +4396,23 @@ const SheetPricingPage = () => {
           )}
         </div>
       </div>
+
+      {/* TB-1: the two floating windows (portalled to <body>; no overlay, the sheet stays usable). Mounted only while open:
+          closed = no work at all (R8). The BoQ summary window reads the page's own live reads (no second load); the
+          Calculator window is a look-up only (no callback is passed into it). */}
+      {canUseTenderingTools && boqSummaryWinOpen && boqId && sheetName && (
+        <BoqSummaryWindow
+          boqId={boqId}
+          sheetName={sheetName}
+          priced={pricedData?.message}
+          bcsState={bcsData?.message}
+          bcsRates={bcsRatesData?.message}
+          onClose={closeBoqSummaryWin}
+        />
+      )}
+      {canUseTenderingTools && calculatorWinOpen && (
+        <CalculatorWindow workPackages={workPackages} onClose={closeCalculatorWin} />
+      )}
 
       {/* ── Lock banners ──────────────────────────────────────────────────────
           PRECEDENCE: the DELIBERATE lock (this slice) is the persistent, cross-user reason and
@@ -4410,6 +4664,7 @@ const SheetPricingPage = () => {
               the guarantee at the same seam -- "unknown" is carried by DISABLED-ness, so an S3
               cost cell that renders unknown as an ordinary empty editable cell breaks it even
               though it changed no colour. Do not read the glyph as the distinction. */}
+          {showBcsCost && (
           <Button
             size="sm"
             variant={bcsToggle === "on" ? "default" : "outline"}
@@ -4433,6 +4688,7 @@ const SheetPricingPage = () => {
             )}
             BCS
           </Button>
+          )}
           {/* Confirmed -> a small clickable chip showing the chosen columns, mirroring the
               "Frozen · date · by" chip beside it. Clicking it reopens the card. It needs a
               payload to have arrived at all, so an unknown state shows nothing rather than a
@@ -5126,6 +5382,7 @@ const SheetPricingPage = () => {
           grid renders (no new backend call). The grid stays usable below. */}
       {!isGridOnly && summaryOpen && sheetLoad.isUsable && (
         <SummaryPanel
+          onJumpToRow={(excelRow: number) => gridRef.current?.scrollToRow(excelRow)}
           rows={rows}
           columnDescriptors={columnDescriptors}
           columnFormulas={columnFormulas}
@@ -5498,6 +5755,9 @@ const SheetPricingPage = () => {
             bcsAmountSource={bcsAmountSource}
             onSaveBcsRates={bcsWritable ? handleSaveBcsRates : undefined}
             bcsReadOnlyReason={bcsCostReason}
+            // BCS-3: the BCS box opener (Admin and Estimates, the helper on) and the Electrical installation-box hint
+            onBcsHelperClick={RATE_HELPER_ENABLED && showBcsCost ? handleBcsHelperClick : undefined}
+            bcsInstallOnSummaryRows={bcsInstallOnSummaryRows}
             onDirtyChange={handleDirtyChange}
             // Slice B (undo/redo): the grid surfaces {canUndo, canRedo}; the bottom-ribbon buttons
             // read it (the onDirtyChange precedent). The undo/redo ACTIONS ride the imperative handle.
@@ -5579,10 +5839,15 @@ const SheetPricingPage = () => {
             excelRow={helperPanelOpen ? helperPanel!.excelRow : undefined}
             col={helperPanelOpen ? helperPanel!.col : undefined}
             kind={helperPanelOpen ? helperPanel!.kind : undefined}
+            target={helperPanelOpen ? helperPanel!.target : "rate"}
+            showCost={showBcsCost}
             ctx={helperPanelOpen ? helperPanelCtx! : undefined}
             helpers={panelHelpers}
             onUse={handleUseSuggestion}
             onClose={() => setHelperPanel(null)}
+            savedEdits={helperPanelOpen ? helperPanelSavedEdits : undefined}
+            onSaveEdit={handleSaveHelperEdit}
+            onClearEdits={handleClearHelperEdits}
           />
         )}
         {/* RM-3c: FULL-SCREEN PUSH panel -- INSIDE the flex row (a flex sibling of the grid column), so
@@ -5595,10 +5860,15 @@ const SheetPricingPage = () => {
             excelRow={helperPanel.excelRow}
             col={helperPanel.col}
             kind={helperPanel.kind}
+            target={helperPanel.target}
+            showCost={showBcsCost}
             ctx={helperPanelCtx}
             helpers={panelHelpers}
             onUse={handleUseSuggestion}
             onClose={() => setHelperPanel(null)}
+            savedEdits={helperPanelSavedEdits}
+            onSaveEdit={handleSaveHelperEdit}
+            onClearEdits={handleClearHelperEdits}
           />
         )}
         </div>

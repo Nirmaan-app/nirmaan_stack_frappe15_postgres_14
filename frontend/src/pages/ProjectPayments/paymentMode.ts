@@ -34,6 +34,11 @@ export interface PaymentModeValue {
 	attachment: string;
 	/** True while the photo uploads or is read: the fields may still change under the user. */
 	photoBusy: boolean;
+	/**
+	 * A Work Order cheque whose TDS the vendor would bear: the requester chose that the company bears it, so the
+	 * cheque is written for the whole amount (`tdsPreview.withCompanyBearingTds`). Sent as `tds_by_company`.
+	 */
+	tds_by_company?: boolean;
 }
 
 export const EMPTY_PAYMENT_MODE: PaymentModeValue = {
@@ -46,10 +51,19 @@ export const EMPTY_PAYMENT_MODE: PaymentModeValue = {
 };
 
 /**
- * Does Request Payment on this record offer Cheque? Only on a PO: a Work Order payment is paid Online
- * (spec #1477). The server refuses the same (`services/cheques/payment_rules.cheque_mode_problem`).
+ * Does Request Payment on this record offer Cheque? On a PO and on a Work Order (ADR-0035 Amendment D).
+ * The server allows the same two (`services/cheques/payment_rules.cheque_mode_problem`).
  */
-export const chequeModeOffered = (docType: string): boolean => docType === "Procurement Orders";
+export const chequeModeOffered = (docType: string): boolean =>
+	docType === "Procurement Orders" || docType === "Service Requests";
+
+/**
+ * Must the cheque be written for "Write the cheque for" before Request is allowed? On a Work Order only
+ * (ADR-0035 Amendment D, rule 1): approval takes the TDS from the cheque, so a cheque for the wrong figure
+ * would pay the vendor the wrong amount. The server refuses the same
+ * (`payment_rules.wo_cheque_amount_problem`). A PO cheque keeps the soft warning.
+ */
+export const chequeAmountMustMatch = (docType: string): boolean => docType === "Service Requests";
 
 /** What the create endpoints take (`create_payment_request_for_service`, `create_project_payment`). */
 export interface PaymentModeArgs {
@@ -60,6 +74,8 @@ export interface PaymentModeArgs {
 	cheque_date?: string;
 	cheque_amount?: number;
 	cheque_attachment?: string;
+	/** 1: the company bears this Work Order cheque's TDS (`payment_cheque.refuse_unless_wo_cheque_matches`). */
+	tds_by_company?: 1;
 }
 
 /**
@@ -111,7 +127,10 @@ export const isChequePayment = (row?: { mode_of_payment?: string | null } | null
 export const chequeAmountFor = (amount: number, tds: TdsForecast | null): number =>
 	tds ? tds.net : amount;
 
-/** Within this much the cheque's amount is taken to match (the Cheque lines' gap rule, spec #1407). */
+/**
+ * Within this much the cheque's amount is taken to match (the Cheque lines' gap rule, spec #1407). The server's
+ * Work Order rule uses the same ₹2 (`payment_rules.WO_CHEQUE_AMOUNT_TOLERANCE`).
+ */
 const AMOUNT_TOLERANCE = 2;
 
 export interface ChequeAmountHint {
@@ -126,16 +145,40 @@ export interface ChequeAmountHint {
 }
 
 /**
- * The soft warning on the cheque's amount (read off the photo or typed), or null when it matches
- * what the cheque should be written for, within ₹2. Never blocks the request.
+ * The amount a request stores: whole rupees, a half going to the even rupee, as the server rounds it
+ * (`tds_forecast.request_amount_as_stored`, Python's `round`).
+ */
+export const requestAmountAsStored = (amount: number): number => {
+	const floor = Math.floor(amount);
+	if (Math.abs(amount - floor - 0.5) < 1e-9) return floor % 2 === 0 ? floor : floor + 1;
+	return Math.round(amount);
+};
+
+/**
+ * The warning on the cheque's amount (read off the photo or typed), or null when it matches what the
+ * cheque should be written for, within ₹2. On a PO it never blocks the request; a Work Order dialog holds
+ * Request on it (`chequeAmountMustMatch`).
+ *
+ * `wholeExact` (a Work Order cheque, G9): a cheque for the whole amount (Company chosen, a company-borne Work
+ * Order, no forecast) must equal the request as stored, to the rupee, so the payment approval keeps whole and
+ * the bank line agree. The server refuses the same (`payment_rules.wo_cheque_amount_problem`, `whole`). A
+ * Vendor cheque, written for the net, keeps its ±₹2.
  */
 export const chequeAmountHint = (
 	chequeAmount: number | string,
 	requested: number,
-	tds: TdsForecast | null
+	tds: TdsForecast | null,
+	{ wholeExact = false }: { wholeExact?: boolean } = {}
 ): ChequeAmountHint | null => {
 	const amount = parseNumber(chequeAmount);
 	if (amount <= 0 || requested <= 0) return null;
+	if (wholeExact) {
+		const stored = requestAmountAsStored(requested);
+		if (!tds || tds.net === stored) {
+			if (amount === stored) return null;
+			return { kind: "differs", expected: stored, gross: requested, tds: tds ? tds.tds : 0 };
+		}
+	}
 	const expected = chequeAmountFor(requested, tds);
 	if (Math.abs(amount - expected) <= AMOUNT_TOLERANCE) return null;
 	const withheld = tds ? tds.tds : 0;

@@ -39,7 +39,10 @@ export function useCounts(
     "nirmaan_stack.api.counts.get_counts",
     { specs: JSON.stringify(specs) },
     swrKey ?? `counts:${JSON.stringify(specs)}`,
-    options
+    options,
+    // POST: specs can carry long `in [...]` lists (Assets: category + asset names), and as a GET query string
+    // they outgrew gunicorn's 4094-char request-line limit ("Request Line is too large"). get_counts only reads.
+    "POST"
   );
 }
 

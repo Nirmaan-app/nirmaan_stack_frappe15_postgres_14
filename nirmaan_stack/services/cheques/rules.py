@@ -158,7 +158,8 @@ def header_problem(
     cheque and needs a description. A `cancelled` one may have neither: its last payment dropped off
     (#1413). A Security Deposit cheque pays nothing, so it needs no line and no description (#1486).
     `photo_required` is True for every new Cheque except a backfilled one.
-    A post-dated cheque date is allowed.
+    A post-dated cheque date is allowed. A Security Deposit cheque may have no Cheque/Payment Date: it is
+    never cashed, and a deposit is often handed over undated.
 
     A Payment cheque is drawn on ICICI Bank, the only bank whose statement the import reads, so nothing
     else can clear it (#1516, ADR-0035 Amendment A). `drawn_anew` is True for a new Cheque and for a save
@@ -174,7 +175,7 @@ def header_problem(
         return "Type the name of the bank the cheque is drawn on."
     if not header.cheque_no:
         return "Enter the cheque number."
-    if not header.cheque_date:
+    if not header.cheque_date and cheque_type != CHEQUE_TYPE_SECURITY_DEPOSIT:
         return "Enter the Cheque/Payment Date."
     if header.amount <= 0:
         return "Enter a cheque amount greater than 0."
@@ -328,8 +329,7 @@ def secured_line_problem(line: ChequeLineInput, *, cheque_vendor: str | None, re
 
     `record` is the PO / Work Order's `{project, vendor}` (None when it does not exist). The line names one
     of the cheque's Vendor's POs or Work Orders, so a cheque made out to a typed payee names none. A Work
-    Order is paid Online, never by cheque, yet its Vendor may still hold a deposit for it: a deposit pays
-    nothing (ADR-0035 Amendment C). Its project is the record's own (the caller fills it in when the form
+    Order's Vendor may hold a deposit for it: a deposit pays nothing (ADR-0035 Amendment C). Its project is the record's own (the caller fills it in when the form
     sent none).
     """
     if not cheque_vendor:

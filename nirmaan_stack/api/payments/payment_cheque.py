@@ -9,8 +9,10 @@ Both PO / Work Order request endpoints (`project_payments.create_project_payment
 1. `cheque_header` -- the cheque the dialog sends (read off its photo), or None for Online.
 2. `refuse_unless_cheque_can_be_made` -- BEFORE `pay.insert()`. A Project Payment's `after_insert`
    commits (its notifications), so once the payment is inserted a refusal can no longer take it back.
-   A bank + cheque number already recorded raises `DuplicateChequeError`. Then `expect_new_cheque` on the
-   new payment: without it the payment's `validate` refuses a Cheque-mode insert that no cheque lists (#1552).
+   A bank + cheque number already recorded raises `DuplicateChequeError`. On a Work Order,
+   `refuse_unless_wo_cheque_matches` too: the cheque is written for what the request leaves the vendor after
+   TDS (ADR-0035 Amendment D). Then `expect_new_cheque` on the new payment: without it the payment's
+   `validate` refuses a Cheque-mode insert that no cheque lists (#1552).
 3. `put_on_new_cheque` -- after the insert: the cheques service makes the Cheque and puts the payment
    on it. Should that still fail (another user recorded the same number in between), the payment is
    withdrawn, so no Cheque payment is left without its Cheque.
@@ -23,8 +25,14 @@ import frappe
 from frappe import _
 
 from nirmaan_stack.services import cheque_payments
-from nirmaan_stack.services.cheques.payment_rules import CHEQUE_FOLLOWS_FLAG
-from nirmaan_stack.services.cheques.rules import ChequeHeader, parse_header
+from nirmaan_stack.services.cheques.payment_rules import (
+    CHEQUE_AMOUNT_FLAG,
+    CHEQUE_FOLLOWS_FLAG,
+    wo_cheque_amount_problem,
+)
+from nirmaan_stack.services.cheques.rules import WORK_ORDER_DOCTYPE, ChequeHeader, parse_header
+from nirmaan_stack.services.payment_tds import BORNE_BY_VENDOR
+from nirmaan_stack.services.tds_forecast import forecast, request_amount_as_stored
 
 #: The Cheque's tick for a cheque that pays a Credit PO term (`mark_credit_payment_cheque`).
 CREDIT_PAYMENT_CHEQUE_FIELD = "credit_payment_cheque"
@@ -67,12 +75,45 @@ def refuse_unless_cheque_can_be_made(header: ChequeHeader | None) -> None:
         frappe.throw(_(problem))
 
 
+def refuse_unless_wo_cheque_matches(
+    src, amount, gst_payment: bool, header: ChequeHeader | None, *, tds_by_company: bool = False
+) -> bool:
+    """Throw unless a Work Order cheque is written for what the request leaves the vendor (ADR-0035
+    Amendment D, rule 1): `amount` less the TDS approval would withhold today, or the whole amount when the
+    company bears it, the vendor has no rate, or it is a GST payment. Nothing for Online or a PO. Call it
+    before the payment is inserted.
+
+    `tds_by_company`: the requester chose that the company bears a TDS the vendor would otherwise bear, so
+    the cheque is written for the whole amount; approval then records the tax as Company-borne (rule 2,
+    `tds_forecast.cheque_figures`). Without it a whole-amount cheque is refused, so the company never pays a
+    vendor's TDS because a figure was typed wrong. Returns True when that choice took effect (the vendor
+    would have borne the TDS), for the caller's comment; False otherwise.
+
+    The figure is the dialog's "Write the cheque for" (`api/payments/tds_forecast.forecast_work_order_tds`):
+    the same `tds_forecast.forecast` on the amount as the request will store it. A cheque for the whole
+    amount must equal it exactly (the stored amount is whole rupees); one for the net, within ₹2.
+    """
+    if header is None or src.doctype != WORK_ORDER_DOCTYPE:
+        return False
+    stored = request_amount_as_stored(amount)
+    expected = forecast(WORK_ORDER_DOCTYPE, src.name, src.vendor, stored, gst_payment=gst_payment)
+    company_chosen = bool(tds_by_company and expected and expected["borne_by"] == BORNE_BY_VENDOR)
+    vendor_gets = stored if company_chosen or not expected else expected["vendor_gets"]
+    problem = wo_cheque_amount_problem(header.amount, vendor_gets, whole=vendor_gets == stored)
+    if problem:
+        frappe.throw(_(problem), title=_("Cheque amount"))
+    return company_chosen
+
+
 def expect_new_cheque(pay, header: ChequeHeader | None) -> None:
     """Mark the not-yet-inserted payment `pay` as getting its new Cheque right after the insert
     (`put_on_new_cheque`), which is what lets its `validate` take a Cheque-mode payment no cheque lists yet
-    (`payment_rules.CHEQUE_FOLLOWS_FLAG`). Nothing for Online."""
+    (`payment_rules.CHEQUE_FOLLOWS_FLAG`), and carry the cheque's amount, from which a Work Order payment born
+    Approved has its TDS withheld before the Cheque exists (`payment_rules.CHEQUE_AMOUNT_FLAG`). Nothing for
+    Online."""
     if header is not None:
         pay.flags[CHEQUE_FOLLOWS_FLAG] = True
+        pay.flags[CHEQUE_AMOUNT_FLAG] = header.amount
 
 
 def put_on_new_cheque(payment_name: str, header: ChequeHeader | None) -> str | None:

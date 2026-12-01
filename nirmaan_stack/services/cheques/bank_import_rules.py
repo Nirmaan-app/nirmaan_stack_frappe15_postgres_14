@@ -102,7 +102,7 @@ def pick_bank_cheque(found: Sequence[FoundCheque], *, amount) -> tuple[FoundCheq
 
 @dataclass(frozen=True)
 class DoublePayment:
-    """A payment on a cancelled cheque's PO raised after the cancel: the PO may now be paid twice."""
+    """A payment on a cancelled cheque's PO or Work Order raised after the cancel: it may now be paid twice."""
 
     payment: str
     record: str

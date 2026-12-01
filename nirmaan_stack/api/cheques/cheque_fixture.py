@@ -131,8 +131,8 @@ class ChequeFixture:
         report's save did. Tracked and committed; returns its name.
         """
         raw = frappe.parse_json(lines) if isinstance(lines, str) else (lines or [])
-        # A Work Order payment is put on a cheque only as one already in Cheque mode (in flight before spec
-        # #1477, story 88): an Online one is refused (`payment_mode.validate_cheque_mode`). Raw, test-only.
+        # A Work Order payment goes on as one already in Cheque mode, as the report's Add Cheque left them
+        # (in flight before spec #1477, story 88). Raw, test-only.
         for line in raw:
             if line.get("record_doctype") == WORK_ORDER_DOCTYPE and line.get("payment_name"):
                 frappe.db.set_value("Project Payments", line["payment_name"], "mode_of_payment", "Cheque",

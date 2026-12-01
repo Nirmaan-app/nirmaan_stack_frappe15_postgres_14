@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { forecastTotals, paymentTableFigures, requestPreviewLines, tdsColumnNote, toTdsForecast } from "./tdsPreview";
+import { TDS_BORNE_BY } from "@/types/NirmaanStack/PaymentTDSDeduction";
+
+import {
+	chequeTdsChoiceOffered,
+	forecastTotals,
+	paymentTableFigures,
+	requestPreviewLines,
+	tdsColumnNote,
+	toTdsForecast,
+	withCompanyBearingTds,
+} from "./tdsPreview";
 
 const VENDOR_BORNE = { rate: 2, tds: 200, vendor_gets: 9800, borne_by: "Vendor" } as const;
 const COMPANY_BORNE = { rate: 2, tds: 200, vendor_gets: 10000, borne_by: "Company" } as const;
@@ -105,5 +115,36 @@ describe("forecastTotals (the bulk approve dialog, from the server's forecasts)"
 		expect(forecastTotals([{ name: "PAY-1", amount: 10000 }], {})).toEqual({
 			count: 0, tds: 0, companyBorneTds: 0, gross: 0, net: 0,
 		});
+	});
+});
+
+describe("the Vendor / Company choice on a Work Order cheque (ADR-0035 Amendment D)", () => {
+	const vendor = { rate: 2, tds: 600, vendor_gets: 29400, borne_by: TDS_BORNE_BY.VENDOR } as const;
+	const company = { rate: 2, tds: 600, vendor_gets: 30000, borne_by: TDS_BORNE_BY.COMPANY } as const;
+
+	it("is offered on a Work Order cheque whose TDS the vendor would bear", () => {
+		expect(chequeTdsChoiceOffered(true, vendor)).toBe(true);
+	});
+
+	it("is not offered on a PO or Online (no match rule), a Misc / Transport Work Order, or with no TDS", () => {
+		expect(chequeTdsChoiceOffered(false, vendor)).toBe(false);
+		expect(chequeTdsChoiceOffered(true, company)).toBe(false);
+		expect(chequeTdsChoiceOffered(true, null)).toBe(false);
+		expect(chequeTdsChoiceOffered(true, undefined)).toBe(false);
+	});
+
+	it("Company: the vendor gets the whole ₹30,000 and the ₹600 is the company's", () => {
+		expect(withCompanyBearingTds(vendor, true)).toEqual(company);
+		expect(toTdsForecast(withCompanyBearingTds(vendor, true))?.net).toBe(30000);
+	});
+
+	it("Vendor (the default) leaves the forecast as the server gave it", () => {
+		expect(withCompanyBearingTds(vendor, false)).toBe(vendor);
+		expect(withCompanyBearingTds(null, true)).toBeNull();
+	});
+
+	it("keeps paise: ₹10,001 at 1% is ₹9,900.99 + ₹100.01 = ₹10,001", () => {
+		const odd = { rate: 1, tds: 100.01, vendor_gets: 9900.99, borne_by: TDS_BORNE_BY.VENDOR } as const;
+		expect(withCompanyBearingTds(odd, true)?.vendor_gets).toBe(10001);
 	});
 });

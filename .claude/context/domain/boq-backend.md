@@ -577,7 +577,8 @@ physical `validation_warnings` column on `tabBoQ Review Row` persists orphaned u
 formula-computed amount DIVERGE for the same amount cell, the editor FLAGS it (mismatch only -- never auto-fixes; the
 tendering doc is client-owned) and lets the user CHOOSE per cell which value wins, stored stickily per committed version in
 the NEW per-CELL doctype **`BoQ Cell Reconciliation Choice`** (mirrors BoQ Cell Dismissal's freeze-and-supersede model;
-identity adds `col_letter` -> PER-CELL). FOUR LOCKED decisions: **D1 default = DOCUMENT** (an unset/keep_document divergent
+identity adds `col_letter` -> PER-CELL). FOUR LOCKED decisions (D1 REVERSED by BCS-6a, owner R-BCS-158 2026-11-27: the default
+is now the CALCULATED amount - an unset divergent cell shows qty x rate; keep_document only where chosen): **D1 default = DOCUMENT** (an unset/keep_document divergent
 cell shows the document value in BOTH the grid AND the rollup -- REVERSES the prior formula-wins display; take_formula shows
 the formula value); **D2 visualization = BOTH channels** (a STRONG violet cell badge/chooser [muted-grey when resolved] +
 a new "divergence" review-strip kind carrying the unresolved count); **D3 invalidation = AUTO-RESET, SURGICAL, PER-CELL,
@@ -1903,6 +1904,26 @@ the combined, never both, so the forbidden sum is not expressible downstream.
 per-sheet, per-committed-version switch), `bcs_qty_source` + `bcs_amount_source` (JSON — the
 CONFIRMED column sources, stored as re-resolvable dicts rather than re-guessed), and
 `bcs_confirmed_by` / `bcs_confirmed_at` (who last confirmed the two columns, and when).
+
+**`BoQ Row Helper Edit`** (BCS-4) — standalone, `track_changes: 0`, autoname `BRHE-.YY.-.#####`: a field the user changed in
+a row's rate helper, saved for the row so every view of it (Supply / Install / Combined / BCS supply) starts from it. Per-row
+identity like `BoQ Row BCS Rate` (no `col_letter`), freeze-and-supersede (`edit_version` / `is_current` / `edited_at`),
+`edits` JSON `{attr_id: {value, from_kind, by, at}}`. Endpoints in `api/boq/wizard/helper_edits.py`:
+`get_row_helper_edits` (GET), `save_row_helper_edit` / `clear_row_helper_edits` (POST); `supersede_edits_for_rows` is
+internal (the Suggest worker's call, owner R-BCS-140). It holds no price and no cost. Rules: `boq-pricing-editor.md` § "A
+change carries to the row's other helpers". ⚠️ Its read index is created with an EXPLICIT name
+(`boq_row_helper_edit_sheet_row_index`): Postgres index names are schema-wide, and `frappe.db.add_index`'s default name
+(built from the field names alone) is the one `BoQ Row BCS Rate`'s index already holds, so `CREATE INDEX IF NOT EXISTS`
+skipped it silently on the first migrate.
+
+**`BoQ Summary Inputs`** (BCS-5) — standalone, `track_changes: 0`, autoname `BSI-.YY.-.#####`: what the user enters on the BoQ
+summary of a BoQ's main page - ONE current record per BoQ (freeze-and-supersede: `input_version` / `is_current` / `edited_at`):
+`area_sqft`, `covered_sheets` JSON `{"sheets": [...]}`, and per installation part a Currency figure + a Check
+(`area_cost_override` / `area_cost_overridden`, `floor_cut_override` / `floor_cut_overridden`). Endpoints in
+`api/boq/wizard/boq_summary.py`: `get_boq_summary_inputs` (GET), `save_boq_summary_inputs` (POST), Admin + Estimates only;
+`carry_summary_inputs` is internal (`revision.confirm_revision_mapping`). Its one DocPerm row is `BoQ Row BCS Rate`'s Nirmaan
+Estimates Executive row; no `boq` search index (the bare name `boq` is taken); its read index has the explicit name
+`boq_summary_inputs_boq_current_index`. Rules: `boq-pricing-editor.md` § "The BoQ summary on the BoQ's main page".
 
 ### Endpoints — `api/boq/wizard/bcs.py`
 

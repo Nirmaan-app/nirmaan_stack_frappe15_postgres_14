@@ -10,9 +10,9 @@ import { LINE_TYPE } from "./chequeLines";
  * A Security Deposit cheque (#1486, spec #1477, ADR-0035), pure so vitest covers it without React (F4).
  *
  * A deposit is handed to a vendor (or a landlord) as a guarantee and never cashed. It is made out to a Vendor
- * or a typed name, needs its photo and a typed issue date (today by default), and may name the Vendor's POs and
- * Work Orders it secures: one "Secured PO/WO" line each, record only, no payment, no amount. A Work Order is paid
- * Online, never by cheque, but its Vendor may hold a deposit for it (ADR-0035 Amendment C). It is Issued as
+ * or a typed name, needs its photo and a typed issue date (today by default), may leave the Cheque/Payment Date
+ * blank, and may name the Vendor's POs and Work Orders it secures: one "Secured PO/WO" line each, record only, no
+ * payment, no amount (ADR-0035 Amendment C). It is Issued as
  * soon as it is saved, and Cancelled ("marked returned") by Accounts with a note.
  *
  * The server is the enforcement (`services/cheques/rules.py`: `header_problem`, `secured_line_problem`,
@@ -52,7 +52,8 @@ export const makeDepositFormSchema = ({ photoRequired, today }: { photoRequired:
         }),
         bank_name: z.string().optional(),
         cheque_no: z.string().trim().min(1, "Enter the cheque number."),
-        cheque_date: z.string().min(1, "Enter the Cheque/Payment Date."),
+        /** Optional: a deposit is never cashed and is often handed over undated (`rules.header_problem`). */
+        cheque_date: z.string(),
         amount: z.coerce.number({ invalid_type_error: "Enter a cheque amount greater than 0." })
             .gt(0, "Enter a cheque amount greater than 0."),
         issue_date: z.string(),
@@ -118,7 +119,7 @@ export const depositFormFromDetail = (d: ChequeDetail): DepositFormInput => ({
     bank: d.bank,
     bank_name: d.bank_name ?? "",
     cheque_no: d.cheque_no,
-    cheque_date: d.cheque_date,
+    cheque_date: d.cheque_date ?? "",
     amount: d.amount,
     issue_date: d.issue_date ? day(d.issue_date) : "",
     payee_kind: d.vendor ? "vendor" : "typed",

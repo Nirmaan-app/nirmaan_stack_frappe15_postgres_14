@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { pathToFileURL } from "url";
 import { readJsonFixture } from "@/pages/pricing/calculatorPanelParity.harness";
+import { withNewestElectricalCodeTargets } from "@/pages/boq-wizard/rate-helper/codeTargetsOverlay.harness";
 import { DERIVATION_RULINGS, attributeRuleOrder, type RuleOrderItem } from "./itemListRuleOrder";
 
 const DATA = path.resolve(__dirname, "../../../../../nirmaan_stack/services/boq_rate_master/data");
@@ -18,7 +19,10 @@ type Cfg = { category_id: string; pipelines: Record<string, { steps: Step[] }>; 
   composite_slots?: Record<string, any>; decomposition_rules?: Record<string, any>; matching_mode?: string; [k: string]: unknown };
 type AssetFile = { items: RuleOrderItem[]; category_configs: Cfg[] };
 // READ, never imported (tsc and a whole asset); v70 is the live config the lines were approved on (P6, 2026-10-29)
-const elec = readJsonFixture<AssetFile>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v70.json")));
+// CAT-3b (PIN CAT3B P-EA70; QR-BUSBAR (a), chat-Claude 2026-11-29 12:40): the earthing lines read their target from the config's
+// top-level `code_targets` (Electrical v76 carries it; v70 predates it): v70 is given the NEWEST Electrical asset's blocks, never typed
+// (CAT-2's overlay precedent). BEFORE: `readJsonFixture<AssetFile>(...v70...)` alone (the rules page typed "Bus bar" itself).
+const elec = withNewestElectricalCodeTargets(readJsonFixture<AssetFile>(pathToFileURL(path.join(DATA, "rate_master_electrical_all_v70.json"))));
 const hvac = readJsonFixture<AssetFile>(pathToFileURL(path.join(DATA, "rate_master_hvac_all_v54.json")));
 const cfg = (id: string): Cfg => structuredClone(elec.category_configs.find((c) => c.category_id === id)!);
 const lines = (c: unknown, items: RuleOrderItem[] = elec.items) => attributeRuleOrder(c, items);
@@ -174,6 +178,9 @@ describe("ELR-4b AC1: each line is written from its source -- delete the source 
   it("earthing, conduit, junction box, lighting management and miscellaneous: every line, each by its own source", () => {
     without("earthing", (c) => { c.attribute_definitions = c.attribute_definitions.map((d) => d.id === "type" ? { ...d, values: d.values.filter((v: string) => v !== "Bus bar") } : d); return c; }, "The earthing item");
     without("earthing", (c) => { delete c.extraction_defaults!.with_busbar; return c; }, "With Bus bar");
+    // CAT-3b: no code target, no earthing-item line and no Bus bar line (never a typed fallback)
+    const noTarget = titles({ ...cfg("earthing"), code_targets: undefined });
+    expect(noTarget).toEqual(["Supply and install"]);
     without("earthing", (c) => dropSteps(c, (s) => s.step === "scale" && s.result === "install"), "Supply and install");
     without("conduit_piping", (c) => { delete c.synonyms; return c; }, "Conduit type");
     without("conduit_piping", (c) => dropSteps(c, (s) => s.step === "scale" && s.result === "install_per_mtr"), "Supply and install");

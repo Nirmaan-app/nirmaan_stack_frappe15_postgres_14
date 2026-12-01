@@ -1,13 +1,14 @@
 import { type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useFrappeFileUpload } from "frappe-react-sdk";
-import { AlertTriangle, Ban, Loader2 } from "lucide-react";
+import { AlertTriangle, Ban, CheckCircle2, Loader2 } from "lucide-react";
 
 import { FROM_PHOTO_INPUT, FromPhotoTag } from "@/components/cheques/FromPhotoTag";
 import { useChequePhotoReader, usePayeeVendorMismatch } from "@/components/cheques/useChequePhotoReader";
 import { shrinkChequePhoto } from "@/components/cheques/shrinkChequePhoto";
 import { useExistingCheque } from "@/components/cheques/useExistingCheque";
 import { CustomAttachment } from "@/components/helpers/CustomAttachment";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radiogroup";
@@ -44,16 +45,26 @@ interface Props {
 	amount?: number;
 	/** The Work Order's TDS forecast on `amount` (the server's, `toTdsForecast`), or null when nothing is withheld. */
 	tds?: TdsForecast | null;
-	/** Miscellaneous / Transportation-only Work Order: the company pays the tax on top. */
+	/** The company pays the tax on top: a Miscellaneous / Transportation-only Work Order, or chosen (`tdsChoice`). */
 	companyBorne?: boolean;
+	/**
+	 * Offer "TDS borne by: Vendor / Company" (`tdsPreview.chequeTdsChoiceOffered`): a Work Order cheque whose TDS
+	 * the vendor would bear. The choice is `value.tds_by_company`; the dialog passes `tds` and `companyBorne` as chosen.
+	 */
+	tdsChoice?: boolean;
 	/** The PO / Work Order's Vendor, whom the cheque is made out to: the photo's payee is checked against it. */
 	vendor?: string;
 	disabled?: boolean;
 	/**
-	 * False on a Work Order: its payments are paid Online (spec #1477, `chequeModeOffered`), so the
-	 * mode is shown, not chosen. The server refuses a Work Order cheque anyway.
+	 * False where Request Payment offers no Cheque (`chequeModeOffered`): the mode is shown, Online, not chosen.
+	 * A PO and a Work Order both offer it (ADR-0035 Amendment D).
 	 */
 	chequeOffered?: boolean;
+	/**
+	 * A Work Order (`chequeAmountMustMatch`): a cheque not written for "Write the cheque for" is refused, not
+	 * warned about. The dialog keeps Request disabled on the same hint (`chequeAmountHint`); the server refuses it too.
+	 */
+	amountMustMatch?: boolean;
 	/**
 	 * A Credit term requested before its due date (`creditCheque.isEarlyCreditCheque`): Cheque is the only mode,
 	 * shown, not chosen, and the cheque's date picker starts at `minChequeDate`, the term's due date.
@@ -63,13 +74,19 @@ interface Props {
 	minChequeDate?: string;
 	/** Why the cheque's date is refused (`creditCheque.creditChequeDateProblem`), shown under the fields; null when fine. */
 	chequeDateProblem?: string | null;
+	/**
+	 * With `amountMustMatch`: the server's TDS forecast call failed (`useTdsForecast.failed`), so the cheque's figure
+	 * is not known. The section says so with a Retry (`onRetryTds`); the dialog keeps Request disabled meanwhile.
+	 */
+	tdsFailed?: boolean;
+	onRetryTds?: () => void;
 }
 
 const Required = () => <span className="ml-0.5 text-red-500">*</span>;
 
 /**
  * Online / Cheque. Shared by every Project Payment request dialog (the PO page's payment terms, the
- * Work Order page, Credits). A Work Order request is Online only (`chequeOffered={false}`).
+ * Work Order page, Credits). A Work Order cheque must be written for "Write the cheque for" (`amountMustMatch`).
  *
  * Cheque mode (#1414, spec #1407) starts from the cheque's photo: it is uploaded, read, and what it
  * says fills the number, date and amount, tagged "From photo". The bank is fixed to ICICI Bank, the only
@@ -84,12 +101,16 @@ export const PaymentModeFields = ({
 	amount,
 	tds = null,
 	companyBorne = false,
+	tdsChoice = false,
 	vendor,
 	disabled,
 	chequeOffered = true,
+	amountMustMatch = false,
 	chequeOnly = false,
 	minChequeDate,
 	chequeDateProblem = null,
+	tdsFailed = false,
+	onRetryTds,
 }: Props) => {
 	const isCheque = chequeOffered && value.mode === PAYMENT_MODE_CHEQUE;
 	const chequeAmount = amount !== undefined ? chequeAmountFor(amount, tds) : undefined;
@@ -112,7 +133,7 @@ export const PaymentModeFields = ({
 
 	const photoPayee = isCheque ? reader.photo?.payee_name : undefined;
 	const payeeMismatch = usePayeeVendorMismatch(photoPayee, vendor);
-	const amountHint = isCheque && amount !== undefined ? chequeAmountHint(value.amount, amount, tds) : null;
+	const amountHint = isCheque && amount !== undefined ? chequeAmountHint(value.amount, amount, tds, { wholeExact: amountMustMatch }) : null;
 
 	const existing = useExistingCheque(isCheque ? value.cheque_no : "");
 
@@ -149,7 +170,6 @@ export const PaymentModeFields = ({
 						<span className="font-medium">Mode of Payment</span>
 						<span>Online</span>
 					</p>
-					<p className="text-[11px] text-muted-foreground">Work Order payments are paid online, never by cheque.</p>
 				</div>
 			)}
 			{chequeOffered && chequeOnly && (
@@ -186,6 +206,58 @@ export const PaymentModeFields = ({
 
 			{isCheque && (
 				<>
+					{/* A Work Order, first, before the photo: the cheque is written for this, then photographed. A PO
+					    keeps its line under the cheque's fields, as before (owner, 2026-11-30). */}
+					{amountMustMatch && tdsFailed && (
+						<div className="flex items-start justify-between gap-2 rounded-md border border-red-300 bg-red-50 px-3 py-2">
+							<p className="flex items-start gap-1.5 text-xs text-red-700">
+								<Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+								The TDS could not be worked out, so the cheque's figure is not known. Request stays disabled
+								until it is.
+							</p>
+							<Button type="button" size="sm" variant="outline" className="h-7 shrink-0" onClick={onRetryTds}>
+								Retry
+							</Button>
+						</div>
+					)}
+					{amountMustMatch && chequeAmount !== undefined && chequeAmount > 0 && (
+						<div className="rounded-md border border-primary/40 bg-primary/5 px-3 py-2">
+							{tdsChoice && tds && (
+								<div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-primary/20 pb-1.5">
+									<span className="text-xs font-medium">
+										TDS {formatToIndianRupee(tds.tds)} ({tds.ratePct}%) borne by
+									</span>
+									<RadioGroup
+										value={value.tds_by_company ? "company" : "vendor"}
+										onValueChange={(who) => set({ tds_by_company: who === "company" })}
+										className="flex gap-4"
+										disabled={disabled}
+									>
+										<div className="flex items-center gap-1.5">
+											<RadioGroupItem value="vendor" id="cheque-tds-vendor" />
+											<Label htmlFor="cheque-tds-vendor" className="text-xs">Vendor</Label>
+										</div>
+										<div className="flex items-center gap-1.5">
+											<RadioGroupItem value="company" id="cheque-tds-company" />
+											<Label htmlFor="cheque-tds-company" className="text-xs">Company</Label>
+										</div>
+									</RadioGroup>
+								</div>
+							)}
+							<p className="text-sm">
+								Write the cheque for{" "}
+								<span className="text-base font-bold tabular-nums">{formatToIndianRupee(chequeAmount)}</span>
+							</p>
+							<p className="text-[11px] text-muted-foreground">
+								{tds && !companyBorne
+									? `${formatToIndianRupee(amount)} requested − ${formatToIndianRupee(tds.tds)} TDS (${tds.ratePct}%), withheld at approval.`
+									: tds && companyBorne
+										? `The whole ${formatToIndianRupee(amount)}: the company pays the ${formatToIndianRupee(tds.tds)} TDS on top.`
+										: `The whole amount requested.`}
+								{" "}Request stays disabled until the cheque amount matches.
+							</p>
+						</div>
+					)}
 					<div className="space-y-1">
 						<Label className="text-xs">Cheque photo<Required /></Label>
 						<div className="flex flex-wrap items-center gap-2">
@@ -264,10 +336,23 @@ export const PaymentModeFields = ({
 								onChange={(e) => set({ amount: e.target.value })}
 								disabled={disabled}
 							/>
+							{amountMustMatch && chequeAmount !== undefined && Number(value.amount) > 0 && (
+								amountHint ? (
+									<p className="flex items-start gap-1 text-[11px] text-red-600">
+										<Ban className="mt-0.5 h-3 w-3 shrink-0" />
+										{`Must be ${formatToIndianRupee(amountHint.expected)}`}
+									</p>
+								) : (
+									<p className="flex items-center gap-1 text-[11px] text-green-700">
+										<CheckCircle2 className="h-3 w-3 shrink-0" />
+										Matches
+									</p>
+								)
+							)}
 						</div>
 					</div>
 
-					{chequeAmount !== undefined && chequeAmount > 0 && (
+					{!amountMustMatch && chequeAmount !== undefined && chequeAmount > 0 && (
 						<p className="text-xs">
 							Write the cheque for{" "}
 							<span className="font-semibold tabular-nums">{formatToIndianRupee(chequeAmount)}</span>
@@ -288,7 +373,16 @@ export const PaymentModeFields = ({
 							{chequeDateProblem}
 						</p>
 					)}
-					{amountHint && (
+					{amountHint && amountMustMatch && (
+						<p className="flex items-start gap-1.5 text-xs text-red-600">
+							<Ban className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+							{`The cheque is for ${formatToIndianRupee(Number(value.amount))}. Write it for ` +
+								`${formatToIndianRupee(amountHint.expected)}` +
+								(amountHint.tds && !companyBorne ? `, after ${formatToIndianRupee(amountHint.tds)} TDS` : "") +
+								`: approval takes the TDS from the cheque. Request stays disabled until it matches.`}
+						</p>
+					)}
+					{amountHint && !amountMustMatch && (
 						<p className="flex items-start gap-1.5 text-xs text-amber-700">
 							<AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
 							{amountHint.kind === "gross"

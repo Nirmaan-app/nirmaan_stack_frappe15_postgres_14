@@ -985,12 +985,23 @@ export const appRoutes: RouteObject[] = [
           // (rate-master/rateMasterRegistry.ts) for more disciplines.
           // RM-ACCESS-1 (owner 2026-10-20): ADMIN ONLY. It left PricingRoute, so Estimates lost
           // their read-only view; the calculator and the BoQ pricing panel keep pricing (they
-          // never route here). RATE_MASTER_ACCESS admits the population isNirmaanAdmin does.
+          // never route here). RATE_MASTER_ACCESS admits the population `isNirmaanAdmin || isDeveloperProfile` does.
           {
             path: "rate-master",
             element: <RoleRoute allowed={RATE_MASTER_ACCESS} what="the Rate Master" />,
             children: [
               { index: true, lazy: () => import("@/pages/pricing/rate-master/RateMasterPage") },
+            ],
+          },
+
+          // AI Suggest Records (SRS-2, owner QR-WHERE (a) 2026-11-27): every AI Suggest run's rows with their AI input,
+          // reply, final values and suggested rates. ADMIN ONLY (and the Software Developer, ADR-0055) --
+          // Rate Master's own guard; the server checks too.
+          {
+            path: "suggest-records",
+            element: <RoleRoute allowed={RATE_MASTER_ACCESS} what="the AI Suggest Records" />,
+            children: [
+              { index: true, lazy: () => import("@/pages/suggest-records/SuggestRecordsPage") },
             ],
           },
 

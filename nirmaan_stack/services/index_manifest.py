@@ -50,6 +50,15 @@ INDEXES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ('BOQs', ('project',), 'BOQs_project_idx', False),
     ('BoQ AI Run Log', ('boq',), 'boq_ai_run_log_boq', False),
     ('BoQ AI Run Log', ('status',), 'boq_ai_run_log_status', False),
+    # SRS-1 (QR-IDX (a), 2026-11-27): the Suggest run store. The unique key and the two add_index calls keep the explicit names
+    # their on_doctype_update passes; the four search_index fields take the table rule.
+    ('BoQ AI Suggest Row Record', ('boq', 'sheet_name', 'committed_version', 'excel_row'), 'boq_ai_suggest_row_record_key_unique', True),
+    ('BoQ AI Suggest Row Record', ('project',), 'boq_ai_suggest_row_record_project_index', False),
+    ('BoQ AI Suggest Row Record', ('category_id',), 'BoQ_AI_Suggest_Row_Record_category_id_idx', False),
+    ('BoQ AI Suggest Row Record', ('run_record',), 'BoQ_AI_Suggest_Row_Record_run_record_idx', False),
+    ('BoQ AI Suggest Row Record', ('run_date',), 'BoQ_AI_Suggest_Row_Record_run_date_idx', False),
+    ('BoQ AI Suggest Row Record', ('question',), 'BoQ_AI_Suggest_Row_Record_question_idx', False),
+    ('BoQ AI Suggest Run Record', ('run_id',), 'boq_ai_suggest_run_record_run_id_index', False),
     ('BoQ Category Truth Snapshot', ('boq',), 'BoQ_Category_Truth_Snapshot_boq_idx', False),
     ('BoQ Category Truth Snapshot', ('snapshot_batch',), 'BoQ_Category_Truth_Snapshot_snapshot_batch_idx', False),
     ('BoQ Category Truth Snapshot', ('boq', 'sheet_name', 'excel_row', 'discipline', 'snapshot_batch'), 'BoQ_Category_Truth_Snapshot_boq_sheet_name_excel_r_67a71145_idx', False),
@@ -89,10 +98,17 @@ INDEXES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ('BoQ Row BCS Rate', ('boq', 'sheet_name', 'committed_version', 'is_current', 'excel_row'), 'BoQ_Row_BCS_Rate_boq_sheet_name_committed_version_1e4269e7_idx', False),
     ('BoQ Row Category', ('boq',), 'BoQ_Row_Category_boq_idx', False),
     ('BoQ Row Category', ('boq', 'sheet_name', 'committed_version', 'discipline', 'is_current'), 'BoQ_Row_Category_boq_sheet_name_committed_version_3b3da27d_idx', False),
+    # BCS-FX (a miss carried since BCS-4 / BCS-5, found at BCS-FX's merge): the BCS branch's helper-edit and summary-inputs
+    # tables. The two add_index calls keep the explicit names their on_doctype_update passes; the search_index field (boq)
+    # takes the table rule, so the next migrate builds BoQ_Row_Helper_Edit_boq_idx beside Frappe's bare "boq".
+    ('BoQ Row Helper Edit', ('boq',), 'BoQ_Row_Helper_Edit_boq_idx', False),
+    ('BoQ Row Helper Edit', ('boq', 'sheet_name', 'committed_version', 'is_current', 'excel_row'), 'boq_row_helper_edit_sheet_row_index', False),
     ('BoQ Row Spec Card', ('payload_sha256', 'prompt_version', 'model'), 'boq_row_spec_card_payload_sha256_prompt_version_model_idx', True),
     ('BoQ Row Spec Card', ('boq', 'sheet'), 'BoQ_Row_Spec_Card_boq_sheet_idx', False),
     ('BoQ Sheet', ('boq',), 'BoQ_Sheet_boq_idx', False),
     ('BoQ Sheet Pricing Lock', ('boq',), 'BoQ_Sheet_Pricing_Lock_boq_idx', False),
+    # BCS-FX: BoQ Summary Inputs' add_index keeps its explicit name (BCS-5; see BoQ Row Helper Edit above).
+    ('BoQ Summary Inputs', ('boq', 'is_current'), 'boq_summary_inputs_boq_current_index', False),
     ('BoQ Template Row', ('path',), 'BoQ_Template_Row_path_idx', False),
     ('BoQ Template Row', ('sheet_name',), 'BoQ_Template_Row_sheet_name_idx', False),
     ('BoQ Template Row', ('template',), 'BoQ_Template_Row_template_idx', False),

@@ -16,7 +16,9 @@ cheque's own cancel runs that same cascade, and keeps its lines too: the payment
 its lines whatever rejects one of its payments afterwards; only a delete takes a line off it.
 
 A Work Order comes off a Security Deposit cheque once, through the patch
-`v3_0.drop_work_order_deposit_lines` (`take_work_orders_off_deposit`, spec #1514): Work Orders have no cheques.
+`v3_0.drop_work_order_deposit_lines` (`take_work_orders_off_deposit`, spec #1514): a deposit then secured POs
+only. Work Order payments may be paid by Payment cheque (ADR-0035 Amendment D); the patch's history note says what
+was true when it ran.
 
 Called from the lifecycle hooks: the payment's `on_update` (into Rejected, through
 `controllers/cheques.on_payment_rejected`) and `on_trash`, and each expense doctype's `on_trash`.
