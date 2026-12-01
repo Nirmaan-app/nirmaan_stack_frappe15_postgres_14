@@ -118,7 +118,8 @@ same "$OUT" "BLOCKED: the owner must pick the rate source." "wait prints the BLO
 # Its Definition of Done passes (a stub dod.py in its env); its session log is an hour old.
 quiet() {   # quiet <task>: a session log for the task's env, written an hour ago
   local d; d="$CH/.claude/projects/$(wt "$1" | sed 's/[^A-Za-z0-9]/-/g')"; mkdir -p "$d"
-  echo '{}' > "$d/s1.jsonl"; touch -d '1 hour ago' "$d/s1.jsonl"
+  echo '{}' > "$d/s1.jsonl"   # BSD touch (macOS, where task.sh runs) has no -d '1 hour ago'
+  touch -t "$(date -v-1H '+%Y%m%d%H%M.%S' 2>/dev/null || date -d '1 hour ago' '+%Y%m%d%H%M.%S')" "$d/s1.jsonl"
 }
 dod() { mkdir -p "$(wt "$1")/scripts/devenv"; printf 'import sys\nsys.exit(%s)\n' "$2" > "$(wt "$1")/scripts/devenv/dod.py"; }
 task s1; alive s1; quiet s1; dod s1 0; report s1 "TODO: DONE or BLOCKED, then one line on the outcome"
