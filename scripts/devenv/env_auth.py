@@ -49,38 +49,56 @@ ALLOWED = frozenset(
     }
 )
 
-QUERY = 'SELECT json_agg(DISTINCT jsonb_build_array(doctype, fieldname)) FROM "__Auth"'
+# The app reads public."__Auth" (its role has no schema of its own), so that is the table read here, by its full name.
+# An __Auth in any other schema is refused: it is not where the app reads, and an unqualified name could find it first.
+PAIRS = 'SELECT json_agg(DISTINCT jsonb_build_array(doctype, fieldname)) FROM public."__Auth"'
+ELSEWHERE = (
+    "SELECT json_agg(DISTINCT n.nspname::text) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+    "WHERE lower(c.relname) = lower('__Auth') AND n.nspname <> 'public'"
+)
 
 
 def refused(pairs: list[list[str]]) -> list[tuple[str, str]]:
     return sorted({(d, f) for d, f in pairs if (d, f) not in ALLOWED})
 
 
-def main(db: str) -> int:
+def ask(db: str, query: str) -> list:
+    """The query's one JSON value as a list ([] for NULL); ValueError when psql fails or gives anything else."""
     got = subprocess.run(
-        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", QUERY],
-        capture_output=True,
-        text=True,
+        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", query], capture_output=True, text=True
     )
     if got.returncode != 0:
-        print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key:", file=sys.stderr)
-        print(f"  {got.stderr.strip()}", file=sys.stderr)
-        return 1
+        raise ValueError(got.stderr.strip())
     text = got.stdout.strip()
+    value = json.loads(text) if text else []
+    if not isinstance(value, list):
+        raise ValueError("psql gave something other than a list")
+    return value
+
+
+def main(db: str) -> int:
     try:
-        rows = json.loads(text) if text else []
+        rows = ask(db, PAIRS)
         if not all(isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r) for r in rows):
-            raise ValueError
-    except ValueError:
-        print(f"could not read __Auth in {db}: psql gave something other than (doctype, field) pairs", file=sys.stderr)
+            raise ValueError("psql gave something other than (doctype, field) pairs")
+        schemas = ask(db, ELSEWHERE)
+        if not all(isinstance(x, str) for x in schemas):
+            raise ValueError("psql gave something other than schema names")
+    except ValueError as e:
+        print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key:", file=sys.stderr)
+        print(f"  {str(e)[:500]}", file=sys.stderr)
         return 1
     bad = refused(rows)
-    if not bad:
+    if not bad and not schemas:
         print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key)")
         return 0
-    print(f"{db}'s __Auth holds secrets outside the allowed list (scripts/devenv/env_auth.py):", file=sys.stderr)
-    for doctype, field in bad:
-        print(f"  {json.dumps(doctype)} field {json.dumps(field)}", file=sys.stderr)
+    if schemas:
+        names = ", ".join(json.dumps(x) for x in sorted(schemas))
+        print(f"{db} holds an __Auth table outside the public schema, in: {names}", file=sys.stderr)
+    if bad:
+        print(f"{db}'s __Auth holds secrets outside the allowed list (scripts/devenv/env_auth.py):", file=sys.stderr)
+        for doctype, field in bad:
+            print(f"  {json.dumps(doctype)} field {json.dumps(field)}", file=sys.stderr)
     print(
         "The template nirmaan_tpl was built with them. Rebuild it with this checkout's devenv.sh "
         "(devenv.sh template-drop; devenv.sh template-build), then run devenv.sh reset <task>. A field that is not an "

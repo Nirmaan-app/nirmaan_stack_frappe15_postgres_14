@@ -13,7 +13,7 @@ if [ ! -f /.dockerenv ]; then
   d="$HERE"; while [ "$d" != / ] && [ ! -d "$d/frappe-bench/apps/frappe" ]; do d="$(dirname "$d")"; done
   [ "$d" != / ] || { echo "FAIL  no frappe-bench/ above $HERE"; exit 1; }
   exec docker exec -i "${DEVENV_CONTAINER:-frappe_docker_devcontainer-frappe-1}" \
-    bash "/workspace/development/${HERE#"$d"/}/$(basename "$0")" "$@"
+    bash "/workspace/development/${HERE#"$d"/}/$(basename "$0")" "$@" < /dev/null
 fi
 
 T="$(cd "$(mktemp -d /tmp/test_env_keys.XXXXXX)" && pwd -P)"
@@ -34,13 +34,19 @@ SECRET="made-up-secret-value-4242"
 mkdir -p "$T/bin"
 # psql: logs each call; answers the __Auth question from $AUTH_ROWS (one "doctype<TAB>fieldname" per line), with
 # $SECRET beside each row when the question reads the password column; exits $AUTH_RC on that question.
+# $AUTH_SHADOW names other schemas that also hold an (empty) "__Auth", as Postgres would: a question about relations
+# named __Auth outside public gets them, and an unqualified "__Auth" finds the empty one first (the postgres
+# user's search path starts with its own schema).
 cat > "$T/bin/psql" <<'EOF'
 #!/bin/bash
-q="$*"; [ -t 0 ] || q="$q $(cat)"
+q="$*"; case " $* " in *" -c "*|*" -Atc "*) ;; *) q="$q $(cat)" ;; esac   # the SQL is on stdin only without -c
 printf '%s\n' "psql $q" >> "$STUB_LOG"
 case "$q" in
+  *pg_namespace*__Auth*)
+    [ -z "${AUTH_SHADOW:-}" ] || python3 -c 'import json,sys; print(json.dumps(sys.argv[1].split()))' "$AUTH_SHADOW" ;;
   *__Auth*)
     [ "${AUTH_RC:-0}" = 0 ] || { echo "ERROR: relation \"__Auth\" does not exist" >&2; exit "$AUTH_RC"; }
+    case "$q" in *'public."__Auth"'*) ;; *) [ -z "${AUTH_SHADOW:-}" ] || { echo; exit 0; } ;; esac
     with=; case "$q" in *password*) with=1 ;; esac
     python3 -c '
 import json, sys
@@ -99,6 +105,14 @@ lacks "ERROR" "reset, allowed rows only: no error"
 
 fresh; devenv reset "$TASK"
 has "re-cloned" "reset, no __Auth rows: goes on"
+
+fresh "$GK"; AUTH_SHADOW=postgres devenv reset "$TASK"
+refused "reset, an empty __Auth in another schema shadows the real one" "Document AI Settings" "gemini_api_key" "re-cloned"
+has '"postgres"' "reset, a shadow __Auth: names its schema"
+
+fresh "User	password"; AUTH_SHADOW="t_keytest" devenv reset "$TASK"
+not_rc 0 "reset, an __Auth outside public with allowed rows in public: refused"
+has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re-cloned" "reset, an __Auth outside public: no migrate"
 
 fresh; AUTH_RC=1 devenv reset "$TASK"
 not_rc 0 "reset, __Auth unreadable: refused"; lacks "re-cloned" "reset, __Auth unreadable: stops before the migrate"
