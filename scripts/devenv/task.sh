@@ -245,10 +245,33 @@ print(verdict + ("\t" + " ".join(text.split()) if verdict == "synthetic" else ""
 EOF
 }
 
+# row_state <watch_probe output> <name>: that task's row read into ROW_ALIVE, ROW_DOD, ROW_IDLE, ROW_LINE (its Status
+# paragraph) and ROW_STATE (task_state's word). A task with no row (the box did not answer) is unreachable.
+row_state() {
+  local row
+  ROW_ALIVE=- ROW_DOD=- ROW_IDLE=- ROW_LINE=""
+  row="$(printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print; exit}')"
+  [ -z "$row" ] || IFS=$'\t' read -r _ ROW_ALIVE ROW_DOD ROW_IDLE ROW_LINE <<<"$row"
+  ROW_STATE="$(task_state "$ROW_ALIVE" "$(report_word "$ROW_LINE")" "$ROW_DOD" "$ROW_IDLE")"
+}
+
+# report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
+# that calls itself provisional or in progress is not final, whatever its first word (#1807: watcher loops ended on
+# "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
+report_word() {
+  local word
+  if printf '%s\n' "$1" | grep -qiE 'provisional|in progress'; then echo NOT-FINAL; return; fi
+  word="$(printf '%s\n' "$1" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
+  if [ "$word" = BLOCKED ] && ! printf '%s\n' "$1" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
+    echo NOT-FINAL; return
+  fi
+  echo "$word"
+}
+
 WATCH_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/devbox/watch"
 
 watch_pass() {
-  local recs box names n out rc note row alive dod idle line word state detail old alerts="" f hooks
+  local recs box names n out rc note idle line state detail old alerts="" f hooks
   mkdir -p "$WATCH_DIR"
   recs="$(git config --get-regexp '^devbox-task\..*\.box$' | sed 's/^devbox-task\.\(.*\)\.box /\1 /' | sort -k2,2 -k1,1 || true)"
   echo; echo "== $(date '+%Y-%m-%d %H:%M:%S')  task watch"
@@ -263,11 +286,7 @@ watch_pass() {
       case "$rc" in 0) ;; 255) note="did not answer over SSH" ;; *) note="the probe failed on the box (exit $rc)" ;; esac
     fi
     for n in $names; do
-      row="$(printf '%s\n' "$out" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
-      alive=- dod=- idle=- line=""
-      [ -z "$row" ] || IFS=$'\t' read -r _ alive dod idle line <<<"$row"
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      state="$(task_state "$alive" "$word" "$dod" "$idle")"
+      row_state "$out" "$n"; state="$ROW_STATE" idle="$ROW_IDLE" line="$ROW_LINE"
       case "$state" in
         finished) detail="$(printf '%s\n' "$line" | sed 's/\([.!?]\)[[:space:]].*/\1/')" ;;
         stalled) detail="quiet for $((idle / 60)) min" ;;
@@ -408,7 +427,7 @@ watch_uninstall() {
 
 # box_pick: set PICK and PICK_WHY for a start without --box (the rule is in the header, under <box>).
 box_pick() {
-  local order b names n out rc busy cap alive dod idle line word
+  local order b names n out rc busy cap
   PICK="" PICK_WHY=""
   box_registry
   order="$(git config -f "$DEVBOX_REGISTRY" devbox.order || true)"
@@ -420,12 +439,10 @@ box_pick() {
     rc=0; out="$(watch_probe | ssh "${BOX_SSH_OPTS[@]}" "$BOX_SSH" bash -s -- "$BOX_CO" $names 2>/dev/null)" || rc=$?
     if [ "$rc" != 0 ]; then echo "  $b: did not answer over SSH (exit $rc)"; continue; fi
     busy=0
-    while IFS=$'\t' read -r n alive dod idle line; do
-      case "$n" in @*) continue ;; esac
-      [ -n "$alive" ] || continue
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      case "$(task_state "$alive" "$word" "$dod" "$idle")" in working|stalled) busy=$((busy + 1)) ;; esac
-    done <<<"$out"
+    for n in $names; do
+      row_state "$out" "$n"
+      case "$ROW_STATE" in working|stalled) busy=$((busy + 1)) ;; esac
+    done
     cap="${BOX_AGENTS:-1}"
     echo "  $b: $busy of $cap agents working"
     if [ "$busy" -lt "$cap" ]; then
@@ -490,7 +507,7 @@ task_hold_no_commits() {
 # prune_tasks <yes> [<auto>]: one row per recorded task (see the header); auto 1 adds watch --clean's holds. Exit 3
 # when a box did not answer.
 prune_tasks() {
-  local yes="$1" recs box names n out wout rc row alive dod idle line word h d where rows="" keep="" todo="" down=0 failed=0
+  local yes="$1" recs box names n out wout rc row h d where rows="" keep="" todo="" down=0 failed=0
   T_AUTO="${2:-0}"
   recs="$(git config --get-regexp '^devbox-task\..*\.box$' | sed 's/^devbox-task\.\(.*\)\.box /\1 /' | sort -k2,2 -k1,1 || true)"
   echo "== $(date '+%Y-%m-%d %H:%M:%S')  task prune: box tasks whose box tip a laptop ref holds"
@@ -507,13 +524,10 @@ prune_tasks() {
     fi
     [ -z "$T_NOTE" ] || echo "box $box: $T_NOTE"
     for n in $names; do
-      T_NAME="$n" T_WT="" T_TIP=- T_TRACKED=0 T_UNTRACKED=0 T_STATUS_RC=0 T_HEAD=- alive=- dod=- idle=- line=""
+      T_NAME="$n" T_WT="" T_TIP=- T_TRACKED=0 T_UNTRACKED=0 T_STATUS_RC=0 T_HEAD=-
       row="$(printf '%s\n' "$out" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
       [ -z "$row" ] || IFS=$'\t' read -r _ T_WT T_TIP T_TRACKED T_UNTRACKED T_STATUS_RC T_HEAD <<<"$row"
-      row="$(printf '%s\n' "$wout" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
-      [ -z "$row" ] || IFS=$'\t' read -r _ alive dod idle line <<<"$row"
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      T_STATE="$(task_state "$alive" "$word" "$dod" "$idle")"
+      row_state "$wout" "$n"; T_STATE="$ROW_STATE"
       d=""; for h in $TASK_HOLDS; do d="$d $(task_hold_${h//-/_})"; done; d="$(echo $d)"
       where=""
       if [ -z "$T_NOTE" ]; then
@@ -542,7 +556,7 @@ prune_tasks() {
 
 CMD="${1:-}"
 case "$CMD" in
-  start|status|done|clean) ;;
+  start|status|done|clean|wait) ;;
   prune)
     [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --yes ]; } || die "usage: task.sh prune [--yes]"
     prune_tasks "$([ $# = 2 ] && echo 1 || echo 0)"
@@ -596,8 +610,12 @@ Never push, never open a PR, never touch GitHub issues. If the task cannot be do
 EOF
 }
 
-BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""
+BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""; TIMEOUT=""
 while [ $# -gt 0 ]; do
+  if [ "$CMD" = wait ]; then
+    [ "$1" = --timeout ] && [ -z "$TIMEOUT" ] && [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "usage: task.sh wait <name> [--timeout <seconds>]"
+    TIMEOUT="$2"; shift 2; continue
+  fi
   [ "$CMD" = start ] || die "task.sh $CMD takes no options (the box comes from the record)"
   case "$1" in
     --box) FLAG_BOX="${2:?--box needs a box name}"; shift 2 ;;
@@ -618,7 +636,8 @@ elif [ "$CMD" != start ]; then
 elif [ -n "$FLAG_BOX" ]; then TASK_BOX="$FLAG_BOX"; FROM_WHERE="--box"
 else box_pick; TASK_BOX="$PICK"; FROM_WHERE="$PICK_WHY"; fi
 box_load "$TASK_BOX"
-box_show "$FROM_WHERE"
+# wait's stdout is the report's Status alone, for a script to read.
+if [ "$CMD" = wait ]; then box_show "$FROM_WHERE" >&2; else box_show "$FROM_WHERE"; fi
 
 case "$CMD" in
   start)
@@ -737,6 +756,27 @@ case "$CMD" in
       sleep 5
     done
     ok "Claude is working in '$NAME' (its first reply is in). Watch it in Orca (box $BOX_NAME). Next: task.sh status $NAME"
+    ;;
+
+  wait)
+    # One probe per pass, the one watch runs, read by the same rule. Progress goes to stderr; stdout gets the Status.
+    END=""; [ -z "$TIMEOUT" ] || END=$(( $(date +%s) + TIMEOUT ))
+    LAST=""
+    while :; do
+      RC=0; OUT="$(watch_probe | ssh "${BOX_SSH_OPTS[@]}" "$BOX_SSH" bash -s -- "$BOX_CO" "$NAME" 2>/dev/null)" || RC=$?
+      [ "$RC" = 0 ] || OUT=""
+      row_state "$OUT" "$NAME"
+      [ "$ROW_STATE" = "$LAST" ] || echo "wait  $NAME: $ROW_STATE ($(date '+%H:%M:%S'))" >&2
+      LAST="$ROW_STATE"
+      case "$ROW_STATE" in
+        finished) printf '%s\n' "$ROW_LINE"; exit 0 ;;
+        crashed) die "$NAME: crashed: no agent in its env on box $BOX_NAME and no final report. Look at the env there; task.sh start $NAME starts Claude again" ;;
+      esac
+      if [ -n "$END" ] && [ "$(date +%s)" -ge "$END" ]; then
+        echo "STOP  $NAME: still $ROW_STATE after $TIMEOUT s (--timeout)" >&2; exit 2
+      fi
+      sleep "${DEVBOX_WAIT_EVERY:-60}"
+    done
     ;;
 
   status)
