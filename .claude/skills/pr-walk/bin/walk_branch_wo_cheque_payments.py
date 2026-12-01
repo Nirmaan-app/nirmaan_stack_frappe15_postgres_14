@@ -1410,8 +1410,7 @@ def admin_c18(side: str) -> None:
         st["c18_count"] = n
         total = round(sum(cheque_amount(p) for p in pend), 2)
         wants = ([f"{n} cheque payment{'' if n == 1 else 's'} pending · {rr(total)}"]
-                 + [f"Cheque {p['cheque_no']} · {rr(cheque_amount(p))} · {p['status']}" for p in pend]
-                 + ['Shown in "Cheques issued for this WO" until the bank pays them. Click to go there.'])
+                 + [f"Cheque {p['cheque_no']} · {rr(cheque_amount(p))} · {p['status']}" for p in pend])
         card = page.locator("#cheques-issued-card")
         b = badge(page)
         if b.count():

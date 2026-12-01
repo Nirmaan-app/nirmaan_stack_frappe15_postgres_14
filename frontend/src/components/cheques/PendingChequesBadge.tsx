@@ -63,7 +63,6 @@ export const PendingChequesBadge = ({ rows, total, cardTitle }: PendingChequesBa
                             </li>
                         ))}
                     </ul>
-                    <p className="mt-1 text-muted-foreground">Shown in "{cardTitle}" until the bank pays them. Click to go there.</p>
                 </TooltipContent>
             </Tooltip>
         </TooltipProvider>
