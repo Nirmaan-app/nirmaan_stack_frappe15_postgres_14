@@ -24,8 +24,13 @@ trap 'rm -rf "$WORK"' EXIT
 
 # read_body > file: the issue body exactly as GitHub stores it (no trailing newline added or lost).
 read_body() {
-  gh issue view "$ISSUE" --json body |
-    python3 -I -c 'import json,sys; sys.stdout.buffer.write(json.load(sys.stdin)["body"].encode("utf-8"))'
+  gh issue view "$ISSUE" --json body | python3 -I -c '
+import json, sys
+try:
+    body = json.load(sys.stdin)["body"]
+except (ValueError, KeyError, TypeError):
+    sys.exit("issue_decision: could not read the body of the issue")
+sys.stdout.buffer.write(body.encode("utf-8"))'
 }
 
 # new_body <old body file> <summary> <link> > new body: the old body with the decision line added to its section.
@@ -87,14 +92,28 @@ fi
 { printf '## Decision (%s)\n\n' "$TODAY"; cat "$FILE"; } > "$WORK/comment"
 URL="$(gh issue comment "$ISSUE" --body-file "$WORK/comment")"
 echo "Posted the decision: $URL"
-# Read the body again just before writing it, so an edit made since the preview is kept.
-read_body > "$WORK/body"
-new_body "$WORK/body" "$SUMMARY" "$URL" > "$WORK/new_body"
-if ! gh issue edit "$ISSUE" --body-file "$WORK/new_body"; then
-  KEPT="$(mktemp "${TMPDIR:-/tmp}/issue_decision_body.XXXXXX")"
-  cp "$WORK/new_body" "$KEPT"
-  echo "The comment was posted ($URL), but the body of #$ISSUE was not updated. Retry the body edit alone with:" >&2
-  echo "  gh issue edit $ISSUE --body-file $KEPT" >&2
+# Everything from here runs after the comment is posted, so no failure may end the script without saying so.
+# Read the body again just before writing it, so an edit made since the preview is kept. If that read fails, write
+# nothing (writing the earlier read could undo such an edit) and print a retry built from the earlier read.
+NOT_UPDATED="The comment was posted ($URL), but the body of #$ISSUE was not updated."
+if read_body > "$WORK/body.now"; then
+  mv "$WORK/body.now" "$WORK/body"
+  REREAD=1
+else
+  REREAD=""
+fi
+if ! new_body "$WORK/body" "$SUMMARY" "$URL" > "$WORK/new_body"; then
+  echo "$NOT_UPDATED Add this line on top of its \"## Decisions (latest wins)\" section by hand:" >&2
+  echo "  - $SUMMARY ([comment]($URL))" >&2
   exit 1
 fi
-echo "Updated the Decisions section of #$ISSUE."
+if [ -n "$REREAD" ] && gh issue edit "$ISSUE" --body-file "$WORK/new_body"; then
+  echo "Updated the Decisions section of #$ISSUE."
+  exit 0
+fi
+KEPT="$(mktemp "${TMPDIR:-/tmp}/issue_decision_body.XXXXXX")"
+cp "$WORK/new_body" "$KEPT"
+echo "$NOT_UPDATED Retry the body edit alone with:" >&2
+[ -n "$REREAD" ] || echo "(built from the body as read before posting: first check that no one edited it since)" >&2
+echo "  gh issue edit $ISSUE --body-file $KEPT" >&2
+exit 1

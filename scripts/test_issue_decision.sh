@@ -29,6 +29,7 @@ case "$1 $2" in
   "issue view")
     # a second view sees $STUB/body.later when there is one: someone edited the body meanwhile
     [ -e "$STUB/viewed" ] && [ -e "$STUB/body.later" ] && cp "$STUB/body.later" "$STUB/body"
+    [ -e "$STUB/viewed" ] && [ -n "${STUB_VIEW_FAIL_2:-}" ] && { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
     touch "$STUB/viewed"
     python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1], newline="").read()}))' "$STUB/body" ;;
   "issue comment")
@@ -110,6 +111,29 @@ rc_is 0 "edit fails: the retry command runs"
 printf '## Problem\n\nThe body goes stale.\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
   "$TODAY" "$LINK" > "$STUB/want_body"
 same_file "$STUB/edited" "$STUB/want_body" "edit fails: the retry writes the body with the posted comment's link"
+
+# ---- the second read of the body failing after the comment was posted also says so and prints a working retry
+fresh reread-fails
+printf '## Problem\n\nThe body goes stale.\n' > "$STUB/body"
+STUB_VIEW_FAIL_2=1 decide 77 "$STUB/decision.md" --yes
+rc_is 1 "re-read fails: exits 1"
+[ -e "$STUB/comment" ] || fail "re-read fails: the comment was not posted"
+has "not updated" "re-read fails: says the body was not updated"
+absent "$STUB/edited" "re-read fails: the body is not written from the earlier read on its own"
+case "$OUT" in *Traceback*) fail "re-read fails: prints a Python traceback" ;; esac
+pass "re-read fails: no Python traceback"
+RETRY="$(printf '%s\n' "$OUT" | grep -m1 '^  gh issue edit 77 --body-file ' || true)"
+[ -n "$RETRY" ] || fail "re-read fails: prints the retry command"
+pass "re-read fails: prints the retry command"
+run bash -c "$RETRY"
+rc_is 0 "re-read fails: the retry command runs"
+printf '## Problem\n\nThe body goes stale.\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "re-read fails: the retry writes the body read before posting, with the link"
+
+# ---- the script runs as the docs write it, by its path, not only through bash
+[ -x "$HERE/issue_decision.sh" ] || fail "issue_decision.sh is not executable, so 'scripts/issue_decision.sh ...' fails"
+pass "issue_decision.sh is executable"
 
 # ---- refusals: a blank or missing decision file, or wrong arguments, say why and ask gh nothing
 fresh refusals
