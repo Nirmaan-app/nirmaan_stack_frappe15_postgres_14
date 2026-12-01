@@ -75,6 +75,10 @@ box_load() {
   [ -n "$BOX_SSH" ] || die "no box '$name' in $DEVBOX_REGISTRY (boxes: $(box_names | tr '\n' ' '))"
   [ -n "$BOX_CO" ] || die "box $name has no checkout: git config -f $DEVBOX_REGISTRY box.$name.checkout <path under its home>"
   case "$BOX_CO" in /*|"~"*) die "box.$name.checkout is relative to the box user's home (got $BOX_CO)" ;; esac
+  # Callers put it unquoted in commands the box's shell runs (~/$BOX_CO/...): only characters that shell leaves alone,
+  # so the folder a check looked at is the folder that runs (#1806).
+  [[ "$BOX_CO" =~ ^[A-Za-z0-9._/-]+$ ]] \
+    || die "box.$name.checkout may hold only letters, digits, '.', '_', '-' and '/' (got $BOX_CO)"
   case "$BOX_ORCA" in ""|env:?*) ;; *) die "box.$name.orca: env:<paired Orca server name> (got $BOX_ORCA)" ;; esac
   case "$BOX_AGENTS" in *[!0-9]*) die "box.$name.agents: a number (got $BOX_AGENTS)" ;; esac
   case "$BOX_LAUNCH" in ""|laptop|box) ;; *) die "box.$name.launch: laptop or box (got $BOX_LAUNCH)" ;; esac

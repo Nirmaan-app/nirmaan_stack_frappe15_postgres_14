@@ -96,6 +96,20 @@ stopped "a .DS_Store folder"
 level_box; echo x > "$BOXCO/scripts/devenv/.other"; send
 stopped "another dotfile"; has ".other" "the dotfile is named"
 
+# ---- a checkout the box's shell would read two ways: listed as written, run after a glob or a $ expands. Only
+# letters, digits, '.', '_', '-' and '/' are taken; every other character is refused before SSH.
+for co in 'co[x]' 'co?' 'co*' 'c$HOME' 'co x' "co'x" 'co;x' 'co\x'; do
+  level_box; mkdir -p "$BOXH/$co/scripts" "$BOXH/cox/scripts"
+  cp -R "$LAP/scripts/devenv" "$BOXH/$co/scripts/devenv"; cp -R "$LAP/scripts/devenv" "$BOXH/cox/scripts/devenv"
+  printf '#!/bin/bash\necho OTHER-COPY-RAN\n' > "$BOXH/cox/scripts/devenv/data.sh"
+  git config -f "$DEVBOX_REGISTRY" box.r7.checkout "$co"; send
+  not_rc 0 "checkout '$co': refused"; lacks "OTHER-COPY-RAN" "checkout '$co': no other copy runs"
+  has "checkout" "checkout '$co': the stop names the checkout"
+  ! grep -q incoming "$STUB_LOG" && pass "checkout '$co': nothing copied" || fail "checkout '$co': the backup was copied"
+  rm -rf "$BOXH/$co" "$BOXH/cox"
+done
+git config -f "$DEVBOX_REGISTRY" box.r7.checkout co
+
 # ---- no scripts/devenv on the box at all
 level_box; rm -rf "$BOXCO/scripts/devenv"; send
 stopped "a box with no scripts/devenv"
