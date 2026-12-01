@@ -23,5 +23,5 @@ def get_extractor(settings):
 
 
 def extract(content, file_ext, settings, doc_kind):
-    """Return (raw_text, entities) from the configured provider."""
+    """Return (raw_text, entities, line_items) from the configured provider."""
     return get_extractor(settings).extract(content, file_ext, settings, doc_kind)
