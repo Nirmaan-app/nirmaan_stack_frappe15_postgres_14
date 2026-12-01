@@ -1,4 +1,5 @@
-import { Badge } from "@/components/ui/badge";
+import { badgeVariants } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatToRoundedIndianRupee } from "@/utils/FormatPrice";
 import type { PendingChequePayment } from "@/utils/cheques/transactionDetails";
@@ -35,25 +36,23 @@ export const PendingChequesBadge = ({ rows, total, cardTitle }: PendingChequesBa
         <TooltipProvider delayDuration={100}>
             <Tooltip>
                 <TooltipTrigger asChild>
-                    <Badge
-                        variant="outline"
-                        role="button"
-                        tabIndex={0}
+                    {/* A real <button>, not <Badge>: the tooltip places itself from its trigger's DOM node, which it
+                        reaches through a ref, and Badge (a plain function component) passes no ref on; with it the
+                        hover opened at its starting spot above the page. A button also takes Enter / Space itself. */}
+                    <button
+                        type="button"
                         aria-label={`${heading}. Go to ${cardTitle}`}
                         onClick={scrollToChequesCard}
-                        onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                scrollToChequesCard();
-                            }
-                        }}
-                        className="cursor-pointer gap-1 whitespace-nowrap border-yellow-300 bg-yellow-50 px-2 py-0.5 text-xs font-normal text-yellow-800 hover:bg-yellow-100 focus:ring-0 focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-yellow-500"
+                        className={cn(
+                            badgeVariants({ variant: "outline" }),
+                            "cursor-pointer gap-1 whitespace-nowrap border-yellow-300 bg-yellow-50 px-2 py-0.5 text-xs font-normal text-yellow-800 hover:bg-yellow-100 focus:ring-0 focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-yellow-500"
+                        )}
                     >
                         Cheque Pending
                         <span className="min-w-[1.25rem] rounded-full bg-yellow-200 px-1.5 text-center text-[11px] font-semibold leading-4 tabular-nums">
                             {rows.length}
                         </span>
-                    </Badge>
+                    </button>
                 </TooltipTrigger>
                 <TooltipContent className="max-w-sm text-xs">
                     <p className="mb-1 font-semibold">{heading}</p>
