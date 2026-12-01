@@ -15,7 +15,7 @@ pass() { N=$((N + 1)); echo "ok    $1"; }
 run() { RC=0; OUT="$("$@" 2>&1)" || RC=$?; }
 rc_is() { [ "$RC" = "$1" ] || fail "$2 (exit $RC, want $1)"; pass "$2"; }
 has() { case "$OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (output lacks: $1)" ;; esac; }
-same_file() { cmp -s "$1" "$2" || { echo "--- got:"; cat -A "$1"; echo "--- want:"; cat -A "$2"; fail "$3"; }; pass "$3"; }
+same_file() { cmp -s "$1" "$2" || { echo "--- got:"; cat -vet "$1"; echo "--- want:"; cat -vet "$2"; fail "$3"; }; pass "$3"; }
 absent() { [ ! -e "$1" ] || fail "$2 ($1 exists)"; pass "$2"; }
 
 mkdir -p "$T/bin"
@@ -177,6 +177,27 @@ decide 77 "$STUB/decision.md" --yes
 printf '## Decisions (latest wins) \n\nNewest first.\n\n- %s: Drop the re-scan step. ([comment](%s))\n- old one\n' \
   "$TODAY" "$LINK" > "$STUB/want_body"
 same_file "$STUB/edited" "$STUB/want_body" "prose kept above the list; a '#' heading as the summary loses its '#'"
+
+# ---- a '#' with text right after it is an issue reference, not a heading mark: the summary keeps it
+fresh issue-ref
+printf '## Problem\n' > "$STUB/body"
+printf '#1784 is superseded: drop the re-scan step.\n' > "$STUB/decision.md"
+decide 77 "$STUB/decision.md" --yes
+printf '## Problem\n\n## Decisions (latest wins)\n\n- %s: #1784 is superseded: drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "a '#1784' summary keeps its issue reference"
+
+# ---- a first line that is only a heading mark has no text: the summary is the next line with text
+fresh bare-heading
+printf '## Problem\n' > "$STUB/body"
+printf '##\n\n  ###   Drop the re-scan step.\n' > "$STUB/decision.md"
+decide 77 "$STUB/decision.md" --yes
+printf '## Problem\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "a bare '##' line is skipped; the summary is the next line with text"
+printf '##\n#\n' > "$STUB/marks.md"
+decide 77 "$STUB/marks.md" --yes
+rc_is 2 "a file of heading marks only: refused as blank"
 
 # ---- someone edits the body after the preview: the write builds on their edit, not on the first read
 fresh moved-on

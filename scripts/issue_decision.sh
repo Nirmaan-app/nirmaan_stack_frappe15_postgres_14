@@ -2,7 +2,8 @@
 # Records an owner decision on a GitHub issue: posts the decision as a comment headed "Decision (YYYY-MM-DD)", and
 # adds a dated line linking that comment to the top of the issue body's "## Decisions (latest wins)" section,
 # creating the section at the end of the body when it is missing. No other byte of the body changes.
-# Without --yes it only prints the new body's diff. The summary on the line is the file's first non-blank line.
+# Without --yes it only prints the new body's diff. The summary on the line is the file's first line
+# with text, less any heading mark.
 # Usage: scripts/issue_decision.sh <issue> <file> [--yes]
 set -euo pipefail
 
@@ -13,12 +14,19 @@ for a in "$@"; do case "$a" in --yes) YES=1 ;; -*) usage ;; *) ARGS+=("$a") ;; e
 [ "${#ARGS[@]}" = 2 ] || usage
 ISSUE="${ARGS[0]}" FILE="${ARGS[1]}"
 [ -f "$FILE" ] || refuse "no such file: $FILE"
-FIRST="$(grep -m1 -v '^[[:space:]]*$' "$FILE" || true)"
+# The summary: the first line with text once a Markdown heading mark ('#' to '######' then a space or the line's end)
+# is taken off. A '#' with text right after it, as in '#1784', is kept: it is an issue reference, not a heading mark.
+FIRST=""
+while IFS= read -r LINE || [ -n "$LINE" ]; do
+  LINE="${LINE%$'\r'}"
+  LINE="${LINE#"${LINE%%[![:space:]]*}"}"
+  [[ "$LINE" =~ ^#{1,6}([[:space:]]|$) ]] && LINE="${LINE#"${BASH_REMATCH[0]%[[:space:]]}"}"
+  LINE="${LINE#"${LINE%%[![:space:]]*}"}"
+  [ -z "$LINE" ] || { FIRST="$LINE"; break; }
+done < "$FILE"
 [ -n "$FIRST" ] || refuse "the decision file is blank: $FILE"
-FIRST="${FIRST%$'\r'}"
-while [ "${FIRST#\#}" != "$FIRST" ]; do FIRST="${FIRST#\#}"; done
 TODAY="$(date +%F)"
-SUMMARY="$TODAY: ${FIRST# }"
+SUMMARY="$TODAY: $FIRST"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/issue_decision.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
