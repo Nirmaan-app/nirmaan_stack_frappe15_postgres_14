@@ -23,7 +23,7 @@ from pypdf import PdfReader, PdfWriter
 
 from nirmaan_stack.api.background_ops import collect_result, get_status
 from nirmaan_stack.api.hod import binder
-from nirmaan_stack.held_queue_fixture import HeldQueue
+from nirmaan_stack.test_held_queue_fixture import HeldQueue
 from nirmaan_stack.services import background_ops
 
 SYSTEM = "HVAC"

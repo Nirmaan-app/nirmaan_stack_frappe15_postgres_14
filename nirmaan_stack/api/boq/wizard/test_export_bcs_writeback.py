@@ -33,10 +33,10 @@ from nirmaan_stack.api.boq.wizard.export_bcs_writeback import (
     _amount_body,
     _builtin_total,
     _margin_body,
-    _next_empty_col,
+    _next_free_col,
     _generate_internal_workbook,
     _guarded,
-    _next_empty_col,
+    _next_free_col,
     _ref_to_excel,
     _tree_to_excel,
     export_priced_workbook_with_bcs,
@@ -239,9 +239,9 @@ class TestExcelEmitters(FrappeTestCase):
         ws["G2"] = "an estimator note one past the mapped edge"
         ws["H5"] = 0                      # a genuine 0 is CONTENT, not emptiness
         ws["I3"] = ""                     # an empty string is NOT content
-        self.assertEqual(_next_empty_col(ws, 7), 9, "G and H are taken; I is free")
-        self.assertEqual(_next_empty_col(ws, 9), 9, "an already-empty start is returned as is")
-        self.assertEqual(_next_empty_col(ws, 20), 20)
+        self.assertEqual(_next_free_col(ws, 7, 1), 9, "G and H are taken; I is free")
+        self.assertEqual(_next_free_col(ws, 9, 1), 9, "an already-empty start is returned as is")
+        self.assertEqual(_next_free_col(ws, 20, 1), 20)
 
     def test_every_emitted_formula_starts_with_an_equals_sign(self):
         """openpyxl types a cell as a formula from the leading `=`. Without it the workbook
@@ -1086,6 +1086,10 @@ class TestPlacementCombinedRateAndEverySkip(FrappeTestCase):
         covered = set(self.result["cost_skipped"].values()) | {
             "this is a general-specs sheet, which carries no priced rows",
             "cost tracking is switched off for this sheet",
+            # Pinned on the merged-items fixture: test_export_merged_rows
+            # .test_a_sheet_whose_every_cost_is_on_a_merged_row_gets_no_cost_block_and_says_why
+            "every cost on this sheet is on a merged row, below its item's top row, so none "
+            "was written",
         }
         # ⚠️ A MARGIN SKIP IS REPORTED ON THE BLOCK, NOT IN `cost_skipped` -- the sheet DID get
         # a cost block, so it is not a skipped block. Slice 6 added three such reasons, and

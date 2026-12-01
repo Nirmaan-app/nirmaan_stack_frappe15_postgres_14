@@ -44,4 +44,6 @@ export interface OutflowRowMatchDocType {
 	reversal_reason?: string | null
 	/** Source : Data */
 	source?: string | null
+	/** Line Identity : Data */
+	line_identity?: string | null
 }

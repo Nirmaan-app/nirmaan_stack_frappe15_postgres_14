@@ -826,7 +826,7 @@ class TestCategoryCarryLayer(FrappeTestCase):
             # shared across every layer so the client reads one shape, and asserting the WHOLE
             # dict (not a subset) is what catches a bucket silently changing meaning.
             {"carried": 3, "replaced": 0, "kept": 0, "unmatched": 1,
-             "ineligible": 1, "dropped": 0},
+             "merged_row": 0, "ineligible": 1, "dropped": 0},
         )
 
     # ---- the new guard ----

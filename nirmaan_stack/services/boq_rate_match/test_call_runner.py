@@ -487,3 +487,64 @@ class TestSiteSlotsFailing(FrappeTestCase):
         self.assertEqual(out.not_sent, ["S2", "S3", "S4"])
         self.assertEqual(sorted(out.results), ["S0", "S1"], "the calls already in flight finish and are recorded")
         self.assertTrue(all(r.ok for r in out.results.values()))
+
+
+class _Interleave(_FakeSiteSlots):
+    """Site slots that order the threads: A takes "t1"; B's try_take marks `b_asking` and, when `b_waits`, blocks until
+    A's slot is given back, as a slow Redis round trip that ends after the stop would. Records every give_back."""
+
+    def __init__(self, b_waits):
+        super().__init__()
+        self.b_waits = b_waits
+        self.b_asking = threading.Event()
+        self.a_back = threading.Event()
+        self.given_back = []
+
+    def try_take(self):
+        self.taken += 1
+        if self.taken > 1:
+            self.b_asking.set()
+            if self.b_waits:
+                self.a_back.wait(5)
+        return f"t{self.taken}"
+
+    def give_back(self, token):
+        self.given_back.append(token)
+        if token == "t1":
+            self.a_back.set()
+
+
+class TestNothingSentOnceStopped(FrappeTestCase):
+    """#1795: once the run has a stop_reason no AI call is sent, whatever point a request had reached. A fails with a
+    429 only once B is asking for its site slot."""
+
+    def _run(self, slots, thread_cls=threading.Thread):
+        def a_fails_once_b_asks(_kw):
+            slots.b_asking.wait(5)
+            return HttpErr(429, "rate_limit_error")
+
+        client = FakeClient({"A": [a_fails_once_b_asks]})
+        limits = cr.Limits(calls_at_once=4, retry_wait_s=0, burst_failures=10, burst_window_s=60,
+                           max_request_tokens=100000, site_calls_at_once=2)
+        module = SimpleNamespace(Thread=thread_cls, Condition=threading.Condition, Event=threading.Event)
+        with patch.object(cr.site_ai_slots, "SiteSlots", slots), patch.object(cr, "threading", module):
+            out = cr.run([_req("A"), _req("B")], limits=limits, client=client)
+        self.assertEqual(out.stop_reason, cr.STOP_RATE_LIMIT)
+        self.assertEqual([name for name, _kw in client.calls], ["A"], "B was sent after the stop")
+        self.assertEqual(out.not_sent, ["B"])
+        self.assertEqual(sorted(out.results), ["A"])
+        self.assertEqual(sorted(slots.given_back), ["t1", "t2"], "the slot B took is given back")
+
+    def test_a_request_whose_site_slot_comes_after_the_stop_is_not_sent(self):
+        self._run(_Interleave(b_waits=True))
+
+    def test_a_request_whose_first_send_comes_after_the_stop_is_not_sent(self):
+        slots = _Interleave(b_waits=False)
+
+        class StartsBAfterAEnded(threading.Thread):
+            def start(self):
+                if self._args and getattr(self._args[0], "name", None) == "B":
+                    slots.a_back.wait(5)
+                super().start()
+
+        self._run(slots, StartsBAfterAEnded)

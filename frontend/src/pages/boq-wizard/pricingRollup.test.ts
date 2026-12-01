@@ -10,7 +10,11 @@ import {
   rollupByParent,
   minPreambleDepth,
   defaultCollapsedSet,
+  amountExceptions,
+  rateWithoutQuantity,
+  installAboveSupply,
 } from "./pricingRollup";
+import { SUSPECT_INSTALL_TO_SUPPLY_RATIO, RATE_ONLY_QTY_TEXTS, isRateOnlyQtyText } from "./reconcile";
 import type {
   AmountFormulaNode,
   AmountFormulaRef,
@@ -113,6 +117,21 @@ describe("rollupByParent", () => {
     const result = rollupByParent(rows, cds);
     expect(result.columns.map((c) => c.col)).toEqual(["G"]);
     expect(root(result, 0)!.totals["G"]).toBe(45000); // 40*1120 + 2*100
+  });
+
+  it("a MERGED row (spec #1773) adds nothing to the Summary, even with a qty and a rate", () => {
+    const cds = [
+      desc("D", "qty_total", "qty_total"),
+      desc("E", "rate_combined", "rate_combined"),
+      desc("G", "amount_total", "amount_total"),
+    ];
+    const rows = [
+      prow({ row_index: 0, effective_parent_index: null, effective_classification: "preamble", description: "P" }),
+      prow({ row_index: 1, effective_parent_index: 0, effective_classification: "line_item", description: "top", qty_total: 2, rate_combined: 100 }),
+      prow({ row_index: 2, effective_parent_index: 0, effective_classification: "line_item", description: "merged", qty_total: 2, rate_combined: 100, merged_into_row: 7 }),
+    ];
+    const result = rollupByParent(rows, cds);
+    expect(root(result, 0)!.totals["G"]).toBe(200); // the top row's 2*100 only
   });
 
   // ── T4: VRF-like -- FULL per-area + scalar supply/install/total split (maximal) ──
@@ -545,9 +564,11 @@ describe("rollupByParent reconciliation-choice resolution (Cluster B)", () => {
     }),
   ];
 
-  it("DEFAULTS a divergent cell to the DOCUMENT value when unset (D1)", () => {
+  // BCS-6a MOVED CHECK (owner R-BCS-158, 2026-11-27: "defaulyt case should be to keep the calculated
+  // amount" -> "2 yes agree"): until BCS-6a an unset divergent cell rolled up the DOCUMENT value (80).
+  it("DEFAULTS a divergent cell to the CALCULATED value when unset -- BCS-6a, owner R-BCS-158", () => {
     const res = rollupByParent(rows(), CDS, FORMULAS, []); // no choices
-    expect(root(res, 0)!.totals["F"]).toBe(80); // document, NOT the formula's 50
+    expect(root(res, 0)!.totals["F"]).toBe(50); // the formula's 10 x 5, NOT the document's 80
   });
 
   it("take_formula resolves the cell to the FORMULA value", () => {
@@ -557,7 +578,7 @@ describe("rollupByParent reconciliation-choice resolution (Cluster B)", () => {
     expect(root(res, 0)!.totals["F"]).toBe(50);
   });
 
-  it("keep_document keeps the document value (same as unset)", () => {
+  it("keep_document keeps the document value (only where the user picked it, BCS-6a)", () => {
     const res = rollupByParent(rows(), CDS, FORMULAS, [
       { excel_row: 34, col_letter: "F", choice: "keep_document" },
     ]);
@@ -645,10 +666,11 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
   });
 
   // One tiny line at 90% margin beside one huge line at 2%.
+  // BCS-6a (moved checks, third table): the rate is marked as entered in the app, so the Amount on screen is qty x rate.
   const skewedRows = () => [
     prow({ row_index: 0, source_row_number: 10, effective_parent_index: null, effective_classification: "preamble", description: "Section", node_type: "Preamble" }),
-    prow({ row_index: 1, source_row_number: 11, effective_parent_index: 0, effective_classification: "line_item", description: "tiny", node_type: "Line Item", qty_total: 1, rate_combined: 10 }),
-    prow({ row_index: 2, source_row_number: 12, effective_parent_index: 0, effective_classification: "line_item", description: "huge", node_type: "Line Item", qty_total: 1, rate_combined: 1_000_000 }),
+    prow({ row_index: 1, source_row_number: 11, effective_parent_index: 0, effective_classification: "line_item", description: "tiny", node_type: "Line Item", qty_total: 1, rate_combined: 10, priced_rate_combined: true }),
+    prow({ row_index: 2, source_row_number: 12, effective_parent_index: 0, effective_classification: "line_item", description: "huge", node_type: "Line Item", qty_total: 1, rate_combined: 1_000_000, priced_rate_combined: true }),
   ];
 
   it("B1 no BCS input -> bcs is null and nothing else changes (pre-BCS-S5 callers unaffected)", () => {
@@ -669,6 +691,21 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
     expect(pct).toBeCloseTo(2.00088, 4);
     expect(pct).not.toBeCloseTo(46, 0); // the mean of the two lines' 90% and 2%
     expect(pct).not.toBeCloseTo(92, 0); // their sum
+  });
+
+  it("a MERGED row's stored cost is dormant: the Summary's cost side skips it (#1773 review)", () => {
+    // Row 13 is merged into row 12 but kept a Qty of its own; its cost was stored before it was
+    // known to be merged.
+    const rows = [
+      ...skewedRows(),
+      prow({ row_index: 3, source_row_number: 13, effective_parent_index: 0, effective_classification: "note", description: "merged", node_type: "Other", qty_total: 1, merged_into_row: 12 }),
+    ];
+    const res = rollupByParent(
+      rows, BCS_CDS, [], [],
+      bcsInput([{ excel_row: 11, combined_rate: 1 }, { excel_row: 13, combined_rate: 500 }]),
+    );
+    expect(res.bcs!.byRowIndex.get(0)!.cost).toBe(1);
+    expect(res.bcs!.grand.cost).toBe(1);
   });
 
   it("B3 THE CONSISTENCY RULE: tendered IS the node's own rolled amount total, to the last unit", () => {
@@ -710,7 +747,9 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
   it("B7 every node gets an entry, and a priced PREAMBLE's own cost counts exactly once", () => {
     const rows = skewedRows();
     // Give the preamble itself a quantity, so it carries a cost of its own beside its children's.
-    rows[0] = prow({ ...rows[0], qty_total: 2 });
+    // BCS-6a MOVED CHECK: the preamble also gets a BoQ rate -- the test is about a PRICED preamble, and
+    // since BCS-6a (owner R-BCS-158 1) a row with no rate anywhere is left out of the margin, cost too.
+    rows[0] = prow({ ...rows[0], qty_total: 2, rate_combined: 7 });
     const res = rollupByParent(
       rows, BCS_CDS, [], [],
       bcsInput([
@@ -722,5 +761,139 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
     expect([...res.bcs!.byRowIndex.keys()].sort((a, b) => a - b)).toEqual([0, 1, 2]);
     expect(res.bcs!.byRowIndex.get(0)!.cost).toBe(11); // 6 + 1 + 4, the preamble's own once
     expect(res.bcs!.grand.cost).toBe(11);
+  });
+
+  // ── BCS-6a P2f / D2 / D3 through the real entry point ──────────────────────────────────────────
+  it("BCS-6a P2f (-) a row with NO rate anywhere is left out of the margin: its cost AND its amount (owner R-BCS-158 1)", () => {
+    const rows = skewedRows();
+    rows[0] = prow({ ...rows[0], qty_total: 2 }); // the preamble: a quantity and a BCS rate, but NO BoQ rate anywhere
+    const res = rollupByParent(
+      rows, BCS_CDS, [], [],
+      bcsInput([{ excel_row: 10, combined_rate: 3 }, { excel_row: 11, combined_rate: 1 }, { excel_row: 12, combined_rate: 4 }]),
+    );
+    expect(res.bcs!.byRowIndex.get(0)!.cost).toBe(5); // 1 + 4: the rate-less preamble's 2 x 3 is left out
+    expect(res.bcs!.grand.cost).toBe(5);
+    expect(res.bcs!.grand.tendered).toBe(1_000_010); // its (absent) amount adds nothing either
+  });
+
+  it("BCS-6a D2 (+) no BOQ Total formula and NO confirmed amount source: the Summary still has an amount and a margin", () => {
+    // 267 HVAC-BOQ shape: bcs_amount_source null -> before BCS-6a the panel showed no amount and a blank % Margin.
+    const input = { ...bcsInput([{ excel_row: 11, combined_rate: 1 }, { excel_row: 12, combined_rate: 980_000 }]), amountSource: null };
+    const res = rollupByParent(skewedRows(), BCS_CDS, [], [], input);
+    expect(res.bcs!.grand.tendered).toBe(1_000_010); // the sheet's own Amount (Total) column (bcsAmountColumns)
+    expect(res.bcs!.grand.cost).toBe(980_001);
+    expect(res.bcs!.grand.margin.kind).toBe("value");
+  });
+
+  it("BCS-6a D3 (+) an install-only row counts its install amount in the Summary's margin (217 ELE-2F row 377 shape)", () => {
+    const d = (col: string, vf: string) => desc(col, vf, vf);
+    const cds = [d("D", "qty_total"), d("E", "rate_supply"), d("F", "rate_install"), d("G", "amount_supply"), d("H", "amount_install"), d("I", "amount_total")];
+    const ref = (vf: string) => ({ ref: { value_field: vf, value_key: null, rate_subkey: null } });
+    const fm = (target: string, formula: unknown) => ({ target_value_field: target, target_value_key: null, target_rate_subkey: null, formula }) as never;
+    const formulas = [
+      fm("amount_supply", { op: "*", operands: [ref("qty_total"), ref("rate_supply")] }),
+      fm("amount_install", { op: "*", operands: [ref("qty_total"), ref("rate_install")] }),
+      fm("amount_total", { op: "+", operands: [ref("amount_supply"), ref("amount_install")] }),
+    ];
+    const rows = [prow({ row_index: 0, source_row_number: 377, effective_parent_index: null, effective_classification: "line_item",
+      description: "install-only lump sum", node_type: "Line Item", qty_total: 1, rate_install: 180000, priced_rate_install: true })];
+    const res = rollupByParent(rows, cds, formulas, [], {
+      ratesByExcelRow: new Map([[377, { excel_row: 377, supply_rate: 0, install_rate: 125000, combined_rate: null } as never]]),
+      kinds: ["supply", "install"] as const, qtySource: QTY_SOURCE, amountSource: null,
+    });
+    expect(res.grandTotals["I"]).toBe(180000); // QR-POISON (a): the Amount (Total) cell shows the one side too
+    expect(res.bcs!.grand.tendered).toBe(180000); // and the margin counts it
+    expect(res.bcs!.grand.cost).toBe(125000);
+    expect(res.bcs!.grand.margin).toEqual({ kind: "value", value: (1 - 125000 / 180000) * 100 });
+  });
+});
+
+// ── BCS-6a K2c: the note's 4th point (owner ANSWER 12, 2026-11-27 10:43) ────────────────────────────────────────────────
+// "The rates/amounts on these rows appear incorrect." A Preamble / Line Item row is listed when (1) a rate is present but the
+// quantity is missing or 0, or (2) the install rate is more than SUSPECT_INSTALL_TO_SUPPLY_RATIO x the supply rate (both > 0).
+// No comparison with the uploaded file's amount. It drops out once the user picked a value on one of its amount cells.
+describe("BCS-6a K2c -- rows whose rates appear incorrect (the note's 4th point)", () => {
+  const D = [desc("D", "qty_total", "qty_total"), desc("E", "rate_supply", "rate_supply"), desc("F", "rate_install", "rate_install"),
+    desc("G", "amount_supply", "amount_supply"), desc("H", "amount_install", "amount_install")];
+  const line = (er: number, p: Partial<PricedRow>) => prow({ row_index: er, source_row_number: er, effective_parent_index: null,
+    effective_classification: "line_item", node_type: "Line Item", description: `r${er}`, ...p });
+  // BOQ-26-00186 'HVAC WORKS' row 49: qty 460, supply 945, an AMOUNT (4,34,700) read into the install rate column.
+  const r49 = line(49, { qty_total: 460, rate_supply: 945, rate_install: 434700 });
+  // BOQ-26-00012 'HVAC - Low side' row 48: no quantity, supply 3,600, install 360.
+  const r48 = line(48, { rate_supply: 3600, rate_install: 360 });
+
+  it("the ratio is a named setting (1.5)", () => {
+    expect(SUSPECT_INSTALL_TO_SUPPLY_RATIO).toBe(1.5);
+  });
+  it("(+) rule (2): 00186 row 49 shape - install 4,34,700 > 1.5 x supply 945", () => {
+    expect(installAboveSupply(r49, D)).toBe(true);
+    expect(rateWithoutQuantity(r49, D)).toBe(false);
+    expect(amountExceptions([r49], D).suspect).toEqual([49]);
+  });
+  it("(+) rule (1): 00012 row 48 shape - a rate (3,600) and no quantity", () => {
+    expect(rateWithoutQuantity(r48, D)).toBe(true);
+    expect(amountExceptions([r48], D).suspect).toEqual([48]);
+  });
+  it("(+) a rate typed in the app counts (a priced supply with no quantity)", () => {
+    expect(rateWithoutQuantity(line(50, { rate_supply: 120, priced_rate_supply: true }), D)).toBe(true);
+  });
+  it("(-) install EXACTLY 1.5 x supply is not listed", () => {
+    expect(amountExceptions([line(51, { qty_total: 2, rate_supply: 100, rate_install: 150 })], D).suspect).toEqual([]);
+  });
+  it("(-) install 0.4% of supply (00308 'LMS' row 4 shape) is not listed - no lower limit", () => {
+    expect(amountExceptions([line(4, { qty_total: 2, rate_supply: 422500, rate_install: 1500 })], D).suspect).toEqual([]);
+  });
+  it("(-) no rates at all is not listed (that is point 3's business)", () => {
+    expect(amountExceptions([line(52, { qty_total: 3, rate_supply: 0, rate_install: 0 })], D).suspect).toEqual([]);
+  });
+  it("(-) a quantity with sane rates is not listed", () => {
+    expect(amountExceptions([line(53, { qty_total: 10, rate_supply: 100, rate_install: 20 })], D).suspect).toEqual([]);
+  });
+  it("(-) the user has picked a value on one of the row's cells -> it drops out", () => {
+    expect(amountExceptions([r49, r48], D, [], [{ excel_row: 49, col_letter: "H", choice: "keep_document" },
+      { excel_row: 48, col_letter: "G", choice: "take_formula" }] as never).suspect).toEqual([]);
+  });
+  it("(-) a non-priceable row (a total / note) is never listed", () => {
+    expect(amountExceptions([prow({ ...r48, node_type: "Other" } as never)], D).suspect).toEqual([]);
+  });
+});
+
+// ── BCS-6a K2e: rule (1) leaves rate-only items out (owner ANSWER 16 / 18, 2026-11-27) ───────────────────────────────
+describe("BCS-6a K2e -- a rate-only item is not 'a rate but no quantity'", () => {
+  const D = [desc("D", "qty_total", "qty_total"), desc("E", "rate_supply", "rate_supply"), desc("F", "rate_install", "rate_install")];
+  // The 00012 'HVAC - Low side' row 48 shape: no quantity read, rates present, no rate-only mark.
+  const noQty = (p: Partial<PricedRow>) => prow({ row_index: 48, source_row_number: 48, effective_parent_index: null,
+    effective_classification: "line_item", node_type: "Line Item", description: "r48", rate_supply: 3600, rate_install: 360,
+    is_rate_only: 0, qty_cell_text: null, ...p });
+
+  it("(+) every RO variation in the file's quantity cell is skipped", () => {
+    for (const t of ["RO", "R.O.", "R/O", "Rate Only", "RATE-ONLY", "(RO)", "Qro", "QRO", "rates only", "Rate only basis", "UR", "URO", "R0", "R/0"]) {
+      expect(isRateOnlyQtyText(t), t).toBe(true);
+      expect(rateWithoutQuantity(noQty({ qty_cell_text: t }), D), t).toBe(false);
+    }
+  });
+  it("(+) a row the parser marked rate-only is skipped (blank quantity cell)", () => {
+    expect(rateWithoutQuantity(noQty({ is_rate_only: 1 }), D)).toBe(false);
+    expect(amountExceptions([noQty({ is_rate_only: 1 })], D).suspect).toEqual([]);
+  });
+  it("(-) a number in the file's quantity cell that was not read (00012 row 48 shape) is still listed", () => {
+    expect(rateWithoutQuantity(noQty({}), D)).toBe(true);
+    expect(amountExceptions([noQty({})], D).suspect).toEqual([48]);
+  });
+  it("(-) a blank quantity with no rate-only mark is still listed", () => {
+    expect(rateWithoutQuantity(noQty({ qty_cell_text: null, is_rate_only: 0 }), D)).toBe(true);
+  });
+  it("(-) 'LS' (lump sum), units ('Nos', 'Rmtrs'), a dash and header words are NOT rate-only marks", () => {
+    for (const t of ["LS", "L.S.", "Lump sum", "Nos", "Nos.", "Rmtrs", "RMT", "-", "--", "lot", "Qty"]) {
+      expect(isRateOnlyQtyText(t), t).toBe(false);
+      expect(rateWithoutQuantity(noQty({ qty_cell_text: t }), D), t).toBe(true);
+    }
+  });
+  it("the list is a named setting", () => {
+    expect([...RATE_ONLY_QTY_TEXTS].sort()).toEqual(
+      ["qro", "r0", "rate", "rateonly", "rateonlybasis", "rateonlyitem", "rates", "ratesonly", "ratesonlybasis", "ratesonlyitem", "ro", "ur", "uro"]);
+  });
+  it("rule (2) is unchanged by the rate-only mark", () => {
+    expect(installAboveSupply(noQty({ is_rate_only: 1, qty_total: 460, rate_supply: 945, rate_install: 434700 }), D)).toBe(true);
   });
 });

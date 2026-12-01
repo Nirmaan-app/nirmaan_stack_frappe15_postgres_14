@@ -283,3 +283,59 @@ describe("amount columns go through the grid's own evaluator", () => {
     expect(cells[0][amtAt]).toBeNull();
   });
 });
+
+// ── Merged rows (spec #1773) ──────────────────────────────────────────────────
+
+describe("a merged row is written as the pricing editor shows it", () => {
+  // Row 11 is merged into row 10 and still stores a rate, a remark and a category from before
+  // it was known to be merged: dormant values, which no download writes (GLOSSARY).
+  const top = row({
+    row_index: 0,
+    source_row_number: 10,
+    qty_by_area: { "Area 1": 4 },
+    rate_by_area: { "Area 1": { supply_rate: 25 } },
+    priced_by_area: { "Area 1": { supply_rate: true } },
+  } as Partial<PricedRow>);
+  const merged = (qty: number) =>
+    row({
+      name: "n2",
+      row_index: 1,
+      source_row_number: 11,
+      merged_into_row: 10,
+      effective_parent_index: 0,
+      qty_by_area: { "Area 1": qty },
+      rate_by_area: { "Area 1": { supply_rate: 100000 } },
+      priced_by_area: { "Area 1": { supply_rate: true } },
+      remark: "dormant remark",
+    } as Partial<PricedRow>);
+  const cats = new Map<number, SheetCategoryRow>([
+    [10, { effective_category_id: "hvac_ahu" } as SheetCategoryRow],
+    [11, { effective_category_id: "hvac_ahu" } as SheetCategoryRow],
+  ]);
+  const labels = new Map([["hvac_ahu", "AHU"]]);
+  const at = (headers: string[], prefix: string) => headers.findIndex((h) => h.startsWith(prefix));
+
+  it("leaves out its rate, amount, remark and category, and blanks a Qty its merge covers", () => {
+    const { headers, cells } = build([top, merged(0)], [QTY, RATE, AMOUNT], [], {
+      categoriesByExcelRow: cats,
+      categoryLabelById: labels,
+    });
+    const m = cells[1];
+    expect(m[at(headers, "D —")]).toBeNull(); // a covered Qty is blank, not 0
+    expect(m[at(headers, "E —")]).toBeNull(); // the dormant rate 100000 is not written
+    expect(m[at(headers, "F —")]).toBeNull();
+    expect(m[headers.indexOf("Remarks")]).toBeNull();
+    expect(m[headers.indexOf("Category")]).toBeNull();
+    // The top row keeps everything.
+    expect(cells[0][at(headers, "E —")]).toBe(25);
+    expect(cells[0][at(headers, "F —")]).toBe(100);
+    expect(cells[0][headers.indexOf("Category")]).toBe("AHU");
+  });
+
+  it("writes a merged row's own Qty but no amount from it (Q2)", () => {
+    const { headers, cells } = build([top, merged(3)], [QTY, RATE, AMOUNT]);
+    expect(cells[1][at(headers, "D —")]).toBe(3);
+    expect(cells[1][at(headers, "E —")]).toBeNull();
+    expect(cells[1][at(headers, "F —")]).toBeNull();
+  });
+});

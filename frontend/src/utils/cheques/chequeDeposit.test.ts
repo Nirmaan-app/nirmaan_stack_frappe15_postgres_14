@@ -55,6 +55,12 @@ describe("the Security Deposit cheque form", () => {
         });
     });
 
+    it("saves with no Cheque/Payment Date, sending it blank", () => {
+        expect(problems(valid({ cheque_date: "" }))).toEqual({});
+        const values = makeDepositFormSchema({ photoRequired: true, today: TODAY }).parse(valid({ cheque_date: "" }));
+        expect(saveDepositArgs(values).cheque_date).toBe("");
+    });
+
     it("refuses an issue date after today", () => {
         expect(problems(valid({ issue_date: "2026-10-17" }))).toEqual({ issue_date: "The issue date cannot be after today." });
     });
@@ -150,6 +156,15 @@ describe("depositFormFromDetail", () => {
             issue_date: "2026-10-02", payee_kind: "vendor", vendor: "VEN-1", payee_name: "",
             attachment: "/private/files/sd.jpg", description: "", secures: [PO],
         });
+    });
+
+    it("starts the date box empty for a deposit recorded with no Cheque/Payment Date", () => {
+        const detail = {
+            name: "CHQ-2", cheque_no: "000761", bank: "ICICI Bank", bank_name: null, cheque_date: null, amount: 50000,
+            vendor: "VEN-1", payee_name: null, attachment: "/private/files/sd.jpg", description: null,
+            issue_date: "2026-10-02", lines: [],
+        } as unknown as ChequeDetail;
+        expect(depositFormFromDetail(detail).cheque_date).toBe("");
     });
 });
 

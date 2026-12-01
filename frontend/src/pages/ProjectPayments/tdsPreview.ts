@@ -33,6 +33,27 @@ export const toTdsForecast = (forecast: ServerTdsForecast | null | undefined): T
 const toPaise = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
 
 /**
+ * Does a Work Order cheque offer "TDS borne by: Vendor / Company" (ADR-0035 Amendment D)? Only where the
+ * vendor would bear a TDS (`mustMatch`: a Work Order cheque; a Vendor forecast). A Misc / Transport Work
+ * Order is the company's already, and a payment with no TDS has nothing to choose.
+ */
+export const chequeTdsChoiceOffered = (mustMatch: boolean, forecast: ServerTdsForecast | null | undefined): boolean =>
+	mustMatch && forecast?.borne_by === TDS_BORNE_BY.VENDOR;
+
+/**
+ * The forecast with the company bearing the TDS, when the requester chose it: the vendor gets the whole
+ * amount, so the cheque is written for it, and approval records the tax as Company-borne
+ * (`tds_forecast.cheque_figures`). Unchanged otherwise.
+ */
+export const withCompanyBearingTds = (
+	forecast: ServerTdsForecast | null | undefined,
+	companyChosen: boolean
+): ServerTdsForecast | null | undefined =>
+	forecast && companyChosen
+		? { ...forecast, vendor_gets: toPaise(forecast.vendor_gets + forecast.tds), borne_by: TDS_BORNE_BY.COMPANY }
+		: forecast;
+
+/**
  * A bulk selection's tax, added up from the server's forecasts (`forecast_payments_tds`, story 59): only
  * the rows it forecasts tax on contribute, `gross` included, so the figures describe one subset and read
  * as one sentence. `amount` is each row's stored amount, the figure its approval taxes.

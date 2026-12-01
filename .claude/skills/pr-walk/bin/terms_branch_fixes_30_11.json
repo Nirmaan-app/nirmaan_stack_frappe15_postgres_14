@@ -1,0 +1,13 @@
+[
+ ["MSME (Udyam) certificate", "A vendor's small-business registration. New / Edit Vendor has an MSME Details block: upload the certificate, and Document AI reads its Udyam number into MSME ID."],
+ ["CURRENT", "The link under the MSME picker to the certificate the form holds now. This branch shows the uploaded file's name there, with a Remove button beside it."],
+ ["Replace", "Picking a new certificate when one is already attached (the picker reads \"Replace Current Attachment\")."],
+ ["Read fails", "The test envs have no Gemini key, so Document AI never reads a certificate. That is the \"read finds no ID\" case the MSME fix is about."],
+ ["App frame slid", "On develop, focusing the MSME picker's hidden file input (closing the file picker without a pick) scrolled the app's fixed frame: the header and the form moved off-screen. The walk measures that shift in pixels."],
+ ["Security Deposit cheque", "A cheque handed to a vendor as a guarantee and never cashed. It is added from the PO page's \"Cheques issued for this PO\" card, and is often undated."],
+ ["Cheque/Payment Date", "The date written on a cheque. Payment cheques still need it: the bank-statement import clears them by it."],
+ ["header_problem", "The server rule (services/cheques/rules.py) that decides whether a cheque's header can be saved. The walk calls it directly on each env."],
+ ["Project Invoices sheet", "Sidebar › Project Invoices: every client invoice of every project, with its own Export."],
+ ["Project Invoices tab", "Project › Financials › Project Invoices: that project's client invoices, where this branch adds Export."],
+ ["Inflows column", "The UTRs (or names) of the Project Inflows recorded against an invoice, \"--\" when none."]
+]

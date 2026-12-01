@@ -18,10 +18,15 @@ The reconciler under test never invokes PO controllers; it only reads PO/item/PD
 """
 
 import contextlib
+import threading
+import time
+import traceback
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.services.action_items import reconcile as reconcile_module
 from nirmaan_stack.services.action_items.predicates import (
     ACTION_DC_PENDING,
     ACTION_DN_PENDING,
@@ -810,3 +815,117 @@ class TestReconciler(FrappeTestCase):
         return frappe.db.count(
             "Project Action Item", {"project": self.project_name, "status": "Open"}
         )
+
+    # -- two reconciles of one project at once (#1651) ------------------- #
+
+    def test_two_overlapping_reconciles_both_create_one_open_row(self):
+        """Production's UniqueValidationError: both reconciles find the obligation and no row for it."""
+        po = self._make_po(status="Dispatched")
+        self._run_two_overlapping_reconciles()
+        key = _dedup_key(self.project_name, po, ACTION_DN_PENDING)
+        self.assertEqual(frappe.db.count("Project Action Item", {"dedup_key": key}), 1)
+        self.assertEqual(self._row(po, ACTION_DN_PENDING)["status"], "Open")
+
+    def test_two_overlapping_reconciles_both_resolve_one_row(self):
+        """Production's SerializationFailure: both reconciles resolve the same Open row."""
+        po = self._make_po(status="Dispatched")
+        reconcile_project_action_items(self.project_name)
+        frappe.db.set_value("Procurement Orders", po, "status", "Delivered", update_modified=False)
+        frappe.db.commit()
+        self._run_two_overlapping_reconciles()
+        key = _dedup_key(self.project_name, po, ACTION_DN_PENDING)
+        self.assertEqual(frappe.db.count("Project Action Item", {"dedup_key": key}), 1)
+        self.assertEqual(self._row(po, ACTION_DN_PENDING)["status"], "Resolved")
+
+    def test_a_reconcile_that_overlaps_another_still_runs(self):
+        """The PO is delivered while the first reconcile works from its older read; only the second sees it."""
+        po = self._make_po(status="Dispatched")
+        reconcile_project_action_items(self.project_name)
+
+        def deliver_the_po():
+            frappe.db.set_value("Procurement Orders", po, "status", "Delivered", update_modified=False)
+            frappe.db.commit()
+
+        self._run_two_overlapping_reconciles(while_first_paused=deliver_the_po)
+        key = _dedup_key(self.project_name, po, ACTION_DN_PENDING)
+        self.assertEqual(frappe.db.count("Project Action Item", {"dedup_key": key}), 1)
+        self.assertEqual(
+            self._row(po, ACTION_DN_PENDING)["status"],
+            "Resolved",
+            "the second reconcile did not run after the first, so the delivered PO's row stayed Open",
+        )
+
+    def _run_two_overlapping_reconciles(self, while_first_paused=None):
+        """Two reconciles of this project, each on its own connection, as two workers run them.
+
+        The first pauses once it is inside the reconcile, just after its desired-set read. `while_first_paused`
+        then runs on this connection, and the second starts and runs until it ends or waits on a lock; only then
+        does the first go on. Both must end without an error."""
+        site, sites_path = frappe.local.site, frappe.local.sites_path
+        first_inside, first_go = threading.Event(), threading.Event()
+        first_out, second_out = {}, {}
+        real_compute_desired = reconcile_module._compute_desired
+
+        def compute_desired(project_name):
+            desired = real_compute_desired(project_name)
+            if threading.current_thread() is first and not first_inside.is_set():
+                first_inside.set()
+                first_go.wait(60)
+            return desired
+
+        first = threading.Thread(
+            target=_reconcile_on_own_connection, args=(site, sites_path, self.project_name, first_out)
+        )
+        second = threading.Thread(
+            target=_reconcile_on_own_connection, args=(site, sites_path, self.project_name, second_out)
+        )
+        with patch.object(reconcile_module, "_compute_desired", compute_desired):
+            first.start()
+            try:
+                self.assertTrue(first_inside.wait(60), first_out.get("error"))
+                if while_first_paused:
+                    while_first_paused()
+                second.start()
+                self.assertTrue(
+                    _ends_or_waits_on_a_lock(second, second_out),
+                    "the second reconcile neither ended nor waited on a lock",
+                )
+            finally:
+                first_go.set()
+                first.join(120)
+                second.join(120)
+        frappe.db.rollback()  # this connection's next read sees both commits
+        self.assertNotIn("error", first_out, first_out.get("error"))
+        self.assertNotIn("error", second_out, second_out.get("error"))
+
+
+def _reconcile_on_own_connection(site, sites_path, project_name, out):
+    """Run one reconcile as a worker does: its own connection, its own transaction."""
+    frappe.init(site=site, sites_path=sites_path)
+    try:
+        frappe.connect()
+        frappe.set_user("Administrator")
+        out["pid"] = frappe.db.sql("select pg_backend_pid()")[0][0]
+        reconcile_project_action_items(project_name)
+    except Exception as exc:
+        out["error"] = f"{exc!r}\n{traceback.format_exc()}"
+        if getattr(frappe.local, "db", None):
+            frappe.db.rollback()
+    finally:
+        frappe.destroy()
+
+
+def _ends_or_waits_on_a_lock(thread, out, timeout=30):
+    """True once `thread` has ended, or its connection (`out["pid"]`) waits on a lock (`pg_stat_activity`)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not thread.is_alive():
+            return True
+        pid = out.get("pid")
+        frappe.db.sql("select pg_stat_clear_snapshot()")  # else this transaction rereads its first view of activity
+        if pid and frappe.db.sql(
+            "select count(*) from pg_stat_activity where pid = %s and wait_event_type = 'Lock'", (pid,)
+        )[0][0]:
+            return True
+        time.sleep(0.05)
+    return False

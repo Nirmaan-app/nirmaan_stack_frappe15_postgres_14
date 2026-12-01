@@ -2,8 +2,9 @@
  * clipboard.ts -- PURE leaf helpers for the pricing-grid in-grid clipboard (BoQ Phase 5,
  * Slice A: copy / cut / paste / fill-down).
  *
- * This module is a PURE LEAF (mirrors reconcile.ts): it imports ONLY types (erased at
- * compile, so there is no runtime cycle even though PricingGrid imports these values back).
+ * This module is a PURE LEAF (mirrors reconcile.ts): it imports types, and the merged-row rule
+ * from the leaf mergedRows.ts, so there is no runtime cycle even though PricingGrid imports these
+ * values back.
  * It holds the geometry + classification logic that decides WHAT a clipboard gesture does;
  * the React orchestration (reading cell values, firing the batch write) lives in PricingGrid.
  *
@@ -20,6 +21,7 @@ import type {
   RateCellSaveArgs,
   RemarkSaveArgs,
 } from "./boqTypes";
+import { isMergedRow } from "./mergedRows";
 
 // ── Kinds ────────────────────────────────────────────────────────────────────────
 /** The copyable cell kinds. A clipboard cell is always one of these (or a SKIP hole).
@@ -41,6 +43,15 @@ export interface ClipboardBlock {
   rows: number;
   cols: number;
   cells: ClipCell[][];
+}
+
+/**
+ * Can a copy or fill-down read the cells of this row? Not a merged row (spec #1773): its stored
+ * rate, BCS cost and remark are dormant values the editor hides, so a gesture never spreads them.
+ * Its cells are SKIP holes, like an amount cell.
+ */
+export function canCopyFrom(row: { merged_into_row?: number | null }): boolean {
+  return !isMergedRow(row);
 }
 
 // ── Selection geometry ──────────────────────────────────────────────────────────────
@@ -96,7 +107,8 @@ export type PasteVerdict =
   | "WRITE"
   | "SKIP_CROSS_KIND"
   | "SKIP_NON_PRICEABLE"
-  | "SKIP_NOT_COSTABLE";
+  | "SKIP_NOT_COSTABLE"
+  | "SKIP_MERGED_ROW";
 
 /**
  * Classify a single paste/fill target. PURE -- the caller resolves `isWritable` from the
@@ -105,8 +117,10 @@ export type PasteVerdict =
  *   - kind mismatch (rate clipboard onto a non-rate target, or vice-versa) -> SKIP_CROSS_KIND;
  *   - rate -> rate but the target is not editable (non-priceable / formula gate) -> SKIP_NON_PRICEABLE;
  *   - bcs -> bcs but the target cannot be costed (locked / BCS not set up) -> SKIP_NOT_COSTABLE;
- *   - otherwise -> WRITE. Remark -> remark is always WRITE (remark editability is the presence
- *     of the save callback, gated upstream by the caller before any write fires).
+ *   - any kind onto a MERGED row (`mergedRow`, spec #1773 / #1781) -> SKIP_MERGED_ROW: its rate,
+ *     cost and remark belong to its merge's top row, and the server refuses all three there;
+ *   - otherwise -> WRITE. Remark -> remark on an unmerged row is always WRITE (remark editability
+ *     is the presence of the save callback, gated upstream by the caller before any write fires).
  *
  * ⚠️ THE TWO SKIPS ARE NOT INTERCHANGEABLE. A cost box is refused by the BCS gates, which
  * `bcs.py:41-59` keeps DELIBERATELY independent of priceability -- so reporting a skipped cost
@@ -117,8 +131,10 @@ export function classifyPasteTarget(
   clipKind: ClipKind,
   targetKind: CellKind,
   isWritable: boolean,
+  mergedRow = false,
 ): PasteVerdict {
   if (clipKind !== targetKind) return "SKIP_CROSS_KIND";
+  if (mergedRow) return "SKIP_MERGED_ROW";
   if (clipKind === "rate") return isWritable ? "WRITE" : "SKIP_NON_PRICEABLE";
   if (clipKind === "bcs") return isWritable ? "WRITE" : "SKIP_NOT_COSTABLE";
   return "WRITE";
@@ -141,7 +157,8 @@ export function foldBcsWrites(
   entries: readonly {
     excelRow: number;
     field: BcsRateField;
-    value: number;
+    /** BCS-FX (R-BCS-175): null = a cleared box ("not entered"), never a 0. */
+    value: number | null;
     description?: string;
   }[],
   baseline: (excelRow: number) => BcsRowRates,
@@ -155,6 +172,14 @@ export function foldBcsWrites(
       byRow.set(e.excelRow, args);
     }
     args.rates[e.field] = e.value;
+  }
+  // BCS-FX (BCSFX-30 Q12 (a), the same rule as PricingGrid.gatherBcsForRow): a row the gesture writes a NUMBER into sends its
+  // EMPTY boxes as 0, so a pasted / redone 0 on a never-costed row saves a 0; a gesture that only clears keeps them null.
+  const numbered = new Set(entries.filter((e) => typeof e.value === "number").map((e) => e.excelRow));
+  for (const args of byRow.values()) {
+    if (!numbered.has(args.excelRow)) continue;
+    const r = args.rates;
+    args.rates = { supply_rate: r.supply_rate ?? 0, install_rate: r.install_rate ?? 0, combined_rate: r.combined_rate ?? 0 };
   }
   return [...byRow.values()].map((args) => ({ kind: "bcs" as const, args }));
 }

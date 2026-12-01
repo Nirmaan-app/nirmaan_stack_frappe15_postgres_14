@@ -50,15 +50,21 @@ from nirmaan_stack.services.cheques.approval_rules import (
     lone_approval_problem,
 )
 from nirmaan_stack.services.cheques.lines import cheques_naming
-from nirmaan_stack.services.cheques.payment_rules import CHEQUE_REFUSES_PAY, cheque_payment_problem, no_cheque_problem
+from nirmaan_stack.services.cheques.payment_rules import (
+    CHEQUE_REFUSES_PAY,
+    cheque_payment_problem,
+    no_cheque_problem,
+)
 from nirmaan_stack.services.cheques.rules import (
     CANCELLED,
     CHEQUE_TYPE_PAYMENT,
     ISSUED,
+    MADE_FROM_PO_WO_PAGE,
     PAYMENT_DOCTYPE,
     PAYMENT_REJECTED,
     PENDING,
     PO_DOCTYPE,
+    WORK_ORDER_DOCTYPE,
 )
 from nirmaan_stack.services.cheques.writer import CHEQUES, CHEQUES_CHANGED_EVENT, history_row
 from nirmaan_stack.services.po_terms import TERM_UPDATED, sync_term_in_memory
@@ -336,11 +342,31 @@ def write_po_terms(rows: dict, status: str) -> None:
             po_doc.save(ignore_permissions=True)
 
 
+def _tds_from_cheque(line_amount, pay, takes_tds_from_cheque: bool) -> dict | None:
+    """`{requested, tds, rate, borne_by}` that approving a Work Order line's payment records, or None
+    (ADR-0035 Amendment D, rule 2: `tds_forecast.cheque_figures`, the figure approval records). Only on a
+    cheque Request Payment made, for a Work Order payment not yet taxed (its amount is still the request):
+    ₹30,000 requested on a ₹29,700 line -> ₹300 at 1%, Vendor; on a ₹30,000 line, vendor at 2% -> ₹600,
+    Company. None when nothing is recorded (no rate, or a GST payment)."""
+    if not (takes_tds_from_cheque and pay and pay.document_type == WORK_ORDER_DOCTYPE) or pay.is_gst_payment:
+        return None
+    # Local import: the forecast module reaches the cheques service.
+    from nirmaan_stack.services.payment_tds import vendor_rate
+    from nirmaan_stack.services.tds_forecast import cheque_figures
+
+    answer = cheque_figures(pay.amount, line_amount, vendor_rate(pay.vendor))
+    if not answer:
+        return None
+    return {"requested": flt(pay.amount), "tds": answer["tds"], "rate": answer["rate"],
+            "borne_by": answer["borne_by"]}
+
+
 def describe(payment_name: str, *, stage: str) -> dict | None:
     """What the approval dialog shows for a payment on a Payment cheque, or None when it is on none:
-    the cheque, its lines (payment or None, PO, project, amount, payment status), where an L1 approval
-    lands its payments (`status_after_l1`, from the cheque amount), and why it cannot be approved at
-    `stage` yet (`problem`, None when it can). Reads only."""
+    the cheque, its lines (payment or None, PO, project, amount, payment status, and for a Work Order
+    payment the TDS its approval withholds, `tds_from_cheque`), where an L1 approval lands its payments
+    (`status_after_l1`, from the cheque amount), and why it cannot be approved at `stage` yet (`problem`,
+    None when it can). Reads only."""
     cheque = cheque_of(payment_name)
     if not cheque:
         return None
@@ -348,8 +374,13 @@ def describe(payment_name: str, *, stage: str) -> dict | None:
     payments = [p for p in (_payment_of(row) for row in doc.lines) if p]
     pay_rows = {
         r.name: r
-        for r in frappe.get_all(PAYMENT_DOCTYPE, filters={"name": ["in", payments]}, fields=["name", "status", "project"])
+        for r in frappe.get_all(
+            PAYMENT_DOCTYPE, filters={"name": ["in", payments]},
+            fields=["name", "status", "project", "amount", "document_type", "vendor", "is_gst_payment"],
+        )
     } if payments else {}
+    # Approval takes a Work Order payment's TDS from a cheque Request Payment made (`payment_tds.record_deduction`).
+    takes_tds_from_cheque = doc.made_from == MADE_FROM_PO_WO_PAGE and not doc.get("old_type")
     projects = {row.project for row in doc.lines if row.project}
     project_names = dict(frappe.get_all(
         "Projects", filters={"name": ["in", sorted(projects)]}, fields=["name", "project_name"], as_list=True
@@ -380,6 +411,7 @@ def describe(payment_name: str, *, stage: str) -> dict | None:
                 "project_name": project_names.get(row.project),
                 "amount": flt(row.amount),
                 "status": pay_rows[_payment_of(row)].status if _payment_of(row) in pay_rows else None,
+                "tds_from_cheque": _tds_from_cheque(row.amount, pay_rows.get(_payment_of(row)), takes_tds_from_cheque),
             }
             for row in doc.lines
         ],

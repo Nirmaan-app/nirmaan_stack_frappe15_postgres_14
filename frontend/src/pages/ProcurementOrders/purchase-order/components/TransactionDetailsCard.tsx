@@ -32,15 +32,19 @@ import { ValidationMessages } from "@/components/validations/ValidationMessages"
 import { usePOValidation } from "@/hooks/usePOValidation";
 import { useUserData } from "@/hooks/useUserData";
 import {
-  ADMIN_PROFILE,
   PMO_EXECUTIVE_PROFILE,
   PROCUREMENT_PROFILES,
   PROJECT_LEAD_PROFILE,
+  ADMIN_PROFILE,
+  DEVELOPER_PROFILE,
+  isAdminProfile,
+  isDeveloperProfile,
 } from "@/constants/roles";
 
 /** Roles that may delete a payment that has not been approved yet. */
 const PAYMENT_DELETE_PROFILES: readonly string[] = [
   ADMIN_PROFILE,
+  DEVELOPER_PROFILE,
   PMO_EXECUTIVE_PROFILE,
   PROJECT_LEAD_PROFILE,
   ...PROCUREMENT_PROFILES,
@@ -62,7 +66,7 @@ const ACCOUNTANT_PROFILES: readonly string[] = [
 const canDeletePayment = (status: string | undefined, role: string, mode?: string): boolean => {
   if (status === "Paid") return false;
   if (status === "Reconciliation Pending" && mode !== "Cheque") return false;
-  if (role === ADMIN_PROFILE) return true;
+  if (isAdminProfile(role) || isDeveloperProfile(role)) return true;
   if (ACCOUNTANT_PROFILES.includes(role)) return status === "Approved";
   if (status === "Approved" || status === "CEO Pending") return false;
   return PAYMENT_DELETE_PROFILES.includes(role);
@@ -85,7 +89,9 @@ import { mergePaymentsAndRefunds, VendorRefundTableRow } from "@/components/vend
 import { WaitingRefundActions } from "@/components/vendor-refunds/WaitingRefundActions";
 import { PaymentUtrOrCheque } from "@/components/cheques/PaymentUtrOrCheque";
 import { useChequeChips } from "@/components/cheques/useChequeChips";
-import { listedInTransactionDetails } from "@/utils/cheques/transactionDetails";
+import { listedInTransactionDetails, pendingChequePayments } from "@/utils/cheques/transactionDetails";
+import { PendingChequesBadge } from "@/components/cheques/PendingChequesBadge";
+import { chequesCardCopy } from "@/utils/cheques/poCheques";
 // import RequestPaymentDialog from "../ProjectPayments/request-payment-dialog";
 
 interface TransactionDetailsCardProps {
@@ -134,6 +140,9 @@ export const TransactionDetailsCard: React.FC<TransactionDetailsCardProps> = ({
   const transactionRows = useMemo(() => mergePaymentsAndRefunds(listedPayments, refunds), [listedPayments, refunds]);
   // The cheque chip's number and status for every payment on a Cheque: one call for the card (#1416).
   const chequeChips = useChequeChips(listedPayments.map((p) => p.cheque));
+  // The cheque payments left out above, for the header's badge: each at its stored amount, the figure its
+  // row's Amount column will show once listed.
+  const pendingCheques = useMemo(() => pendingChequePayments(poPayments, (p) => parseNumber(p.amount)), [poPayments]);
 
   const [newPaymentDialog, setNewPaymentDialog] = useState(false);
   const toggleNewPaymentDialog = useCallback(() => {
@@ -229,9 +238,16 @@ export const TransactionDetailsCard: React.FC<TransactionDetailsCardProps> = ({
     <Card className="rounded-sm shadow-m col-span-3 max-[1279px]:col-span-full overflow-x-auto">
       <CardHeader>
         <CardTitle className="flex items-center justify-between">
-          <p className="text-xl max-sm:text-lg text-red-600">
-            Transaction Details
-          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xl max-sm:text-lg text-red-600">
+              Transaction Details
+            </p>
+            <PendingChequesBadge
+              rows={pendingCheques.rows}
+              total={pendingCheques.total}
+              cardTitle={chequesCardCopy("Procurement Orders").title}
+            />
+          </div>
           {/* {!accountsPage && !estimatesViewing && !summaryPage && (
             <>
               <Tooltip>

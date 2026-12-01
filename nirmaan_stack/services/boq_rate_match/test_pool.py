@@ -135,12 +135,18 @@ class TestPoolRules(FrappeTestCase):
 
     # ---- rate-editable only ----
     def test_rate_editable_and_priced(self):
-        self.assertTrue(P.rate_editable("Line Item", "N1", set()))
-        self.assertTrue(P.rate_editable(" Preamble ", "N2", {"N2"}))
-        self.assertFalse(P.rate_editable("Preamble", "N3", {"N2"}))
-        self.assertFalse(P.rate_editable("Heading", "N4", {"N4"}))
+        self.assertTrue(P.rate_editable("Line Item", "N1", set(), {}))
+        self.assertTrue(P.rate_editable(" Preamble ", "N2", {"N2"}, {}))
+        self.assertFalse(P.rate_editable("Preamble", "N3", {"N2"}, {}))
+        self.assertFalse(P.rate_editable("Heading", "N4", {"N4"}, {}))
         self.assertTrue(P.is_priced({"supply_rate": 10}))
         self.assertFalse(P.is_priced({"supply_rate": 0, "install_rate": None}))
+
+    def test_a_merged_row_is_never_rate_editable(self):
+        """Spec #1773 / #1777: a merged row (its node named in `merged`) is out, whatever its type or quantity."""
+        self.assertFalse(P.rate_editable("Line Item", "N5", set(), {"N5": 4}))
+        self.assertFalse(P.rate_editable("Preamble", "N6", {"N6"}, {"N6": 4}))
+        self.assertTrue(P.rate_editable("Line Item", "N1", set(), {"N5": 4}))
 
     # ---- group key ----
     def test_group_key_joins_spelling_variants_and_keeps_real_differences_apart(self):

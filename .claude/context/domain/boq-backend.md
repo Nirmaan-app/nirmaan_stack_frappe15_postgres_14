@@ -352,6 +352,9 @@ This manifest names the **one owning module** for each BoQ backend concept (per 
 | **Effective category for a row across engines** (the multi-engine ladder) | `services/boq_category/persist.py` (`resolve_row_ladder`) | re-implement the human > auto > confidence precedence at a call site |
 | **Blank-category eligible count** (gate, banner, freeze summary, stamp inverse) | `services/boq_category/persist.py` (`blank_category_eligible_rows`, `population=` selects the set) | count blanks independently — the gate and the number on screen must come from ONE function or they can disagree |
 | **Committed-node qty-bearing test** | `services/boq_category/persist.py` (`node_is_qty_bearing` / `is_nonzero_qty`) | re-derive it in an endpoint. The client `isRowQtyBearing` is a DELIBERATE cross-language duplicate, not a second owner |
+| **Merged row** (spec #1773): which rows a vertical merge over Unit / Qty / Rate / Amount covers, and which of them its own Qty or Rate frees (a merge over no Rate or Amount column; owner, 2026-11-28) | detection: `services/boq_parser/reader.covered_rows`, the one test the parse (`iter_rows`) and the merged-rows job both call (roles in `services/boq_parser/config`: `MERGE_ROLE_ROLES`, `MERGE_PRICE_ROLES`, `OWN_FIGURE_ROLES`); the committed-node rule: `services/boq_category/persist.py` (`node_merged_into_row` / `merged_into_row_by_node`); the mark across a template insert / delete: `api/boq/wizard/row_renumber.py` (`remap_merge_marks`, applied by `template_rows.restamp_excel_rows`; ADR-0013 A3) | re-read merges from the workbook, test `merged_into_row` inline in an endpoint, or restamp `source_row_number` without moving the marks. The review screen's `mergedRows.ts` only words it |
+| **A merged row's structural decision** (#1788): a Note under its top row by Excel row; an empty one a Spacer | parse: `services/boq_parser/classifier.py` (`classify_row`, the merged-row step before the emptiness guard) and `hierarchy.py` (`resolve_hierarchy`'s NOTE branch, `index_by_excel_row`); the revision carry's skip: `api/boq/wizard/review_carry.merge_revision_review_carry`; every review write's refusal: `api/boq/wizard/review_screen._guard_not_merged_rows` (edit, restructure, both AI accepts); the screen: `mergedRows.canOpenRowDetail` / `placeableChildren` | add a review write of `human_classification` / `human_parent` without `_guard_not_merged_rows`, or retype a committed node (old BoQs keep their types) |
+| **Merged items in a priced download** (ADR-0052, both priced downloads, the client one and the internal one with BCS): every merge of the client's file is kept; which stored rates, BCS costs, remarks and colours are left out | `api/boq/wizard/export_merges.py` (`leave_out_merged_values`, built on `leave_out_merged` and `drop_merged_row_records`; `column_is_free`); the fidelity check expects the merge count unchanged | unmerge anything, write a value below a merge's top cell, or relax the merge count in the fidelity check |
 | **Category gate condition** (may a rate be written at all?) | `api/boq/wizard/pricing.py` (`_categories_gate_ok`) — one condition, each call site keeping its own voiced message | invent a second condition. ⚠️ The cross-BoQ revision carry is deliberately **NOT** gated on it (ADR-0014 Amendment E) — that omission is load-bearing, not an oversight |
 | **Mandatory amount-formula completeness** | `api/boq/wizard/pricing.py` (`_sheet_formulas_complete`) | bypass it via the priceability override — the formula gate is ABSOLUTE and outranks it |
 | **Layer-carry dispatch** (plan **and** apply, both carry surfaces) | `api/boq/wizard/committed_carry.py` (`walk_layers`) | add a bespoke "carry X" action on either endpoint. One registration must light both surfaces, or the plan read and the apply can disagree |
@@ -574,7 +577,8 @@ physical `validation_warnings` column on `tabBoQ Review Row` persists orphaned u
 formula-computed amount DIVERGE for the same amount cell, the editor FLAGS it (mismatch only -- never auto-fixes; the
 tendering doc is client-owned) and lets the user CHOOSE per cell which value wins, stored stickily per committed version in
 the NEW per-CELL doctype **`BoQ Cell Reconciliation Choice`** (mirrors BoQ Cell Dismissal's freeze-and-supersede model;
-identity adds `col_letter` -> PER-CELL). FOUR LOCKED decisions: **D1 default = DOCUMENT** (an unset/keep_document divergent
+identity adds `col_letter` -> PER-CELL). FOUR LOCKED decisions (D1 REVERSED by BCS-6a, owner R-BCS-158 2026-11-27: the default
+is now the CALCULATED amount - an unset divergent cell shows qty x rate; keep_document only where chosen): **D1 default = DOCUMENT** (an unset/keep_document divergent
 cell shows the document value in BOTH the grid AND the rollup -- REVERSES the prior formula-wins display; take_formula shows
 the formula value); **D2 visualization = BOTH channels** (a STRONG violet cell badge/chooser [muted-grey when resolved] +
 a new "divergence" review-strip kind carrying the unresolved count); **D3 invalidation = AUTO-RESET, SURGICAL, PER-CELL,
@@ -1900,6 +1904,26 @@ the combined, never both, so the forbidden sum is not expressible downstream.
 per-sheet, per-committed-version switch), `bcs_qty_source` + `bcs_amount_source` (JSON — the
 CONFIRMED column sources, stored as re-resolvable dicts rather than re-guessed), and
 `bcs_confirmed_by` / `bcs_confirmed_at` (who last confirmed the two columns, and when).
+
+**`BoQ Row Helper Edit`** (BCS-4) — standalone, `track_changes: 0`, autoname `BRHE-.YY.-.#####`: a field the user changed in
+a row's rate helper, saved for the row so every view of it (Supply / Install / Combined / BCS supply) starts from it. Per-row
+identity like `BoQ Row BCS Rate` (no `col_letter`), freeze-and-supersede (`edit_version` / `is_current` / `edited_at`),
+`edits` JSON `{attr_id: {value, from_kind, by, at}}`. Endpoints in `api/boq/wizard/helper_edits.py`:
+`get_row_helper_edits` (GET), `save_row_helper_edit` / `clear_row_helper_edits` (POST); `supersede_edits_for_rows` is
+internal (the Suggest worker's call, owner R-BCS-140). It holds no price and no cost. Rules: `boq-pricing-editor.md` § "A
+change carries to the row's other helpers". ⚠️ Its read index is created with an EXPLICIT name
+(`boq_row_helper_edit_sheet_row_index`): Postgres index names are schema-wide, and `frappe.db.add_index`'s default name
+(built from the field names alone) is the one `BoQ Row BCS Rate`'s index already holds, so `CREATE INDEX IF NOT EXISTS`
+skipped it silently on the first migrate.
+
+**`BoQ Summary Inputs`** (BCS-5) — standalone, `track_changes: 0`, autoname `BSI-.YY.-.#####`: what the user enters on the BoQ
+summary of a BoQ's main page - ONE current record per BoQ (freeze-and-supersede: `input_version` / `is_current` / `edited_at`):
+`area_sqft`, `covered_sheets` JSON `{"sheets": [...]}`, and per installation part a Currency figure + a Check
+(`area_cost_override` / `area_cost_overridden`, `floor_cut_override` / `floor_cut_overridden`). Endpoints in
+`api/boq/wizard/boq_summary.py`: `get_boq_summary_inputs` (GET), `save_boq_summary_inputs` (POST), Admin + Estimates only;
+`carry_summary_inputs` is internal (`revision.confirm_revision_mapping`). Its one DocPerm row is `BoQ Row BCS Rate`'s Nirmaan
+Estimates Executive row; no `boq` search index (the bare name `boq` is taken); its read index has the explicit name
+`boq_summary_inputs_boq_current_index`. Rules: `boq-pricing-editor.md` § "The BoQ summary on the BoQ's main page".
 
 ### Endpoints — `api/boq/wizard/bcs.py`
 

@@ -13,6 +13,7 @@ import {
   computeRowFlags,
   dismissalKey,
   filterActiveReviewEntries,
+  hasAnyFlag,
   isAmountColumnCovered,
   isEntryDismissed,
   isFullyPriced,
@@ -82,6 +83,31 @@ describe("priceability -- the shared spine", () => {
     });
     expect(qtyBearingAreas(row, SCALAR_CDS)).toEqual([null]); // the scalar sentinel
     expect(isPriceableLine(row, SCALAR_CDS)).toBe(true);
+  });
+
+  it("a MERGED row (spec #1773) is not a priceable line: no count, no flag, never incomplete", () => {
+    // A Line Item with qty and no rate would need a rate -- unless it is a merged row, whose
+    // rate belongs to its merge's top row.
+    const top = prow({ row_index: 1, source_row_number: 7, node_type: "Line Item", qty_total: 2 });
+    const merged = prow({
+      row_index: 2, source_row_number: 8, node_type: "Line Item", qty_total: 2, merged_into_row: 7,
+    });
+    expect(isPriceableLine(merged, SCALAR_CDS)).toBe(false);
+    expect(computePricedCount([top, merged], SCALAR_CDS)).toEqual({ priced: 0, total: 1 });
+    expect(computeRowFlags(merged, SCALAR_CDS, []).needsRate).toBe(false);
+    expect(isRowIncomplete(merged, SCALAR_CDS, [])).toBe(false);
+    expect(buildFlagEntries([merged], SCALAR_CDS, []).map((e) => e.kind)).toEqual([]);
+  });
+
+  it("a MERGED row that kept its own Qty gets no flag, not even qty on a non-priceable type (#1773 review)", () => {
+    // Nobody can clear a flag on a merged row: it takes no rate, Looks OK or choice.
+    const merged = prow({
+      row_index: 2, source_row_number: 8, node_type: "Other", qty_total: 2, merged_into_row: 7,
+    });
+    const flags = computeRowFlags(merged, SCALAR_CDS, []);
+    expect(flags.qtyAnomaly).toBe(false);
+    expect(hasAnyFlag(flags)).toBe(false);
+    expect(buildFlagEntries([merged], SCALAR_CDS, []).map((e) => e.kind)).toEqual([]);
   });
 
   it("a non-priceable node_type is never a priceable line, even with qty", () => {
@@ -636,6 +662,11 @@ describe("buildDivergenceEntries", () => {
     // names F (the diverging, computed cell) -- NOT I (A2 is not_yet -> no number -> no divergence).
     expect(entries[0].text).toContain("F");
     expect(entries[0].text).not.toContain("I");
+  });
+
+  it("a MERGED row whose amounts differ gets no divergence entry (#1773 review)", () => {
+    const merged = { ...divergeRow(), merged_into_row: 33 };
+    expect(buildDivergenceEntries([merged], PER_AREA_CDS, [TOTAL_FORMULA], [])).toEqual([]);
   });
 
   it("drops the entry once the cell is RESOLVED (keep_document or take_formula)", () => {

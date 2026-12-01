@@ -1,10 +1,11 @@
 import logging
 
+import firebase_admin
 from firebase_admin import messaging
 import frappe
 import time
 
-from nirmaan_stack.services.role_profiles import MATERIAL_PROCUREMENT_PROFILES
+from nirmaan_stack.services.role_profiles import ADMIN_PROFILE, DEVELOPER_PROFILE, MATERIAL_PROCUREMENT_PROFILES
 
 # def PrNotification(lead_users, notification_title, notification_body):
 #         # Send push notifications to each project lead
@@ -35,10 +36,10 @@ def PrNotification(lead, notification_title, notification_body, click_action_url
 
 
 def get_admin_users():
-    """Retrieves all Nirmaan Admin users."""
+    """Every user of the Admin or the developer profile (ADR-0055: developers get Admin's messages)."""
     return frappe.db.get_list(
         'Nirmaan Users',
-        filters={'role_profile': 'Nirmaan Admin Profile'},
+        filters={'role_profile': ['in', [ADMIN_PROFILE, DEVELOPER_PROFILE]]},
         fields=['fcm_token', 'name', 'full_name', 'role_profile', 'push_notification']
     )
 
@@ -151,6 +152,20 @@ def get_allowed_accountants(doc):
     return accountant_users
 
 
+def _firebase_app():
+    """The default Firebase app, started on the first push with the machine's Google login
+    (Application Default Credentials)."""
+    try:
+        return firebase_admin.get_app()
+    except ValueError:
+        pass
+    try:
+        return firebase_admin.initialize_app()
+    except ValueError:
+        # Two threads raced the first push, and the other one started the app.
+        return firebase_admin.get_app()
+
+
 def send_firebase_notification(fcm_token, title, body, click_action_url):
     """Sends a push notification using Firebase Admin SDK.
 
@@ -189,7 +204,7 @@ def send_firebase_notification(fcm_token, title, body, click_action_url):
     )
     try:
         print(f"Sending FCM Notification to {fcm_token} with payload: {message}")
-        response = messaging.send(message)
+        response = messaging.send(message, app=_firebase_app())
         print(f"Successfully sent message: {response}")
         frappe.logger().info(f"Successfully sent message: {response}")
     except Exception as e:

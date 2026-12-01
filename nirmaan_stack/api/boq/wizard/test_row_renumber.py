@@ -22,6 +22,7 @@ from nirmaan_stack.api.boq.wizard.row_renumber import (
     _insert_shift,
     _insert_shift_attached,
     derive_source_row_offset,
+    remap_merge_marks,
 )
 
 
@@ -153,6 +154,19 @@ class TestDeleteRemapAttachedGrandparent(unittest.TestCase):
                     _insert_shift_attached(pointer, insertion_index),
                     _insert_shift(pointer, insertion_index),
                 )
+
+
+class TestRemapMergeMarks(unittest.TestCase):
+    """The merged-row mark (spec #1773, ticket #1779) follows its top row's Excel row by the
+    top row's identity. The endpoint tests (test_template_edit, test_template_rows) cover a
+    move and a deleted top row; this covers the one case they cannot build."""
+
+    def test_a_mark_whose_top_row_is_not_on_the_sheet_makes_an_ordinary_row(self):
+        # Excel row 9 was the top row, but it never reached this sheet (an excluded seed row).
+        # After the renumber, row "a" sits at 9 -- the old mark would now name it.
+        before = [("a", 10, 0), ("b", 11, 9)]
+        after = {"a": 9, "b": 10}
+        self.assertEqual(remap_merge_marks(before, after), {"b": 0})
 
 
 if __name__ == "__main__":

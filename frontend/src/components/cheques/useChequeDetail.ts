@@ -45,7 +45,7 @@ export interface ChequeDetail {
     bank_name?: string | null;
     bank_label: string;
     /** The Cheque/Payment Date: the paper date, then the day the bank paid it (#1520). */
-    cheque_date: string;
+    cheque_date: string | null;
     amount: number;
     status: ChequeStatus;
     cheque_type: ChequeType;

@@ -441,6 +441,8 @@ def flatten_resolved_row(
     return {
         "sheet_name": sheet_name,
         "source_row_number": cr.raw_row.row_number,
+        # Spec #1773: the Excel row of the vertical merge's top this row sits below; 0 = not merged.
+        "merged_into_row": cr.raw_row.merged_into_row or 0,
         "row_index": row_index,
         "classification": cr.classification.value,
         # -1 = "no parent" sentinel; Frappe coerces Int None->0, and 0 is a valid row

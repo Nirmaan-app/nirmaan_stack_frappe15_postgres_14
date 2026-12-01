@@ -92,4 +92,6 @@ export interface BOQNodesDocType {
 	is_current?: 0 | 1
 	/** Committed At : Datetime */
 	committed_at?: string | null
+	/** Merged Into Row : Int */
+	merged_into_row?: number
 }

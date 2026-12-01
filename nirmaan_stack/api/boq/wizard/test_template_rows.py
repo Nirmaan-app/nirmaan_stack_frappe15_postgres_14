@@ -538,3 +538,32 @@ class TestTemplateRows(FrappeTestCase):
             self._srns(self.tpl_boq),
             list(range(offset_before, offset_before + 7)),
         )
+
+    # -- merged rows (spec #1773, ticket #1779) -------------------------------
+    # The merged-row mark names its top row's Excel row, so a renumbering edit must keep it on
+    # that row (owner, 2026-11-27). L2a sits at row_index 3, so its Excel row is 3 + 2 = 5.
+
+    def _tops(self, boq):
+        """description -> its top row's description, for every merged row (the identity view)."""
+        rows = frappe.db.get_all(
+            "BoQ Review Row",
+            filters={"boq": boq, "sheet_name": _TSHEET},
+            fields=["description", "source_row_number", "merged_into_row"],
+        )
+        by_excel_row = {r.source_row_number: r.description for r in rows}
+        return {r.description: by_excel_row.get(r.merged_into_row)
+                for r in rows if r.merged_into_row}
+
+    def test_an_insert_above_a_merged_item_keeps_each_merged_row_on_its_top_row(self):
+        self._seed(self.tpl_boq, overrides={"L2b": {"merged_into_row": 5}})
+        frappe.db.commit()
+        create_review_row(boq_name=self.tpl_boq, sheet_name=_TSHEET, anchor_row_index=2,
+                          position="above", classification="line_item", description="NEW")
+        self.assertEqual(self._tops(self.tpl_boq), {"L2b": "L2a"})
+
+    def test_a_delete_above_a_merged_item_keeps_each_merged_row_on_its_top_row(self):
+        self._seed(self.tpl_boq, overrides={"L1a": {"is_synthetic": 1},
+                                            "L2b": {"merged_into_row": 5}})
+        frappe.db.commit()
+        delete_review_row(boq_name=self.tpl_boq, sheet_name=_TSHEET, row_index=1)  # L1a
+        self.assertEqual(self._tops(self.tpl_boq), {"L2b": "L2a"})

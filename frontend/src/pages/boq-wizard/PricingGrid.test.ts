@@ -24,6 +24,7 @@ import {
   classificationVisible,
   isMasterSetBlank,
   countMasterSetBlankRows,
+  isCategoryPickable,
   isCategoryGateOpen,
   toggleRowSelection,
   pruneSelectionToEligible,
@@ -44,6 +45,7 @@ import {
   isNonZeroNum,
   isRowQtyBearing,
   isRateEditableRow,
+  isBcsWritableRow,
   shouldExitFullscreenOnEsc,
   parentExcelRowOf,
   isJumpFlashRow,
@@ -981,10 +983,16 @@ describe("evaluateAmountCell -- formula wins", () => {
     expect(evaluateAmountCell(amtD, row, cols, [formula], drafts)).toEqual({ kind: "value", value: 14 }); // 2*(3+4)
   });
 
-  it("a missing rate operand -> BLANK not_yet (never a partial / stale number)", () => {
+  // BCS-6a MOVED CHECK (owner QR-POISON = (a), 2026-11-27 01:43 ("option a"): a row priced on ONE side shows that side in its supply + install total). Until BCS-6a a missing install rate blanked qty x (supply + install).
+  it("a missing rate on ONE side of supply + install -> that side alone (BCS-6a, owner QR-POISON (a))", () => {
     const row = prow({ row_index: 1, qty_total: 10 });
     const drafts = { "1:E": "3" }; // install absent + un-priced
-    expect(evaluateAmountCell(amtD, row, cols, [formula], drafts)).toEqual({ kind: "blank", reason: "not_yet" });
+    expect(evaluateAmountCell(amtD, row, cols, [formula], drafts)).toEqual({ kind: "value", value: 30 }); // 10 x (3 + 0)
+  });
+
+  it("(-) BOTH rates missing -> still BLANK not_yet (a row priced on no side)", () => {
+    const row = prow({ row_index: 1, qty_total: 10 });
+    expect(evaluateAmountCell(amtD, row, cols, [formula], {})).toEqual({ kind: "blank", reason: "not_yet" });
   });
 
   it("a real 0 operand computes (0), it is NOT blanked", () => {
@@ -1013,9 +1021,16 @@ describe("evaluateAmountCell -- formula wins", () => {
     expect(evaluateAmountCell(amtD, row, cols, [formula], {})).toEqual({ kind: "value", value: 11200 }); // 10*(880+240)
   });
 
-  it("PREPOPULATED-RATE e2e: a 0.0 unpriced rate still BLANKS (needs a rate)", () => {
-    // qty + supply prepopulated, but install is a committed 0.0 (unfilled) -> not_yet.
+  // BCS-6a MOVED CHECK (owner QR-POISON = (a), 2026-11-27 01:43 ("option a"): a row priced on ONE side shows that side in its supply + install total).
+  it("PREPOPULATED-RATE e2e: a 0.0 unpriced install beside a prepopulated supply -> the supply side (BCS-6a, QR-POISON (a))", () => {
+    // qty + supply prepopulated, install a committed 0.0 (unfilled): the 0.0 is still "no rate" (needs a rate), and the row
+    // now shows its one priced side, 10 x 880.
     const row = prow({ row_index: 1, qty_total: 10, rate_supply: 880, rate_install: 0 });
+    expect(evaluateAmountCell(amtD, row, cols, [formula], {})).toEqual({ kind: "value", value: 8800 });
+  });
+
+  it("(-) PREPOPULATED-RATE: BOTH rates a committed 0.0 -> still BLANKS (needs a rate)", () => {
+    const row = prow({ row_index: 1, qty_total: 10, rate_supply: 0, rate_install: 0 });
     expect(evaluateAmountCell(amtD, row, cols, [formula], {})).toEqual({ kind: "blank", reason: "not_yet" });
   });
 });
@@ -1252,6 +1267,23 @@ describe("isRowQtyBearing (qty ANYWHERE: qty_total OR any qty_by_area)", () => {
   });
 });
 
+describe("isBcsWritableRow (#1781: a merged row takes no cost; nothing else gates it)", () => {
+  it("a merged row's cost boxes are never writable, even with the save callback", () => {
+    expect(isBcsWritableRow(prow({ node_type: "Line Item", merged_into_row: 7 }), true)).toBe(false);
+  });
+
+  it("any unmerged row is writable when the page offers the save -- no priceability, formula or category test", () => {
+    // A qty-less Preamble and a non-priceable type are refused a RATE, never a cost.
+    expect(isBcsWritableRow(prow({ node_type: "Preamble", qty_total: 0, qty_by_area: null }), true)).toBe(true);
+    expect(isBcsWritableRow(prow({ node_type: "Other", merged_into_row: 0 }), true)).toBe(true);
+    expect(isBcsWritableRow(prow({ node_type: "Line Item" }), true)).toBe(true);
+  });
+
+  it("no save callback (locked / BCS not set up) -> nothing is writable", () => {
+    expect(isBcsWritableRow(prow({ node_type: "Line Item" }), false)).toBe(false);
+  });
+});
+
 describe("isRateEditableRow (the asymmetric Preamble/Line-Item gate)", () => {
   it("PREAMBLE zero-qty -> NOT editable (the new lock)", () => {
     expect(isRateEditableRow(prow({ node_type: "Preamble", qty_total: 0, qty_by_area: null }), false)).toBe(false);
@@ -1280,6 +1312,16 @@ describe("isRateEditableRow (the asymmetric Preamble/Line-Item gate)", () => {
     expect(isRateEditableRow(prow({ node_type: "Preamble", qty_total: 0, qty_by_area: null }), true)).toBe(true);
     expect(isRateEditableRow(prow({ node_type: "Other", qty_total: 0, qty_by_area: null }), true)).toBe(true);
     expect(isRateEditableRow(prow({ node_type: null, qty_total: 0, qty_by_area: null }), true)).toBe(true);
+  });
+  it("a MERGED row (spec #1773) is never editable, not even with the override", () => {
+    const merged = { merged_into_row: 7, qty_total: 3, qty_by_area: null };
+    for (const node_type of ["Line Item", "Preamble", "Other"] as const) {
+      expect(isRateEditableRow(prow({ ...merged, node_type }), false)).toBe(false);
+      expect(isRateEditableRow(prow({ ...merged, node_type }), true)).toBe(false);
+    }
+  });
+  it("merged_into_row 0 is not a merged row", () => {
+    expect(isRateEditableRow(prow({ node_type: "Line Item", merged_into_row: 0 }), false)).toBe(true);
   });
 });
 
@@ -1770,9 +1812,11 @@ describe("shownAmountValue -- the ONE 'what does this amount cell show?' decisio
     expect(shownAmountValue({ kind: "value", value: 1500 }, 1500, undefined)).toBe(1500);
   });
 
-  it("shows the DOCUMENT amount on an unresolved divergence -- the D1 default", () => {
-    // The screen shows 1200 (the document); the margin must divide by 1200, not by 1500.
-    expect(shownAmountValue({ kind: "value", value: 1500 }, 1200, undefined)).toBe(1200);
+  // BCS-6a MOVED CHECK (owner R-BCS-158, 2026-11-27: "defaulyt case should be to keep the calculated
+  // amount" -> "2 yes agree"). Until BCS-6a an unresolved divergence showed the DOCUMENT amount (1200).
+  it("shows the CALCULATED amount on an unresolved divergence -- BCS-6a, owner R-BCS-158", () => {
+    // The screen shows 1500 (qty x rate); the margin divides by the same 1500.
+    expect(shownAmountValue({ kind: "value", value: 1500 }, 1200, undefined)).toBe(1500);
   });
 
   it("shows the DOCUMENT amount when the user chose keep_document", () => {
@@ -1865,5 +1909,46 @@ describe("SLICE 2 / the pending mark", () => {
     expect(page).toContain("const label = cfg.pending_label;");
     expect(page).toContain("return m.size > 0 ? m : EMPTY_PENDING_LABEL_MAP;");
     expect(page).toContain("pendingLabelByCategory={pendingLabelByCategory}");
+  });
+});
+
+// ── Spec #1773 / #1780: a merged row takes no category ──
+describe("merged rows and the category blank rule", () => {
+  const catWithId = (effective_category_id: string): SheetCategoryRow => ({
+    excel_row: 0, rule_category_id: "", ai_category_id: "", final_category_id: "",
+    routing: "Auto-accepted", routing_reason: "", human_category_id: "",
+    effective_category_id,
+  });
+  type Row = Pick<PricedRow, "node_type" | "source_row_number" | "merged_into_row">;
+  const r = (source_row_number: number, node_type: PricedRow["node_type"], merged_into_row = 0): Row =>
+    ({ source_row_number, node_type, merged_into_row });
+
+  it("a blank merged row of an item type is not blank: its top row carries the category", () => {
+    expect(isMasterSetBlank(r(8, "Line Item", 7), undefined)).toBe(false);
+    expect(isMasterSetBlank(r(10, "Preamble", 9), catWithId(""))).toBe(false);
+  });
+
+  it("the live count leaves merged rows out, so it matches the server's gate count", () => {
+    // 7 categorised top | 8 merged into 7, blank | 9 blank top | 10 merged into 9, blank
+    const rows = [r(7, "Line Item"), r(8, "Line Item", 7), r(9, "Line Item"), r(10, "Preamble", 9)];
+    const cats = new Map([[7, catWithId("db_switchgear")]]);
+    expect(countMasterSetBlankRows(rows, cats)).toBe(1);
+  });
+
+  it("the gate opens once every non-merged row is categorised", () => {
+    const rows = [r(7, "Line Item"), r(8, "Line Item", 7)];
+    expect(countMasterSetBlankRows(rows, new Map([[7, catWithId("db_switchgear")]]))).toBe(0);
+  });
+
+  it("the category picker is locked on a merged row, even one holding a category", () => {
+    expect(isCategoryPickable(r(8, "Line Item", 7), undefined, true)).toBe(false);
+    expect(isCategoryPickable(r(8, "Line Item", 7), catWithId("db_switchgear"), true)).toBe(false);
+  });
+
+  it("the picker on other rows is unchanged: a classified row, or an eligible row once run", () => {
+    expect(isCategoryPickable(r(7, "Line Item"), catWithId("db_switchgear"), false)).toBe(true);
+    expect(isCategoryPickable(r(9, "Line Item"), undefined, true)).toBe(true);
+    expect(isCategoryPickable(r(9, "Line Item"), undefined, false)).toBe(false);
+    expect(isCategoryPickable(r(5, "Other"), undefined, true)).toBe(false);
   });
 });

@@ -69,6 +69,7 @@ BoQ Cell Pricing exactly; a cost row is never overwritten in place.
 
 Public API:
   set_bcs_enabled(...)      -> dict   [whitelisted POST]
+  enable_bcs_for_suggest(...) -> bool [internal, NOT whitelisted: a finished Suggest run's switch-on (BCS-3S)]
   confirm_bcs_columns(...)  -> dict   [whitelisted POST]
   get_bcs_state(...)        -> dict   [whitelisted, GET-capable]
   get_sheet_bcs_rates(...)  -> dict   [whitelisted, GET-capable]
@@ -91,6 +92,7 @@ from nirmaan_stack.api.boq.wizard.pricing import (
     _coerce_int,
     _committed_descriptors,
     _current_sheet_name,
+    _guard_not_merged_row,
     _guard_sheet_not_locked,
     _resolve_committed_cell,
 )
@@ -186,6 +188,15 @@ def _resolve_sheet_row(boq_name, sheet_name, committed_version) -> str:
     return name
 
 
+def _writable_sheet_row(boq_name, sheet_name, committed_version) -> str:
+    """The current committed BoQ Sheet row, refusing a deliberately-locked sheet: the sheet lookup and the lock refusal
+    that `set_bcs_enabled` and `enable_bcs_for_suggest` share (BCS-3S), so the two switch-on paths cannot drift."""
+    sheet_row = _resolve_sheet_row(boq_name, sheet_name, committed_version)
+    # A deliberately-locked sheet is read-only for EVERY save path, this one included.
+    _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    return sheet_row
+
+
 def _validate_common_args(boq_name, sheet_name, committed_version) -> int:
     _require(boq_name, "boq_name")
     _require(sheet_name, "sheet_name")
@@ -227,6 +238,57 @@ def _descriptor_index(boq_name, sheet_name, committed_version) -> dict:
 # the rules about what may be picked are not its business.
 
 
+# ── who may see and change cost (BCS-3) ───────────────────────────────────────────
+# Owner R2 (2026-11-24 13:54, "1a"; BCS-D0 Q3 (a)): only Admin and Estimates may switch BCS on, write a cost, or READ a cost.
+# The population is the EXISTING pricing-access set -- `api/pricing/workbook.py` `PRICING_ACCESS_SET`, read through its own
+# gate `_require_pricing_access` -- never a second list of role names (the BCS export reuses it the same way,
+# `export_bcs_writeback._require_bcs_export_access`). Imported inside the functions, as the export does, so this module's
+# import graph is unchanged.
+_BCS_COST_REFUSAL = "Only Admin and Estimates users may see or change BCS cost."
+
+
+def _require_bcs_cost_access():
+    """Refuse (PermissionError) unless the session user may see and change cost. Returns the user."""
+    from nirmaan_stack.api.pricing.workbook import _require_pricing_access
+
+    try:
+        return _require_pricing_access()
+    except frappe.PermissionError:
+        frappe.throw(_BCS_COST_REFUSAL, frappe.PermissionError)
+
+
+def may_see_bcs_cost(user: str | None = None) -> bool:
+    """The same rule as `_require_bcs_cost_access`, as a yes / no for any user (the permission hooks and the rate-master
+    data services). Administrator, or a role profile in the pricing-access set, or a role in it."""
+    from nirmaan_stack.api.pricing.workbook import PRICING_ACCESS_SET
+
+    user = user or frappe.session.user
+    if user == "Administrator":
+        return True
+    if not user or user == "Guest":
+        return False
+    profile = frappe.db.get_value("User", user, "role_profile_name")
+    if profile and profile in PRICING_ACCESS_SET:
+        return True
+    return bool(set(frappe.get_roles(user)) & PRICING_ACCESS_SET)
+
+
+def has_bcs_rate_permission(doc=None, ptype=None, user=None, *args, **kwargs):
+    """hooks.py `has_permission` for `BoQ Row BCS Rate` (owner answer 1 "2a"): DENY-ONLY -- a user outside the pricing-access
+    set is refused every read, write and insert of a cost record through /api/resource and the Desk; for an allowed user it
+    returns None, so the doctype's own permission rows still decide (a hook can only narrow, never grant). The product's own
+    write (`save_row_bcs_rates`) inserts with ignore_permissions after its own check, so it is not affected."""
+    if not may_see_bcs_cost(user):
+        return False
+    return None
+
+
+def bcs_rate_query_conditions(user=None, *args, **kwargs):
+    """hooks.py `permission_query_conditions` for `BoQ Row BCS Rate`: a list read returns no row to a user outside the
+    pricing-access set ("1=0"); "" (no narrowing) for an allowed user."""
+    return "" if may_see_bcs_cost(user) else "1=0"
+
+
 # ── endpoints ────────────────────────────────────────────────────────────────────
 @frappe.whitelist(methods=["POST"])
 def set_bcs_enabled(boq_name=None, sheet_name=None, committed_version=None, enabled=None):
@@ -241,14 +303,12 @@ def set_bcs_enabled(boq_name=None, sheet_name=None, committed_version=None, enab
     pricing._set_sheet_lock. sheet_name VERBATIM (#152).
     Returns {ok, bcs_enabled, is_ready}.
     URL: /api/method/nirmaan_stack.api.boq.wizard.bcs.set_bcs_enabled"""
+    _require_bcs_cost_access()  # BCS-3 (owner R2 "1a"): Admin and Estimates only, before anything is read
     committed_version = _validate_common_args(boq_name, sheet_name, committed_version)
     # `enabled` is required but 0/"0"/False are all VALID (they mean disable) -- _require
     # rejects only None and "", never a falsy-but-present value.
     _require(enabled, "enabled")
-    sheet_row = _resolve_sheet_row(boq_name, sheet_name, committed_version)
-
-    # A deliberately-locked sheet is read-only for EVERY save path, this one included.
-    _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    sheet_row = _writable_sheet_row(boq_name, sheet_name, committed_version)
 
     flag = 1 if frappe.utils.cint(enabled) else 0
     frappe.db.set_value(_BOQ_SHEET, sheet_row, "bcs_enabled", flag, update_modified=False)
@@ -258,6 +318,27 @@ def set_bcs_enabled(boq_name=None, sheet_name=None, committed_version=None, enab
         "bcs_enabled": flag,
         "is_ready": bcs_is_ready(boq_name, sheet_name, committed_version),
     }
+
+
+def enable_bcs_for_suggest(boq_name, sheet_name, committed_version) -> bool:
+    """BCS-3S (owner R1, 21 Nov 13:31 "1 yes"): switch BCS ON for one committed sheet+version as the side effect of a
+    finished Suggest run (`rate_master._switch_bcs_on_after_suggest`). Returns True only when it turned BCS on now; False
+    when it was already on (nothing written).
+
+    NOT whitelisted and NO role check of its own: it is the ruled side effect of a run, run by the worker (BCS-D0 P2f); the
+    five BCS services keep BCS-3's check. Shares set_bcs_enabled's sheet lookup and locked-sheet refusal
+    (`_writable_sheet_row`), so a locked sheet THROWS here exactly as it does there, and the caller catches it.
+
+    Writes ONLY `BoQ Sheet.bcs_enabled` -- no BoQ Row BCS Rate, no Pricing Input, no formula seed (as set_bcs_enabled) -- and
+    does NOT commit: the worker commits once after it. set_value, not doc.save, for set_bcs_enabled's reason (BoQ Sheet's
+    list-valued area_dimensions JSON); skipping doc_events is correct: BoQ Sheet has none, and nothing is derived from the
+    flag (readiness is computed on read by bcs_is_ready)."""
+    committed_version = _coerce_int(committed_version, "committed_version")
+    sheet_row = _writable_sheet_row(boq_name, sheet_name, committed_version)
+    if frappe.utils.cint(frappe.db.get_value(_BOQ_SHEET, sheet_row, "bcs_enabled")):
+        return False
+    frappe.db.set_value(_BOQ_SHEET, sheet_row, "bcs_enabled", 1, update_modified=False)
+    return True
 
 
 @frappe.whitelist(methods=["POST"])
@@ -292,6 +373,7 @@ def confirm_bcs_columns(boq_name=None, sheet_name=None, committed_version=None,
     Returns {ok, bcs_qty_source, bcs_amount_source, bcs_confirmed_by, bcs_confirmed_at,
     is_ready}.
     URL: /api/method/nirmaan_stack.api.boq.wizard.bcs.confirm_bcs_columns"""
+    _require_bcs_cost_access()  # BCS-3 (owner R2 "1a"): Admin and Estimates only, before anything is read
     committed_version = _validate_common_args(boq_name, sheet_name, committed_version)
     sheet_row = _resolve_sheet_row(boq_name, sheet_name, committed_version)
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
@@ -386,6 +468,7 @@ def get_sheet_bcs_rates(boq_name=None, sheet_name=None, committed_version=None):
     the field list S2b widened to three, which reads as a promise that a combined-rate
     sheet's cost is not returned here. It is -- `_BCS_READ_FIELDS` names all three.
     URL: /api/method/nirmaan_stack.api.boq.wizard.bcs.get_sheet_bcs_rates"""
+    _require_bcs_cost_access()  # BCS-3 (owner R2 "1a"): Admin and Estimates only, before anything is read
     committed_version = _validate_common_args(boq_name, sheet_name, committed_version)
     rows = frappe.get_all(
         _BCS,
@@ -439,7 +522,13 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
                        combined_rate=None, description=None):
     """Save the BCS cost rates for ONE committed row -- freeze-and-supersede.
 
-    ALL THREE rates are OPTIONAL and coerce absent/empty to 0.0. `combined_rate` (BCS-S2b)
+    BCS-FX (owner R-BCS-175 "2 is ok"; QR-CLEAR ruled (a), chat-Claude 01:36; BCSFX-26 Q11 (a)): when at least one box arrives
+    cleared (null / absent / empty) and every other box is cleared or 0, the row's cost is REMOVED, not saved as 0: the current record is frozen (the same freeze every save does; history
+    kept, nothing deleted) and NO new current record is written, so every reader shows the row blank ("not entered"). Returns
+    {ok, cleared: True, froze_prior: n}. A typed 0 is a value and is saved. With some boxes filled, a cleared box stores 0 (a
+    per-box blank beside a filled box would need a schema change -- the owner's later call).
+
+    Otherwise ALL THREE rates are OPTIONAL and coerce absent/empty to 0.0. `combined_rate` (BCS-S2b)
     is accepted on exactly the same terms as the two halves -- deliberately NOT stricter,
     and deliberately NOT cross-validated against them. WHICH input a sheet offers is the
     SCREEN's decision, so storage refuses to have an opinion: a sheet that changes shape
@@ -456,6 +545,7 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
     docstring's independence section, owner-confirmed 2026-08-02:
       1. the committed cell must exist  (_resolve_committed_cell)
       2. the sheet must not be deliberately locked  (_guard_sheet_not_locked)
+      2b. the row must not be a merged row  (_guard_not_merged_row, #1781)
       3. BCS must be set up on this sheet  (_guard_bcs_ready -- BCS CELLS ONLY)
       4. the single-editor pricing lock   (acquire_or_refresh; a fresh lock held by
          another user REJECTS with the BOQ_PRICING_LOCKED marker and writes nothing)
@@ -465,6 +555,7 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
 
     Returns {ok, name, bcs_version, is_current, is_filled, froze_prior}.
     URL: /api/method/nirmaan_stack.api.boq.wizard.bcs.save_row_bcs_rates"""
+    _require_bcs_cost_access()  # BCS-3 (owner R2 "1a"): Admin and Estimates only, before anything is read
     committed_version = _validate_common_args(boq_name, sheet_name, committed_version)
     _require(excel_row, "excel_row")
     excel_row = _coerce_int(excel_row, "excel_row")
@@ -480,11 +571,21 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
     supply_val = _num(supply_rate, "supply_rate")
     install_val = _num(install_rate, "install_rate")
     combined_val = _num(combined_rate, "combined_rate")
+    # BCS-FX: the row's cost is removed (frozen, kept in history), never stored as 0, when at least one box is CLEARED and every
+    # other box is cleared or 0 (ruled BCSFX-26 Q11 (a)): the grid sends the boxes nobody typed in as the 0.0 this endpoint
+    # stored for them, so clearing a row's one typed box arrives as {null, 0, 0}. {null, 50, 0} stays mixed (the cleared box
+    # stores 0); {0, 0, 0} with nothing cleared is a typed 0 and is saved.
+    raw = (supply_rate, install_rate, combined_rate)
+    cleared = [v is None or (isinstance(v, str) and v.strip() == "") for v in raw]
+    cleared_all = any(cleared) and all(c or val == 0.0 for c, val in zip(cleared, (supply_val, install_val, combined_val)))
 
     # 1. the cell must exist in the committed tier (yields the node pointer).
     node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
     # 2. deliberate per-sheet read-only lock -- wins precedence, as in save_cell_price.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # 2b. merged row (#1781) -- its cost belongs to its merge's top row. The one gate this path
+    #     shares with save_cell_price besides the lock: a rule about the row, not about rates.
+    _guard_not_merged_row(node["name"], "Enter its BCS cost")
     # 3. BCS readiness -- guards BCS CELLS ONLY (owner-locked; never the client rate gate).
     _guard_bcs_ready(boq_name, sheet_name, committed_version)
     # 4. single-editor lock, AFTER the guards and BEFORE the write.
@@ -495,6 +596,11 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
     prior = _current_bcs_names(boq_name, sheet_name, excel_row, committed_version)
     for name in prior:
         frappe.db.set_value(_BCS, name, "is_current", 0)
+    if cleared_all:
+        # BCS-FX: no new current record -- the row now has no cost ("not entered"); the frozen record stays as history.
+        # set_value skips doc_events: this doctype has none, and nothing is derived from is_current (the same write as above).
+        frappe.db.commit()
+        return {"ok": True, "cleared": True, "froze_prior": len(prior)}
 
     bcs_version = _next_bcs_version(boq_name, sheet_name, excel_row, committed_version)
 

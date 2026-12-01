@@ -5,7 +5,7 @@
  * overridable final-value field, and "Use this value"). Zero helper-specific rendering lives here,
  * so a new helper needs no panel change. Nothing persists (guardrail G2).
  */
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Fragment, createContext, useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { X, ChevronRight, ChevronDown, RotateCcw, Sparkles, CheckCircle2, Copy, Check, Plus, Info } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +20,7 @@ import {
   ITEM_LIST_OVERRIDE_KEY,
   itemsOnScreen,
   needPersonSentence,
+  PRICING_SHEET_HELPER_ID,
   ROW_UNIT_OVERRIDE_KEY,
   ROW_QTY_OVERRIDE_KEY,
   EXTRAS_INCLUDES_KEY,
@@ -35,6 +36,10 @@ import {
   type ShownAttribute,
 } from "./pricingSheetHelper";
 import { moneyValue } from "./attributeWorkingLines";
+// BCS-3: the ONE section piece (tag, colour, open / folded) the panel and the calculator draw both sections with
+import { BcsFillFieldsLine, PriceSection } from "./PriceSection";
+import { BCS_INSTALL_NOTE, bcsExactText, bcsFigureText, bcsLine, boqFigureText, boqLine, parseBcsValue } from "./bcsSide";
+import { neverAskedDisplay } from "./pricingSheetHelper";
 import { ScopeBox } from "./ScopeBox";
 import { DoubleCountBlock, ReviewBlock, SharedItems } from "./SharedItemBlock";
 import { SHARES_OVERRIDE_KEY, applyShareEdit, type ShareEditOp } from "./vavSheetShares";
@@ -250,6 +255,79 @@ export function kindLabel(kind: string): string {
   return KIND_LABELS[kind] ?? kind;
 }
 
+// ── BCS-4 (owner R1 / R2 / R3, design BCS-D0 P3, mockup screen 2): A CHANGE CARRIES TO THE ROW'S OTHER HELPERS ──────────
+// A field changed in any view of a row's helper (Supply, Install, Combined or the BCS supply box) is SAVED for the row
+// (`BoQ Row Helper Edit`, api/boq/wizard/helper_edits.py) and every view of that row SEEDS its attribute overrides from it
+// before its first compute -- the compute already prefers an override to the extraction, so there is no new pricing path and
+// a new Suggest run's extraction is still outranked by the saved change. Only SUGGESTIONS change: nothing here reaches
+// "Use this value" (onUse), a typed final value is never saved, and a cell's value is never touched.
+
+/** The view of a row's helper an edit was made in -- the stored `from_kind` of `BoQ Row Helper Edit`. */
+export type HelperView = "supply" | "install" | "combined" | "bcs_supply";
+/** One saved field of a row, as get_row_helper_edits returns it: the text setAttr took and the view it was typed in. */
+export interface SavedHelperEdit {
+  value: string;
+  from_kind: string;
+  by?: string;
+  at?: string;
+}
+export type SavedHelperEdits = Record<string, SavedHelperEdit>;
+
+/** The BCS supply box's view, and its name in a tag beside KIND_LABELS' three (the scope line says "BCS supply cost"). */
+const BCS_VIEW: HelperView = "bcs_supply";
+const BCS_VIEW_LABEL = "BCS";
+/** The carry tag's chip: the same chip as an item field's "from BoQ" source tag (UI CHANGE CONTROL: the same style). */
+const EDIT_TAG_CLASS = "rounded bg-emerald-100 px-1 text-[9px] font-medium leading-none text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200";
+
+/** PURE. The view the panel is open in: the BCS supply box, else the rate kind's own word. Null with no known kind. */
+export function helperViewOf(kind: string | undefined, target: "rate" | "bcs" = "rate"): HelperView | null {
+  if (target === "bcs") return BCS_VIEW;
+  if (!kind || !(kind in KIND_LABELS)) return null;
+  return kind.replace(/_rate$/, "") as HelperView;
+}
+
+/** PURE. A view's name as the panel's own labels say it: KIND_LABELS for the three rate views, "BCS" for the cost box. */
+export function helperViewLabel(view: string): string {
+  return view === BCS_VIEW ? BCS_VIEW_LABEL : kindLabel(`${view}_rate`);
+}
+
+/** PURE. The tag on a field whose value came from an edit (mockup screen 2, rule 3): made in THIS view -> "changed by you";
+ *  made in another view of the row -> "from <Supply / Install / Combined / BCS> helper" (review round 1, owner R2 2026-11-26
+ *  10:53 / 10:54: no "carried", no "the"). */
+export function carryTagText(fromView: string, currentView: HelperView | null): string {
+  return fromView === currentView ? "changed by you" : `from ${helperViewLabel(fromView)} helper`;
+}
+
+/** PURE. The panel's override map seeded from a row's saved edits. Every key goes under the pricing-sheet helper -- the one
+ *  helper with editable fields (the static helpers decline) -- including the JSON keys (__items__, __shares__, ...). */
+export function seededOverrides(saved: SavedHelperEdits | undefined): Record<string, Record<string, string>> {
+  if (!saved) return EMPTY_ATTR_MAP;
+  const keys = Object.keys(saved);
+  if (keys.length === 0) return EMPTY_ATTR_MAP;
+  return { [PRICING_SHEET_HELPER_ID]: Object.fromEntries(keys.map((k) => [k, saved[k].value])) };
+}
+
+/** PURE. Which view each saved key was made in (the tag's source). */
+export function seededViews(saved: SavedHelperEdits | undefined): Record<string, string> {
+  if (!saved) return EMPTY_VIEW_MAP;
+  const keys = Object.keys(saved);
+  if (keys.length === 0) return EMPTY_VIEW_MAP;
+  return Object.fromEntries(keys.map((k) => [k, saved[k].from_kind]));
+}
+
+/** BCS-W (owner R5 "1a"): how a figures row PRINTS inside the BCS section (whole rupees, rounded up); unset = as before. The copy
+ *  icon and "Use this value" keep the exact figure. */
+const FigureFormat = createContext<((v: number) => string) | undefined>(undefined);
+/** BCS-W (owner R5 "1a"; R6 "ok"): a cost block as DRAWN -- each line's figure in whole rupees, rounded up (`bcsLine`), and the
+ *  installation line left out (drawn once below the sections). A copy: the helper's own group is untouched. */
+function drawnCost(g: WorkingsGroup): WorkingsGroup {
+  return { ...g, derivation: g.derivation.filter((l) => l !== BCS_INSTALL_NOTE).map(bcsLine) };
+}
+/** BCS-W2 (owner R2 "2. yes"): a BoQ block as DRAWN -- each line's result figure with the thousands separator (`boqLine`). A copy. */
+function drawnBoq(g: WorkingsGroup): WorkingsGroup {
+  return { ...g, derivation: g.derivation.map(boqLine) };
+}
+
 /**
  * Calculator slice 1 (owner 2026-09-08, "place small copy icon besude each umber" / "bare number").
  * ONE figure's copy control: a 12-px icon that puts `bareNumberText(value)` on the clipboard -- the
@@ -291,8 +369,10 @@ function CopyFigureButton({ value, label }: { value: number; label: string }) {
  * moved into a component and every surface mounts it. `copy` off = the figures alone (no mount uses it since DU-1 R2: the row total
  * now carries the copy control too, stacked one figure per line).
  */
-function FiguresRow({ figures, copy = true, muted = false, stacked = false, unit, notInScope }: {
+function FiguresRow({ figures, copy = true, muted = false, stacked = false, unit, notInScope, kinds }: {
   figures: Partial<Record<string, number>> | undefined;
+  /** BCS-3: the kinds the row shows (a cost block: its supply only -- `WorkingsGroup.figureKinds`). Absent: the three. */
+  kinds?: readonly string[];
   /** VAV-2c1 (R5): the side the row's scope leaves out of this line ("Supply 0 per Nos - not in scope") */
   notInScope?: { kind: string; word: string };
   copy?: boolean;
@@ -311,15 +391,17 @@ function FiguresRow({ figures, copy = true, muted = false, stacked = false, unit
   unit?: string | null;
 }) {
   const label = typeof unit === "string" && unit.trim() !== "" ? unit.trim() : null;
+  const format = useContext(FigureFormat); // BCS-W: set only inside the BCS section
   return (
     <div className={stacked ? "mt-1 flex flex-col gap-y-0.5 text-xs" : "mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs"} data-testid={stacked ? "row-total-figures" : undefined}>
       {DISPLAY_RATE_KINDS.map((k) => {
+        if (kinds && !kinds.includes(k)) return null;
         const v = figures?.[k];
         return (
           <span key={k} className="inline-flex items-center gap-1 tabular-nums">
             <span className={muted ? "opacity-70" : "text-muted-foreground"}>{kindLabel(k)}</span>
             <span className="font-semibold text-foreground">
-              {typeof v === "number" ? moneyValue(v) : "—"}
+              {format && typeof v === "number" ? format(v) : typeof v === "number" ? boqFigureText(v) : "—"}
             </span>
             {label && typeof v === "number" && (
               <span className={muted ? "opacity-70" : "text-muted-foreground"}>per {label}</span>
@@ -384,6 +466,36 @@ interface RateHelperPanelProps {
    * `variant="calculator"`; the BoQ variants stack their sections as before.
    */
   blockColumns?: number;
+  /**
+   * BCS-3 (owner R6): WHICH BOX OPENED THE PANEL. "rate" (default) = a rate cell: the BoQ section is open and the headline,
+   * the final value and "Use this value" are the BoQ figure for `kind`, exactly as before. "bcs" = the row's BCS supply
+   * cost box: the BCS section is open and those three are the BCS supply. The other section is folded to one line that
+   * opens on a tap. The calculator has no box: it shows both sections open.
+   */
+  target?: "rate" | "bcs";
+  /**
+   * BCS-3 (owner R2 "1a"): the viewer may see cost (Admin and Estimates, `boqAccess.canSeeBcsCost`). false (default) = the
+   * BoQ section only -- no folded BCS line, no BCS figure anywhere -- whatever the result carries. The server also serves
+   * the config without its cost pipelines to such a viewer, so the result has no cost to show in the first place.
+   */
+  showCost?: boolean;
+  /**
+   * BCS-FX (owner R-BCS-180, ODD-12): the Calculator only -- the category has a cost calculation and the viewer may see cost, so
+   * until the fields are filled the panel shows the blue section folded: "BCS - our cost: fill the fields to see it". Absent /
+   * false = nothing (the BoQ editor, a non-cost viewer, a category with no BCS calculation).
+   */
+  costHint?: boolean;
+  /**
+   * BCS-4 (owner R1): the OPENED row's saved helper edits (get_row_helper_edits). The panel seeds its attribute overrides
+   * from them before its first compute, so every view of the row -- and a fresh mount after a reload -- computes from the same
+   * overrides. Absent (the calculator, a viewer the read refused) = nothing seeded, exactly as before.
+   */
+  savedEdits?: SavedHelperEdits;
+  /** BCS-4: save one field the user changed, with the view it was changed in. The page debounces and posts it; the panel
+   *  never waits on it. Absent = edits stay in the panel session, as before. */
+  onSaveEdit?: (attrId: string, value: string, fromView: HelperView) => void;
+  /** BCS-4: clear the row's saved edits -- one field (its undo) or every field (Revert). */
+  onClearEdits?: (attrId?: string) => void;
 }
 
 /**
@@ -410,6 +522,9 @@ const EMPTY_ATTR_MAP: Record<string, Record<string, string>> = {};
 const EMPTY_FINAL_MAP: Record<string, string> = {};
 const EMPTY_ATTR_STATE: RowScoped<Record<string, Record<string, string>>> = { row: null, byHelper: EMPTY_ATTR_MAP };
 const EMPTY_FINAL_STATE: RowScoped<Record<string, string>> = { row: null, byHelper: EMPTY_FINAL_MAP };
+// BCS-4: which view each override of the row was made in (keyed by attribute id, as the saved edits are)
+const EMPTY_VIEW_MAP: Record<string, string> = {};
+const EMPTY_VIEW_STATE: RowScoped<Record<string, string>> = { row: null, byHelper: EMPTY_VIEW_MAP };
 
 /**
  * SLICE 2c. PURE. Does the CURRENT row carry any panel-session edit?
@@ -436,7 +551,7 @@ export function hasSessionEdits(
   return anyAttr || Object.keys(finals).length > 0;
 }
 
-export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onClose, variant = "embedded", calculatorBlocks, fieldColumns, blockColumns }: RateHelperPanelProps) {
+export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onClose, variant = "embedded", calculatorBlocks, fieldColumns, blockColumns, target = "rate", showCost = false, costHint = false, savedEdits, onSaveEdit, onClearEdits }: RateHelperPanelProps) {
   // RM-3b: a row is loaded iff we have its context. Absent => the empty-state placeholder.
   const hasSelection = ctx != null && excelRow != null && col != null && kind != null;
   // Panel-session state ONLY (never persisted): per-helper attribute edits, which card is expanded,
@@ -467,11 +582,27 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
   // embedded panel, a push panel and the calculator never share an id
   const fieldUid = useId();
   const [finalOverrideState, setFinalOverrideState] = useState<RowScoped<Record<string, string>>>(EMPTY_FINAL_STATE);
-  // What the CURRENT row may see. A different row (or none) sees nothing -- never the previous row's.
-  const attrOverrides = overridesForRow(attrOverrideState, excelRow, EMPTY_ATTR_MAP);
+  // BCS-3 (owner R6, "I agree"): the FOLDED section opens on a tap. Scoped to the box that opened the panel -- a new box
+  // (another row, another column, the other side) starts folded again, with no effect to clear it.
+  const foldKey = `${excelRow ?? ""}|${col ?? ""}|${target}`;
+  const [otherOpenKey, setOtherOpenKey] = useState<string | null>(null);
+  const otherOpen = otherOpenKey === foldKey;
+  const toggleOther = () => setOtherOpenKey((k) => (k === foldKey ? null : foldKey));
+  // BCS-4: the view this panel is open in, and the opened row's SAVED edits as an override map. The seed is what a row
+  // with no edit in this mount yet reads -- in place of the empty map -- so the very first compute already uses the saved
+  // change: there is no effect and no render in which the row computes without it. Never persisted from here: the
+  // page saves (onSaveEdit) and passes the result back as `savedEdits`.
+  const view = helperViewOf(kind, target);
+  const seedAttr = useMemo(() => seededOverrides(savedEdits), [savedEdits]);
+  const seedViews = useMemo(() => seededViews(savedEdits), [savedEdits]);
+  const [editViewState, setEditViewState] = useState<RowScoped<Record<string, string>>>(EMPTY_VIEW_STATE);
+  // What the CURRENT row may see. A different row (or none) sees ITS saved edits only -- never the previous row's.
+  const attrOverrides = overridesForRow(attrOverrideState, excelRow, seedAttr);
   const finalOverride = overridesForRow(finalOverrideState, excelRow, EMPTY_FINAL_MAP);
-  // SLICE 2c: arms the Revert button. Same row-scoping rule as the two reads above.
-  const sessionEdited = hasSessionEdits(attrOverrideState, finalOverrideState, excelRow);
+  const editViews = overridesForRow(editViewState, excelRow, seedViews);
+  // SLICE 2c: arms the Revert button. Same row-scoping rule as the two reads above; BCS-4: a seeded edit arms it too
+  // (Revert clears it).
+  const sessionEdited = hasSessionEdits({ row: excelRow ?? null, byHelper: attrOverrides }, finalOverrideState, excelRow);
 
   // Defect 1c: scroll-into-view GUARD on open / when the target cell changes -- but ONLY when the
   // panel is genuinely off-screen. A sticky embedded panel deep in a scrolled sheet is already pinned
@@ -539,18 +670,28 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
   const setAttr = (helperId: string, attrId: string, value: string) => {
     if (excelRow == null) return; // nothing selected -> nothing to scope the edit to
     setAttrOverrideState((prev) => {
-      // A different row's edits are DISCARDED here, not merged -- same rule as the read.
-      const base = prev.row === excelRow ? prev.byHelper : EMPTY_ATTR_MAP;
+      // A different row's edits are DISCARDED here, not merged -- same rule as the read. BCS-4: the base for this row is
+      // its saved edits (the seed), so a new change joins the carried ones instead of dropping them.
+      const base = prev.row === excelRow ? prev.byHelper : seedAttr;
       return {
         row: excelRow,
         byHelper: { ...base, [helperId]: { ...(base[helperId] ?? {}), [attrId]: value } },
       };
     });
+    // BCS-4: the change is made in THIS view (its tag), and saved for the row. Only the helper's input is saved -- never a
+    // final value, never a cell.
+    setEditViewState((prev) => {
+      const base = prev.row === excelRow ? prev.byHelper : seedViews;
+      return { row: excelRow, byHelper: { ...base, [attrId]: view ?? "" } };
+    });
+    if (view) onSaveEdit?.(attrId, value, view);
     // An attribute change invalidates a stale final-value override -> re-prefill from the recompute.
     setFinalOverrideState((prev) => {
-      if (prev.row !== excelRow || prev.byHelper[helperId] === undefined) return prev;
+      // BCS-3: both sides' typed values (`<id>` and `<id>|bcs`) go stale together
+      if (prev.row !== excelRow || (prev.byHelper[helperId] === undefined && prev.byHelper[`${helperId}|bcs`] === undefined)) return prev;
       const next = { ...prev.byHelper };
       delete next[helperId];
+      delete next[`${helperId}|bcs`];
       return { row: excelRow, byHelper: next };
     });
   };
@@ -571,17 +712,29 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
   const resetAttr = (helperId: string, attrId: string) => {
     if (excelRow == null) return;
     setAttrOverrideState((prev) => {
-      if (prev.row !== excelRow) return prev;
-      const forHelper = prev.byHelper[helperId];
+      // BCS-4: a row with no edit in this mount yet reads its saved edits -- undoing one of those starts from them.
+      const byHelper = prev.row === excelRow ? prev.byHelper : seedAttr;
+      const forHelper = byHelper[helperId];
       if (!forHelper || forHelper[attrId] === undefined) return prev;
       const nextForHelper = { ...forHelper };
       delete nextForHelper[attrId];
-      return { row: excelRow, byHelper: { ...prev.byHelper, [helperId]: nextForHelper } };
+      return { row: excelRow, byHelper: { ...byHelper, [helperId]: nextForHelper } };
     });
+    // BCS-4: the field's saved change is cleared for the row too (every view goes back to the extraction / its default).
+    setEditViewState((prev) => {
+      const base = prev.row === excelRow ? prev.byHelper : seedViews;
+      if (base[attrId] === undefined) return prev;
+      const next = { ...base };
+      delete next[attrId];
+      return { row: excelRow, byHelper: next };
+    });
+    if (seedAttr[helperId]?.[attrId] !== undefined || attrOverrides[helperId]?.[attrId] !== undefined) onClearEdits?.(attrId);
     setFinalOverrideState((prev) => {
-      if (prev.row !== excelRow || prev.byHelper[helperId] === undefined) return prev;
+      // BCS-3: both sides' typed values (`<id>` and `<id>|bcs`) go stale together
+      if (prev.row !== excelRow || (prev.byHelper[helperId] === undefined && prev.byHelper[`${helperId}|bcs`] === undefined)) return prev;
       const next = { ...prev.byHelper };
       delete next[helperId];
+      delete next[`${helperId}|bcs`];
       return { row: excelRow, byHelper: next };
     });
   };
@@ -648,7 +801,8 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
       )}
       {hasSelection && !isCalculator && (
         <div className="border-b px-3 py-1.5 text-xs text-muted-foreground">
-          Row {excelRow} &middot; {kindLabel(kind!)} rate
+          {/* BCS-W (mockup board 3): opened from the BCS supply cost box, the scope line says so */}
+          Row {excelRow} &middot; {target === "bcs" ? "BCS supply cost" : `${kindLabel(kind!)} rate`}
         </div>
       )}
 
@@ -681,11 +835,22 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
               </div>
             );
           }
+          // BCS-3: the cost side, only for a viewer who may see cost; the BCS box asks for its supply, a rate cell for `kind`
+          const bcs = showCost ? result.bcs : undefined;
+          const onBcs = target === "bcs" && !!bcs;
+          // the BCS box opens the panel with kind "supply_rate" (SheetPricingPage), so a headline reads `h.values[kind]` either way
+          const headlines = onBcs ? bcs!.headlines : result.headlines;
           const computed = result.values[kind!]; // non-null: this block only renders with a selection
+          const shownFigure = onBcs ? bcs!.values.supply_rate : computed;
           // ELR-4c (owner R-FLOAT, "Q3 a"): the box carries the figure as shown -- money to 2 decimals (216.05, not 216.04999999999998)
+          // BCS-3: a typed final value belongs to the side it was typed on, so a BoQ figure can never be used from the BCS box
+          const finalKey = onBcs ? `${helper.id}|bcs` : helper.id;
           const finalStr =
-            finalOverride[helper.id] ?? (typeof computed === "number" ? String(moneyValue(computed)) : "");
-          const finalNum = Number.parseFloat(finalStr);
+            finalOverride[finalKey] ?? (typeof shownFigure === "number" ? (onBcs ? bcsExactText(shownFigure) : String(moneyValue(shownFigure))) : "");
+          // BCS-W (owner R5 "1a"): the box shows the EXACT cost it will write (2,009.60), so its separators are read off on the BCS side
+          const finalNum = onBcs ? parseBcsValue(finalStr) : Number.parseFloat(finalStr);
+          /** BCS-W (owner R5): a figure on the BCS side shows in whole rupees, rounded up; BCS-W2 (R2): the BoQ side thousands separated */
+          const shown = (v: number) => (onBcs ? bcsFigureText(v) : boqFigureText(v));
           // SLICE 6: an item-list suggestion renders its blocks instead of the flat attribute list, and "Use
           // this value" stays disabled until EVERY item priced (S4 -- all or nothing).
           const itemList = (result as ItemListSuggestion).itemList;
@@ -702,7 +867,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                   <div className="truncate text-xs text-muted-foreground">{result.basis}</div>
                 </div>
                 <div className="flex items-center gap-1 whitespace-nowrap">
-                  {result.headlines && result.headlines.length > 0 ? (
+                  {headlines && headlines.length > 0 ? (
                     // 2026-08-22 (owner Ruling A + C, "stacked...double height"): a helper that
                     // prices a row through more than one pipeline publishes one entry per block and
                     // they render STACKED, one line each -- label then figure. The header is taller
@@ -714,13 +879,13 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                     // total anywhere. An entry with no figure for this cell's rate-kind falls to the
                     // SAME em dash the single-headline branch uses -- it never borrows the other.
                     <div className="flex flex-col items-end gap-0.5">
-                      {result.headlines.map((h, hi) => {
+                      {headlines.map((h, hi) => {
                         const hv = h.values[kind!];
                         return (
                           <div key={`${h.label}-${hi}`} className="flex items-baseline gap-1.5">
                             <span className="text-[11px] text-muted-foreground">{h.label}</span>
                             <span className="text-sm font-semibold tabular-nums">
-                              {typeof hv === "number" ? moneyValue(hv) : "—"}
+                              {typeof hv === "number" ? shown(hv) : "—"}
                             </span>
                           </div>
                         );
@@ -728,7 +893,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                     </div>
                   ) : (
                     <span className="text-sm font-semibold tabular-nums">
-                      {typeof computed === "number" ? moneyValue(computed) : "—"}
+                      {typeof shownFigure === "number" ? shown(shownFigure) : "—"}
                     </span>
                   )}
                   {isOpen ? (
@@ -747,9 +912,12 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                 // calculator's CSS order and containers differ. No element is rendered twice.
                 <div className={isCalculator ? "flex flex-col gap-3 border-t px-3 py-2" : "space-y-2 border-t px-3 py-2"}>
                   {itemList && (
-                    <div className={isCalculator ? "order-2" : undefined}>
+                    <PriceSection side="boq" open className={isCalculator ? "order-2" : undefined}>
                       <ItemListBlocks
                         view={itemList}
+                        // BCS-4: the item fields the user changed carry the tag of the view their change was made in
+                        editTag={attrOverrides[helper.id]?.[ITEM_LIST_OVERRIDE_KEY] !== undefined && editViews[ITEM_LIST_OVERRIDE_KEY]
+                          ? carryTagText(editViews[ITEM_LIST_OVERRIDE_KEY], view) : null}
                         onEdit={(op) => setAttr(helper.id, ITEM_LIST_OVERRIDE_KEY, JSON.stringify(applyItemEdit(itemList.editState, op)))}
                         onUnit={(u) => setAttr(helper.id, ROW_UNIT_OVERRIDE_KEY, u)}
                         onRowQty={(q) => setAttr(helper.id, ROW_QTY_OVERRIDE_KEY, q)}
@@ -757,7 +925,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                         onScope={(v) => setAttr(helper.id, SCOPE_OVERRIDE_KEY, v)}
                         onShares={(op) => setAttr(helper.id, SHARES_OVERRIDE_KEY, JSON.stringify(applyShareEdit(itemList.shares?.editState, op)))}
                       />
-                    </div>
+                    </PriceSection>
                   )}
                   {/* ELR-1 (owner R-UNIT): the attribute path's no-unit / rate-only note, the item-list box. A BoQ row
                       only -- the calculator has no row unit, so it never carries one. */}
@@ -987,6 +1155,16 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                             </span>
                           )}
                         </div>
+                        {/* BCS-4 (mockup screen 2, rule 3; review round 1, owner R2 2026-11-26 10:53): a value from an edit says
+                            where it came from -- "changed by you" (this view) or "from <view> helper" -- on its OWN line directly
+                            BELOW the field (label + box), in the same chip as "from BoQ" */}
+                        {attrOverrides[helper.id]?.[a.id] !== undefined && editViews[a.id] && (
+                          <div className="flex" data-testid="helper-edit-tag-line">
+                            <span className={EDIT_TAG_CLASS} data-testid="helper-edit-tag">
+                              {carryTagText(editViews[a.id], view)}
+                            </span>
+                          </div>
+                        )}
                         {/* LONG-OPTION READ-OUT (owner 2026-09-04). A native <select> does NOT wrap
                             its option text in any engine we ship to, so a long catalogue description
                             is truncated to one line and the pricer cannot read what they picked.
@@ -1060,7 +1238,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                           {g.derivation.length > 0 && (
                             <ul className="mt-0.5 space-y-0.5 text-xs text-muted-foreground">
                               {g.derivation.map((line, i) => (
-                                <li key={i}>{line}</li>
+                                <li key={i}>{neverAskedDisplay(line, ctx?.discipline)}</li>
                               ))}
                             </ul>
                           )}
@@ -1075,7 +1253,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                               this slice takes off the screen. An older producer with no `figures`
                               renders three dashes rather than a blank. */}
                           {(g.figures !== undefined || Object.keys(g.finals).length > 0) && (
-                            <FiguresRow figures={g.figures} />
+                            <FiguresRow figures={g.figures} kinds={g.figureKinds} />
                           )}
                         </div>
                     );
@@ -1089,13 +1267,20 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                     const sectionsStyle = isCalculator
                       ? { gridTemplateColumns: `repeat(${Math.max(1, blockColumns ?? 2)}, minmax(0, 1fr))` }
                       : undefined;
+                    // BCS-3 (owner R3 / R5 / R6): BOTH sections in one panel. The clicked box's section is OPEN and
+                    // emphasised; the other is FOLDED to one line that opens on a tap. The calculator (no box) shows both
+                    // open. A result with no cost side (HVAC, or a viewer who may not see cost) draws the BoQ section alone,
+                    // never foldable -- the panel as before plus its tag. The BoQ body below is unchanged.
+                    const boqOpen = isCalculator || !onBcs || otherOpen;
+                    const bcsOpen = isCalculator || onBcs || otherOpen;
+                    const boqBody = (() => {
                     if (result.workings.sections && result.workings.sections.length > 0) {
                       // RM-3a: LABELLED groups -- each rendered as its OWN separated block (header +
                       // card/divider + own derivation lines + own final values), so a cable row's
                       // Cable and Termination workings read as visually distinct sections. The shared
                       // EXTRACTED attributes already render ONCE above (they belong to the row, not a
                       // group). ABSENT `sections` => the flat rendering below, byte-identical to before.
-                      return <div className={sectionsClass} style={sectionsStyle}>{result.workings.sections.map(renderSection)}</div>;
+                      return <div className={sectionsClass} style={sectionsStyle}>{result.workings.sections.map((g, gi) => renderSection(drawnBoq(g), gi))}</div>;
                     }
                     if (isCalculator && calculatorBlocks && calculatorBlocks.length > 0) {
                       // EMPTY BLOCKS FROM THE START (owner-ruled): before the category prices, the
@@ -1110,7 +1295,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                           {result.workings.derivation.length > 0 && (
                             <ul className="space-y-0.5 text-xs text-muted-foreground">
                               {result.workings.derivation.map((line, i) => (
-                                <li key={i}>{line}</li>
+                                <li key={i}>{neverAskedDisplay(boqLine(line), ctx?.discipline)}</li>
                               ))}
                             </ul>
                           )}
@@ -1126,14 +1311,53 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                           ))}
                         </ul>
                       )}
-                      {result.workings.derivation.length > 0 && (
+                          {result.workings.derivation.length > 0 && (
                         <ul className="space-y-0.5 text-xs text-muted-foreground">
                           {result.workings.derivation.map((line, i) => (
-                            <li key={i}>{line}</li>
+                            <li key={i}>{neverAskedDisplay(boqLine(line), ctx?.discipline)}</li>
                           ))}
                         </ul>
                       )}
                     </>
+                    );
+                    })();
+                    return (
+                      <>
+                        <PriceSection
+                          side="boq"
+                          open={boqOpen}
+                          emphasised={!!bcs && !isCalculator && !onBcs}
+                          foldedFigure={result.values.supply_rate}
+                          figureText={typeof result.values.supply_rate === "number" ? boqFigureText(result.values.supply_rate) : undefined}
+                          onToggle={bcs && !isCalculator && onBcs ? toggleOther : undefined}
+                          className={isCalculator ? "order-1" : undefined}
+                        >
+                          {boqBody}
+                        </PriceSection>
+                        {bcs && (
+                          <PriceSection
+                            side="bcs"
+                            open={bcsOpen}
+                            emphasised={!isCalculator && onBcs}
+                            foldedFigure={bcs.values.supply_rate}
+                            figureText={typeof bcs.values.supply_rate === "number" ? bcsFigureText(bcs.values.supply_rate) : undefined}
+                            onToggle={!isCalculator && !onBcs ? toggleOther : undefined}
+                            className={isCalculator ? "order-1" : undefined}
+                          >
+                            <div className={isCalculator ? "grid gap-2" : "space-y-1.5"} style={sectionsStyle}>
+                              <FigureFormat.Provider value={bcsFigureText}>
+                                {bcs.sections.map((g, gi) => renderSection(drawnCost(g), gi))}
+                              </FigureFormat.Provider>
+                            </div>
+                          </PriceSection>
+                        )}
+                        {/* BCS-FX (ODD-12): before the fields are filled, the cost section shows folded with what it needs */}
+                        {!bcs && isCalculator && showCost && costHint && <BcsFillFieldsLine className="order-1" />}
+                        {/* BCS-W (owner 20:09 "ok"; mockup board 3): the installation line ONCE, below the sections */}
+                        {bcs && bcsOpen && bcs.installNote && (
+                          <p className={cn("px-1 text-xs text-muted-foreground", isCalculator && "order-1")} data-testid="bcs-install-note">{bcs.installNote}</p>
+                        )}
+                      </>
                     );
                   })()}
 
@@ -1153,7 +1377,7 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                           row: excelRow!,
                           byHelper: {
                             ...(prev.row === excelRow ? prev.byHelper : EMPTY_FINAL_MAP),
-                            [helper.id]: e.target.value,
+                            [finalKey]: e.target.value,
                           },
                         }))
                       }
@@ -1166,12 +1390,12 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                       onClick={() =>
                         onUse(col!, finalNum, {
                           helperId: helper.id,
-                          kind: kind!,
+                          kind: onBcs ? "bcs_supply" : kind!,
                           correctedAttributes: Object.fromEntries(
                             result.workings.attributes.map((a) => [a.id, a.value]),
                           ),
                           // ELR-4c (owner "Q3b a"): the feedback log records the value shown, so accepting it reads as not overridden
-                          computedValue: typeof computed === "number" ? moneyValue(computed) : null,
+                          computedValue: typeof shownFigure === "number" ? moneyValue(shownFigure) : null,
                           ...(itemList ? { itemsOnScreen: itemsOnScreen(itemList) } : {}),
                         })
                       }
@@ -1204,8 +1428,14 @@ export function RateHelperPanel({ excelRow, col, kind, ctx, helpers, onUse, onCl
                           : "No edits to discard"
                       }
                       onClick={() => {
-                        setAttrOverrideState(EMPTY_ATTR_STATE);
+                        // BCS-4: an EMPTY state scoped to THIS row (not the row-less EMPTY state, which would read the
+                        // saved edits again as the seed) -- and the row's saved edits are cleared, in every view (R3:
+                        // kept "unless they clear it").
+                        const hadSaved = Object.keys(seedViews).length > 0 || Object.keys(editViews).length > 0;
+                        setAttrOverrideState(excelRow == null ? EMPTY_ATTR_STATE : { row: excelRow, byHelper: EMPTY_ATTR_MAP });
+                        setEditViewState(excelRow == null ? EMPTY_VIEW_STATE : { row: excelRow, byHelper: EMPTY_VIEW_MAP });
                         setFinalOverrideState(EMPTY_FINAL_STATE);
+                        if (hadSaved) onClearEdits?.();
                       }}
                     >
                       Revert
@@ -1404,13 +1634,13 @@ function ExtraLines({ block, index, onEdit, rateUnit }: { block: ItemBlockView; 
           {l.fields.map((f) => field(l, f))}
           {l.state === "priced" ? (
             <div className="space-y-0.5 text-xs text-muted-foreground">
-              {l.working.map((w, wi) => <div key={wi}>{w}</div>)}
+              {l.working.map((w, wi) => <div key={wi}>{boqLine(w)}</div>)}
               <div className="pt-0.5 text-[10px] font-medium uppercase tracking-wide opacity-70">{BOQ_RATE_LABEL}</div>
               <FiguresRow figures={l.figures} unit={rateUnit} notInScope={l.notInScope} />
             </div>
           ) : (
             <div className="space-y-0.5">
-              {l.working.map((w, wi) => <div key={wi} className="text-xs text-muted-foreground">{w}</div>)}
+              {l.working.map((w, wi) => <div key={wi} className="text-xs text-muted-foreground">{boqLine(w)}</div>)}
               {/* VRF-5 (owner R1): an accessory that cannot price is a note -- the unit still prices without it */}
               <div className={l.optional ? "text-xs text-amber-800 dark:text-amber-300" : "text-xs text-red-700 dark:text-red-400"} data-testid="extra-line-refusal">Not priced &mdash; {l.reason}</div>
             </div>
@@ -1451,8 +1681,11 @@ function ItemListBlocks({
   onScope,
   onShares,
   section,
+  editTag = null,
 }: {
   view: ItemListView;
+  /** BCS-4: the tag for a field the user changed ("changed by you" / "from <view> helper", on its own line below the field); null = none */
+  editTag?: string | null;
   onEdit: (op: ItemEditOp) => void;
   onUnit: (unit: string) => void;
   /** VRF-3a K2 (QR-1 (a), U9): the calculator's "BoQ quantity of this row" */
@@ -1483,6 +1716,7 @@ function ItemListBlocks({
     <div key={`${sv.sectionId}-${sv.pipe ?? "x"}-${sv.index}`} className="ml-3 border-l-2 border-muted-foreground/30 pl-2" data-testid="item-section">
       <ItemListBlocks
         view={sv.view}
+        editTag={editTag}
         onEdit={(inner) => onEdit({ op: "section", section: sv.sectionId, pipe: sv.pipe, index: sv.index, inner })}
         onUnit={() => undefined}
         section={{
@@ -2020,6 +2254,15 @@ function ItemListBlocks({
                     />
                   )}
                 </div>
+                {/* BCS-4 (mockup screen 2; review round 1, owner R2): a field the user changed says in which view of the row,
+                    on its OWN line directly BELOW the field */}
+                {f.userEdited && editTag && (
+                  <div className="flex" data-testid="item-field-edit-tag-line">
+                    <span className={EDIT_TAG_CLASS} data-testid="item-field-edit-tag">
+                      {editTag}
+                    </span>
+                  </div>
+                )}
                 {/* A RULED DEFAULT stays AMBER -- it is the one tone this panel reserves for "we filled
                     this in for you", and the owner's S7 ruling left amber and red exactly as they were. */}
                 {f.rule && <p className="pl-1 text-[10px] leading-tight text-amber-700 dark:text-amber-400">{f.rule}</p>}
@@ -2178,7 +2421,7 @@ function ItemListBlocks({
             <div className="space-y-0.5 text-xs text-muted-foreground">
               {b.skuLine && <div>{b.skuLine}</div>}
               {b.working.map((line, li) => (
-                <div key={li}>{line}</div>
+                <div key={li}>{boqLine(line)}</div>
               ))}
               <div className="pt-0.5 text-[10px] font-medium uppercase tracking-wide opacity-70">
                 {BOQ_RATE_LABEL}

@@ -31,7 +31,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 - **Loss Justification** — The written reason a Procurement Executive must give for any item whose Loss % exceeds 10%. It is captured when vendor quotes are sent for approval and shown read-only to approvers; an item that needs one cannot be approved until it is present. It applies on both the Procurement Request and the Sent Back approval paths.
 ## BoQ review — structural decisions & AI assist
 
-- **Structural decision (of a Review Row)** — a row's *classification* (preamble / line item / note / spacer / subtotal marker / header repeat) and its *parent*. This is the only thing the AI assist and the reviewer change; quantities, rates, amounts and descriptions are out of scope.
+- **Structural decision (of a Review Row)** — a row's *classification* (preamble / line item / note / spacer / subtotal marker / header repeat) and its *parent*. This is the only thing the AI assist and the reviewer change; quantities, rates, amounts and descriptions are out of scope. A **merged row**'s structural decision is fixed by its merge, and neither can change it.
 
 - **Source (of a row's structural decision)** — where a Review Row's in-force structural decision came from. Exactly one Source per row at a time: *Parser* (the deterministic local parser, the default), *Claude*, *Gemini*, or *Manual* (a custom decision the reviewer typed). The reviewer may replace the Parser decision with any other Source, per row.
 
@@ -47,6 +47,11 @@ A shared glossary of domain terms. Definitions only — no implementation detail
   person started by hand): one background operation per sheet, shown on the hub's sheet card and the sheet's review
   screen as waiting, checking, then its counts. A failed or lost check never undoes the parse. *Avoid*: AI status,
   Claude job. (Spec #1654, #1668.)
+
+- **Superseded (AI check)** — the end of an AI check whose sheet was parsed again after the check was started:
+  its answers belong to a sheet that no longer exists, so they are thrown away and nothing is written. It is not
+  a failure, and a newer check of the sheet, if one is running, carries on. *Avoid*: stopped (a check the health
+  check had already failed), cancelled. (#1795.)
 
 - **Assignable classification** — the subset of classifications a human (or an accepted suggestion) may *set* on a row: *line item*, *preamble*, *note*, *spacer*. *Subtotal marker* and *header repeat* are **detection-only** — the parser (or a Provider) may *detect* them and they display as such, but they cannot be hand-assigned or accepted onto a row. A Provider suggestion of a detection-only class is informational, never acceptable.
 
@@ -68,6 +73,22 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 - **First data row** — the first row of actual data: `header_row + 1`, advanced past any *manual excluded rows* that immediately follow the header. The honest answer to "where does data start". It **replaces** the old `header_row + header_row_count` estimate, which wrongly assumed any extra header rows always sit *below* the header row (they sit *above* it, per the "Top header row" control + the parser's area-detection — only the old skip logic disagreed; see [[adr-data-starts-next-row]]).
 
 - **Data region** — every row at or after the first data row that is not a manual excluded row. Individual rows in the data region may still be *classified* as spacer / subtotal marker / header-repeat by the parser — that is classification (a reversible label on a kept row), not exclusion.
+
+- **Merged row** — a row in the data region that sits below the top of a **vertical** merge (two or more rows) the client's workbook draws over the row's Unit, Qty (single or per area), Rate or Amount cell. Under a merge that covers no Rate or Amount cell of the row (only Unit or Qty, say), a row that holds a Qty or Rate of its own in a cell no merge covers is not a merged row: it is priced on its own, and its covered cells stay blank, never the top row's figure (owner, 2026-11-28). A merged row belongs to that merge's **top row**; under two merges with different tops (a Rate merge inside a group Unit merge, say) it belongs to the nearer top, or to the row that top itself belongs to. It carries no Unit, Qty, Rate or Amount in a cell the merge covers. A Qty in a cell no merge covers is the client's own: every screen and the sheet viewer's .xlsx show it, read-only, and no amount is taken from it (owner, 2026-11-28). It keeps its own Description and Sl No. It is a Note under its top row, even when it has its own Sl No and whatever type the top row has, unless the top row is a Spacer or a header repeat, when it takes a Note's usual parent; a merged row with no content at all is a Spacer. The review screen raises no flag on it, since its merge sets its type and parent (owner, 2026-11-28). No reviewer, AI suggestion or revision carry changes that, and it takes no review edit at all, neither to a cell nor a review remark, though a BoQ committed before this rule keeps the types it was committed with. The client's merges alone decide it: no reviewer marks or unmarks one. A merge over only Description, Sl No or Make/Model, a one-row merge across columns (Rate and Amount, say), and a merge in the header rows make no merged row. A template made from a BoQ keeps its merged rows, and so does a *template-origin BoQ* made from that template; in either, a merged row whose top row is removed (or left out of the template) becomes an ordinary row. *Avoid*: covered row, child row, continuation row (a *child* is a hierarchy term). (Owner, 2026-11-26, 2026-11-27 and 2026-11-28; spec #1773.)
+
+- **Merged item** — one item whose Unit, Qty, Rate or Amount cells the client merged down several rows: its top row plus every merged row below it. It is priced once, on its top row: rate suggestions and historical matching read, offer and target the top row only, and a suggestion run that names a merged row is refused. It takes one category, also on its top row: a merged row cannot be given a category, a classify run skips it (as a *merged row*), and it never counts as a row still needing a category, so a sheet's category gate opens once every other row has one. A carry (copying rates forward from an earlier version of the sheet, or carrying from the original into a revision) lands nothing on a merged row of the version it writes to, neither a rate nor a cost, category, remark, colour or dismissal, and reports each one it leaves behind as skipped because the row is merged; a merged row is never among a revision's rows that need a new value. A revision's merged rows are the ones its own workbook merges, whatever the original's were. *Avoid*: merged group, merged block.
+
+- **Merged-row lock** — nothing can be entered on a merged row in the pricing editor, by any path and even under **Price any row**: not its rate, category, BCS cost, remark or colour, a Looks OK on its review entries, or a choice between the document's and the formula's amount. All of them belong to its top row, and a refusal names that row. A merged row is never a **priceable line**. The lock adds nothing to BCS cost entry on any other row. *Avoid*: merged-row block, read-only row (a whole sheet can be read-only for other reasons). (Inputs beyond the rate: #1781.)
+
+- **Priceable line** — a committed row the pricing editor expects a rate on: a Line Item or Preamble with a quantity in at least one area that has a rate column, and not a merged row. The priced count, the needs-rate flags, the unpriced view and the Summary are taken over priceable lines. *Avoid*: rate-editable row (a wider set: every Line Item can take a rate, and **Price any row** opens more).
+
+- **Price any row** — the per-sheet override that lets a rate be typed on a row whose type or quantity would not otherwise take one. It never opens a row past the formula gate, the category gate or the **merged-row lock**. *Avoid*: priceability override (in prose).
+
+- **Copied cells** — a Qty, Rate or Amount of a row under a client's merge that holds the merge's top row's value only because the parser copied it down; the client never wrote it on that row. Usually the row is a **merged row**; it can also be a row its own Qty or Rate keeps from being one, whose merged-over Qty (per area, say) would otherwise count the top row's figure again. A committed BoQ parsed since merged rows were known, or one through its **merged-row marking**, keeps no copied cells: they are blank. A value the client wrote in an unmerged cell of the row, or one a person typed, is not a copied cell. *Avoid*: duplicate values, inherited values.
+
+- **Dormant value** — a value a person stored on a row (a rate, a BCS cost, a category, a remark, a colour) before that row was known to be a **merged row**. It is kept as it was, never deleted, but it no longer counts: no screen shows it (the pricing editor and the sheet viewer alike), counts and totals skip it, and no download writes it, the sheet viewer's .xlsx included (owner, 2026-11-28). *Avoid*: orphan value, stale value, cleared value (nothing was cleared).
+
+- **Merged-row marking** — the one pass, run in the background after the upgrade, that gives each upload-origin BoQ committed before merged rows were known its **merged rows** and blanks the **copied cells** under the client's merges, reading only the merges the client drew. A value a person typed over a copied cell stays and is reported; nothing else a person entered changes, so their values on those rows become **dormant values**. A template-origin BoQ, or one whose workbook cannot be read, is left as it was and reported. It also takes the mark off a row an earlier rule marked that holds its own Qty or Rate outside a merge over no Rate or Amount cell, and reports it; the figures that mark blanked stay blank. *Avoid*: rescan, re-parse (no workbook is parsed again). (Owner, 2026-11-27 and 2026-11-28; #1778, #1790.)
 
 - **Area structure** — the mapping of a spreadsheet column to the project area it measures (e.g. column G → "7th floor / T-1"). It is carried by the sheet's *area names* (Section 2) + *column→area mapping* (Section 3), authored by the reviewer. It is **separate** from the header declaration: it is never auto-derived from the area-tier rows.
 
@@ -103,9 +124,9 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Mark as Done** — the Accountant's action that moves a record from *Approved* to *Reconciliation Pending*, meaning "the money has left the bank". It is the step that makes a record visible to Bulk Import: from 2026-09-16 the import settles a record only from *Reconciliation Pending*, never from *Approved*. A record still sitting at *Approved* cannot be matched to a bank line, and the import says so by name — "mark it as done first" — rather than refusing without explanation. *Avoid*: marking it paid, settling it. (2026-09-16, #1289.)
 
-- **Mode of Payment** — how a Project Payment is paid: **Online** or **Cheque**. Chosen when a PO payment is requested; a Work Order payment is always Online. From 2026-10-20 a payment is Cheque only when it is requested that way on its PO; an Online payment is never moved onto a Cheque. A Cheque payment whose Cheque is *Cancelled* is *Rejected* with it, not switched back to Online (owner, 2026-10-16). A payment whose mode is Cheque always has a Cheque linked. Every payment raised before 2026-09-19 is Online. *Avoid*: payment type (that is the PO payment term's own field — Advance, Credit, …). (Owner, 2026-10-13.)
+- **Mode of Payment** — how a Project Payment is paid: **Online** or **Cheque**. Chosen when a PO or Work Order payment is requested (a Work Order payment was always Online from 2026-10-16 until 2026-11-30). From 2026-10-20 a payment is Cheque only when it is requested that way on its PO or Work Order; an Online payment is never moved onto a Cheque. A Cheque payment whose Cheque is *Cancelled* is *Rejected* with it, not switched back to Online (owner, 2026-10-16). A payment whose mode is Cheque always has a Cheque linked. Every payment raised before 2026-09-19 is Online. *Avoid*: payment type (that is the PO payment term's own field — Advance, Credit, …). (Owner, 2026-10-13.)
 
-- **Cheque payment** — a PO's Project Payment requested with a cheque's number and date; from 2026-10-16 a Work Order is never paid by cheque (one already on a cheque finishes as it is). The cheque is already written, so there is nothing for an Accountant to pay: it is approved like an online payment, passing **through** *Approved*, and is then moved straight to *Reconciliation Pending* without a **Mark as Done**. It draws on exactly one **Payment cheque**, through one of that Cheque's lines. From 2026-10-20 a new Cheque carries exactly one payment, made with it on the PO page; an older Cheque may carry several. The payments on one Cheque are approved together or rejected together, never one without the others, and the **Cheque's total** decides which approvals they need. It is approved in full or rejected, never part-approved or re-amounted. It is never put on hold and never reverted to *Approved*: cancelling its Cheque is the way back. It is cleared by reconciling against the cheque number — no bank receipt is needed. It becomes *Paid* only when its Cheque is cleared by an imported bank-statement line, together with every other payment on that Cheque; it is never paid on its own, by a match made by hand or by editing the payment, and a *Paid* one is never set back. This holds for the payments on an **Old-type cheque** too. (Owner, 2026-09-19; approved as one Cheque, PO only, 2026-10-16; one payment per new Cheque 2026-10-20; paid only with its Cheque 2026-10-23.)
+- **Cheque payment** — a PO's or Work Order's Project Payment requested with a cheque's number and date (Work Orders were never paid by cheque from 2026-10-16 until 2026-11-30). A Work Order cheque is written for what the request leaves the vendor after TDS — ₹30,000 at 2% is a ₹29,400 cheque — and its approval withholds exactly what the cheque left off (₹600), so the payment becomes the cheque's amount, whatever the vendor's TDS % is by then. The cheque is already written, so there is nothing for an Accountant to pay: it is approved like an online payment, passing **through** *Approved*, and is then moved straight to *Reconciliation Pending* without a **Mark as Done**. It draws on exactly one **Payment cheque**, through one of that Cheque's lines. From 2026-10-20 a new Cheque carries exactly one payment, made with it on the PO page; an older Cheque may carry several. The payments on one Cheque are approved together or rejected together, never one without the others, and the **Cheque's total** decides which approvals they need. It is approved in full or rejected, never part-approved or re-amounted. It is never put on hold and never reverted to *Approved*: cancelling its Cheque is the way back. It is cleared by reconciling against the cheque number — no bank receipt is needed. It becomes *Paid* only when its Cheque is cleared by an imported bank-statement line, together with every other payment on that Cheque; it is never paid on its own, by a match made by hand or by editing the payment, and a *Paid* one is never set back. This holds for the payments on an **Old-type cheque** too. (Owner, 2026-09-19; approved as one Cheque, PO only, 2026-10-16; one payment per new Cheque 2026-10-20; paid only with its Cheque 2026-10-23; Work Orders again, TDS from the cheque, 2026-11-30.)
 
 - **Cheque** — one paper cheque the company writes, recorded on its own with a photo of it. It is identified by the name of the bank it is drawn on together with its cheque number (the first six digits of the magnetic strip at its foot); no two cheques share both. It is made out to one payee: a **Payee**, or a name typed in when whoever is paid has no Payee (no bank account on record). Every Cheque is of one **Cheque type**: a **Payment cheque** or a **Security Deposit cheque**. Each change of its status records who made it. A Cheque never pays an Expense. *Avoid*: cheque document, cheque payment (that is the Project Payment that draws on it). (Owner, 2026-10-12; revised 2026-10-13; payee made a Payee 2026-10-14; types and Pending 2026-10-16.)
 
@@ -115,7 +136,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **Issue date** — the day a **Cheque** became *Issued*: for a **Payment cheque**, the day its payments reached *Approved*; for a **Security Deposit cheque**, the day it was handed over. *Avoid*: approval date (that is the payment's own). (Owner, 2026-10-16.)
 
-- **Cheque/Payment date** — one date on a **Cheque** that changes meaning once. Until the cheque is *Cleared* it is the date written on the paper, which may be later than the day the cheque was handed over. When a bank-statement line clears a **Payment cheque**, it becomes the day the bank paid it, and the paper date is not kept on the Cheque. That day is also the payment date of every payment on it. A **Security Deposit cheque** is never cleared, so its date is always the paper date. It is not the **Issue date**. *Avoid*: cheque date, clearance date (two names for what is now one date). (Owner, 2026-10-20.)
+- **Cheque/Payment date** — one date on a **Cheque** that changes meaning once. Until the cheque is *Cleared* it is the date written on the paper, which may be later than the day the cheque was handed over. When a bank-statement line clears a **Payment cheque**, it becomes the day the bank paid it, and the paper date is not kept on the Cheque. That day is also the payment date of every payment on it. A **Security Deposit cheque** is never cleared, so its date is always the paper date, and it may have none: a deposit is often handed over undated. A Payment cheque always has one. It is not the **Issue date**. *Avoid*: cheque date, clearance date (two names for what is now one date). (Owner, 2026-10-20; may be blank on a Security Deposit cheque, 2026-11-30.)
 
 - **Cheque line** — one thing a **Cheque** pays, and the amount it pays for it: a **PO** of the cheque's Vendor, in a project, with the Project Payment drawn for it if there is one yet. Work Order payments and Expenses are never on a Cheque. A Cheque's lines may span projects. A payment sits on at most one Cheque that is not *Cancelled*. *Avoid*: cheque item, allocation. (Owner, 2026-10-13; expense lines dropped 2026-10-16.)
 
@@ -350,7 +371,7 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 - **RA number** — the running number of a Work Order's *generated invoices*: 1, 2, 3, … per Work Order, assigned by the system, never typed, one above the highest number the Work Order still holds (a voided invoice keeps its number; a deleted one frees it, so the next invoice takes it again when no later one holds a higher number; a gap below the highest is never filled), and not restarted by a new financial year. A FINAL takes the next number too, but prints no "RA-n" (and no "FINAL"): its invoice number is the bare one, -2 or -3 after a voided FINAL still kept (a deleted FINAL frees its place). On an older Work Order the first one starts after the highest "RA-n" already written on its saved invoice number or its Pending / Approved Vendor Invoices. "RA" is a running-account bill. *Avoid*: RA No. (typed), bill number.
 
-- **Admin (Nirmaan)** — the elevated actor these financial-mutation rules gate on: the *Administrator* user or a holder of the *Nirmaan Admin Profile*. Deliberately narrower than the broader "privileged" role sets (e.g. PMO Executive, Accountant Lead) used on read/visibility surfaces.
+- **Admin (Nirmaan)** — the elevated actor these financial-mutation rules gate on: the *Administrator* user, an *Admin* or a *Software Developer* (see Users and logins). Deliberately narrower than the broader "privileged" role sets (e.g. PMO Executive, Accountant Lead) used on read/visibility surfaces.
 
 ## Work Order lifecycle
 
@@ -447,7 +468,9 @@ Two separate holds sit on a Vendor. They share the word "hold" and nothing else 
 
 - **Total Quantity (of a line item)** — a line item's quantity across the whole BoQ: the single entered quantity when the BoQ is single-area, and the **sum of the per-area quantities** when it is multi-area. In the multi-area case it is a *derived* total — never entered directly — and always equals the sum of the areas. In the review grid a multi-area Total updates live as the areas are typed.
 
-- **Priced BoQ (download)** — the spreadsheet a user downloads once a BoQ is priced, carrying the entered rates and the amounts they imply. For an **upload-origin** BoQ it is the original workbook with prices stamped into it; for a **template-origin** BoQ — which has no original — it is **generated from the committed BoQ** as a plain but lightly-styled workbook, and comprises the priced trade sheets, the approved-makes list, and a computed cost summary.
+- **Priced BoQ (download)** — the spreadsheet a user downloads once a BoQ is priced, carrying the entered rates and the amounts they imply. For an **upload-origin** BoQ it is the original workbook with prices stamped into it and the client's layout unchanged: every merge stays as the client drew it, and a **merged item**'s rate is written in the top cell of its merge. A rate, remark or colour stored on a merged row, or a rate aimed at a cell a merge covers, is not written, and the download says how many it left out on each sheet ([ADR-0052](docs/adr/0052-a-priced-download-keeps-every-merge-of-the-clients-file.md), which supersedes ADR-0051's split). A column the download adds (the remarks, and in the internal copy the BCS figures) goes after the client's own, in the first column where nothing is written and no merge reaches from the header row down; a title merged across the top does not count (#1786). For a **template-origin** BoQ — which has no original — it is **generated from the committed BoQ** as a plain but lightly-styled workbook, and comprises the priced trade sheets, the approved-makes list, and a computed cost summary.
+
+- **Priced BoQ with BCS (download)** — the internal copy of an upload-origin **Priced BoQ**, for admins and the estimation team only: the same workbook with the same rates, plus what each line costs us (**BCS Cost**, **BCS Total Amount**) and the **% Margin** between the two, in columns after the client's own. It treats merged items exactly as the client download does: every merge stays, and every figure, the rate and the three BCS figures alike, is written on a merged item's top row only. A cost saved on a row below the top is left out and counted. It is never sent to a client. (#1782, [ADR-0052](docs/adr/0052-a-priced-download-keeps-every-merge-of-the-clients-file.md).) *Avoid*: BCS export, cost sheet.
 
 ## Snag tracking
 
@@ -589,7 +612,7 @@ The catalogue is three levels deep: an **Items SKU** belongs to a **TDS Item** (
 
 ### Who can do what (TDS)
 
-- **Admin** (`Nirmaan Admin Profile`) — full control of the TDS Repository (groups and entries). The
+- **Admin** (and the *Software Developer*, allowed wherever Admin is) — full control of the TDS Repository (groups and entries). The
   **only** approver of Project TDS rows. Sets and clears a row's Client Status. Deletes any Project TDS
   row, at any status, unless it has a Client Status.
 - **PMO Executive** — project-level manager. Uses **Request New** to request a new Make or a Project Custom Item, manages
@@ -677,8 +700,23 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 
 ## Users and logins
 
-- **User admin** — a person who may create users and give or change role profiles: an Admin, a PMO Executive or
-  an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
+- **Admin** — a person holding the Admin role profile, and only that profile. The Administrator login passes every
+  Admin check too, but is not an Admin. A *Software Developer* is not an Admin, but wherever a rule in this glossary
+  allows an Admin, it allows a Software Developer too. *Avoid*: Admin profiles (plural), counts as Admin.
+  ([ADR-0055](docs/adr/0055-software-developer-profile-mirrors-admin.md); owner, 2026-11-27.)
+
+- **Software Developer** — a person of the company's software development team, holding the Software Developer role
+  profile. Allowed wherever an *Admin* is, with no exception, and included wherever Admin is picked to receive work
+  or a message; every such rule names the Software Developer beside Admin. One way only: a Software Developer sees
+  the reminders aimed at Admin, an Admin does not see those aimed only at Software Developers. A badge of their own;
+  there is no Software Developer Lead. *Avoid*: developer admin, tech admin, IT.
+  ([ADR-0055](docs/adr/0055-software-developer-profile-mirrors-admin.md); owner, 2026-11-27.)
+
+- **Technology** — the department the software development team belongs to, a department like any other. *Avoid*:
+  IT, Tech, Software. (Owner, 2026-11-27.)
+
+- **User admin** — a person who may create users and give or change role profiles: an Admin, a Software Developer, a
+  PMO Executive or an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
   included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
   (Owner, 2026-11-05.)
 
@@ -726,9 +764,23 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   each other back: a handover binder waiting in the queue never holds back one document's download. *Avoid*: lock,
   per-user lock. (Spec #1654, follow-up on #1663 and #1664, 2026-11-19; the document's own kind, #1671.)
 
+- **Raw enqueue** — work put on the server's queue without a background operation, so it has no status record
+  and no screen can follow it. Every way of queuing work counts as one except the background-operation
+  module's own, and except reading the queue to see what waits on it; the ones that stay (a cron job's rebuild,
+  the statement imports) are each named with the reason. *Avoid*: direct job, plain enqueue. (#1671, widened
+  #1795.)
+
 - **Cron job** — a background operation the system starts on a fixed schedule (such as daily), not a user; it has no
   owner and no screen follows it. Always the two words. *Avoid*: bare "job" (a construction project), "daily job".
   (Owner, 2026-11-08.)
+
+- **Action-item reconcile** — the background operation that rebuilds one project's action items (record a delivery
+  note, upload a delivery challan) from its purchase orders and their delivery documents, so the project holds exactly
+  one action item per obligation, Open while it is owed and Resolved once it is not. A purchase order, delivery note or
+  challan change starts one, and the nightly cron job runs one per active project. **One per project at a time:** a
+  second reconcile of the same project waits until the first has ended, then sees everything it did; reconciles of
+  different projects never wait for each other. *Avoid*: bare "reconcile" (that is bank reconciliation), action-item
+  sync, refresh. (#1651, 2026-11-30.)
 
 - **Calls at once** — how many AI calls one background operation (a rate match's judge, the spec cards) may have
   waiting on the AI provider at the same moment; set in the BoQ AI settings. *Avoid*: concurrency, parallelism.
@@ -791,7 +843,7 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 
 ## Historical matching
 
-- **Match pool** — the priced rows of earlier BoQs that historical matching may offer a row, with the index that finds
+- **Match pool** — the priced rows (never a *merged row*) of earlier BoQs that historical matching may offer a row, with the index that finds
   them; built from the live data by a background operation and kept as one file, never in the database. *Avoid*:
   bench pool (that one is the H2 bench's own copy), cache. (DEV2-B2.)
 
@@ -808,3 +860,10 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   which fields drive a price, gets what is left of it minus a reserve for the steps after; when that is too little the
   step is skipped and the match pool is saved without those fields, and the build says so. *Avoid*: job clock (a job is
   a construction project here), timer. (#1741.)
+
+- **Pool alarm** — the warning, written to the error log, that users may be matching against an old match pool: a
+  migrate has kept the migrate mark at "migrating" for over an hour (it died, or is stuck), or the match pool was last
+  built more than a day ago. Each is said once per **episode**: from the moment it becomes true until it stops (a
+  migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
+  one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
+  error. (#1794, owner 2026-11-28.)

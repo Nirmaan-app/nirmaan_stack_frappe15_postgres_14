@@ -107,7 +107,12 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
   missing from that last one exports as a BLANK cell, silently dropping the formula.
 - **An empty qty / amount operand reads as the number 0 inside a formula; a missing rate never does
   (owner ruling; narrows F2's fail-safe).** An empty per-area quantity is a FACT the
-  document states ("none of this in that area"), so `(20 + <empty>) x 40` is 800. An UNPRICED RATE is a PENDING ACTION and still blanks the row, and that verdict
+  document states ("none of this in that area"), so `(20 + <empty>) x 40` is 800. ★ **THE ONE-SIDED ROW (owner QR-POISON = (a),
+  2026-11-27, "option a"): in a SUPPLY + INSTALL sum -- `Amount (Supply) + Amount (Install)`, or `qty x (supply + install)` -- the
+  unpriced side counts 0 while the other side is priced**, so a row priced on one side only shows that side in its total
+  (`amountFormula.supplyInstallPair` + `FoldOptions.missingRateSideIsZero`). This REPLACES the rate half of the 2026-09-04 rule for
+  that case only: a row priced on NO side, a `x` with a missing rate, and every `+` that is not a supply + install pair (per-area
+  totals included) still blank. Otherwise an UNPRICED RATE is a PENDING ACTION and still blanks the row, and that verdict
   PROPAGATES (`EvalResult.missing: "rate" | "value"`), so an enclosing `+` cannot zero-fill a node that
   blanked on a rate two levels down. ⚠️ **ZERO-FILL IS OPT-IN PER CALLER (`FoldOptions.missingValueIsZero`)
   and `amountFormula.evalNode` is the ONLY site that opts in** — every `bcsColumns` caller passes nothing,
@@ -153,8 +158,12 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
   the SAME call `PricingGrid`'s header cells and `MarginFormulaBuilder`'s chips render through**, so a chip
   can never name a column differently from the header above it. A role alone is NOT an identity: a sheet
   may map two `qty` columns, and naming both "Quantity" left one of them unreachable.
-- **`reconcile.ts` is a PURE LEAF** (imports only types): the SHARED `amountsEqual` epsilon + `resolveDivergence`
-  (D1 = DOCUMENT default). It exists so PricingGrid / priceability / pricingRollup share one comparison with NO cycle
+- **`reconcile.ts` is a PURE LEAF** (imports only types): the SHARED `amountsEqual` epsilon + `resolveDivergence`.
+  ⚠️ **THE DEFAULT IS THE CALCULATED AMOUNT (owner R-BCS-158, 2026-11-27: "defaulyt case should be to keep the calculated
+  amount"):** a divergent cell with NO choice shows qty x rate; "keep document" applies only where the user picked it for that
+  cell (the old D1 document default is gone). `resolved` stays `"unset"` on that arm, so the review strip still lists the cell
+  for a choice; the cell's chooser highlights "Use formula" when nothing is chosen and its reset reads "Use default (formula)"
+  (owner QR-DEFAULT = (a)). It exists so PricingGrid / priceability / pricingRollup share one comparison with NO cycle
   (PricingGrid must NOT import pricingRollup). Divergence fires only on `cell.kind === "value"`.
 - **`priceability.ts` is the shared "qty-bearing priceable line" spine** — the ONE definition for flags / the N-of-M
   count / rollup alignment. It imports PricingGrid's leaf predicates; **PricingGrid NEVER imports priceability**
@@ -567,6 +576,20 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
   memo shield holds; classic stays byte-identical). Same shape as the page-owned CategoryVerdictPicker's IO close. The
   grid-level `shouldCloseOverlay` mounted-set effect stays only as the remark BACKSTOP. Closing discards any unsaved draft
   (owner-accepted). EXEMPT: a popover in the STICKY `<th>` header (AmountFormulaBuilder) never scrolls off -> no observer.
+- **A change carries to the row's other helpers (BCS-4; rules: `.claude/context/domain/boq-pricing-editor.md` § "A change
+  carries to the row's other helpers").** `SheetPricingPage` reads the sheet's saved edits ONCE per sheet + committed version
+  (`helper_edits.get_row_helper_edits`, the BCS-rates load's shape) and passes the opened row's to BOTH panel mounts as
+  `savedEdits`, laid under this session's `helperEditOverlay` (`helperEditsForRow`) so another view of the row, or the
+  full-screen panel, carries a change before its post returns. `RateHelperPanel` reads `seededOverrides(savedEdits)` IN PLACE
+  OF the empty map for a row with no edit in this mount yet -- structurally, like the row-scoping, never by an effect -- so the
+  first compute already uses the saved change; `setAttr` hands each change up (`onSaveEdit(attrId, value, view)`, the page
+  waits PricingGrid's 1 s autosave pause, then queues the post per row), `resetAttr` / Revert hand up a clear
+  (`onClearEdits`), and Revert sets an EMPTY state scoped to the row (the row-less empty state would read the seed again). The
+  view is `helperViewOf(kind, target)`; the tag is `carryTagText` ("changed by you" / "from <view> helper") in the
+  "from BoQ" chip, on its own line directly below the field (`helper-edit-tag-line`; owner R2 review round 1), on plain fields
+  and on edited item fields (`ItemListBlocks` `editTag`, `item-field-edit-tag-line`). ⚠️ Nothing here reaches `onUse`
+  (applyRate) and a typed final value is never handed up. A locked / taken-over / history view saves nothing. A finished
+  Suggest run re-reads the edits (owner R-BCS-140: the server replaced the rows it read) through `helperEditsAfterRunRef`.
 
 ### BCS cost block
 
@@ -675,6 +698,77 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
     payload is rates-only server-side. ON is the exception, not the rule, and an internal cost rate is the last
     layer on which to relax "nothing arrives un-asked-for".
 
+  - **THE HELPER PANEL AND THE CALCULATOR SHOW TWO SECTIONS (BCS-3, owner R3 / R5 / R6, the approved mockup 24 Nov).** One
+    shared piece, `rate-helper/PriceSection.tsx`, draws "BoQ - what we quote the customer" (green-50 / green-300 / tag
+    green-700) and "BCS - our cost" (blue-50 / blue-300 / tag blue-700) at equal weight, open or FOLDED to one line (tag,
+    figure, chevron) that opens on a tap. The calculator IS the panel's `calculator` variant, so the two surfaces cannot
+    draw a section differently.
+    - **The column rule:** `RateHelperPanel`'s `target` says which box opened it -- a rate cell ("rate", default) or the
+      row's BCS supply cost box ("bcs"). The clicked box's section is open and emphasised (`border-2`); the other folded.
+      The headline, the final-value box and "Use this value" follow the clicked box: a rate cell exactly as before
+      (`result.values[kind]`), the BCS box the cost side's supply (`kind` "bcs_supply" in the Use meta). A typed final value
+      belongs to the side it was typed on. The calculator has no box: both sections open.
+    - **The cost side is the suggestion's `bcs` field** (`rate-helper/bcsSide.ts`, entry `pricingSheetHelper.bcsSideFor`):
+      for each price block, its PAIRED cost pipeline -- read from the rate file (a supply output `supply<sfx>` pairs the
+      cost pipeline producing `bcs_supply<sfx>`, else the category's single `bcs_supply*` pipeline) -- run through the same
+      interpreter on the same selection. Supply only (`figureKinds: ["supply_rate"]`), and every cost block ends "Installation
+      cost is one figure for the whole BoQ, on the BoQ summary". It NEVER feeds `values` (the BoQ suggestion is byte-equal with
+      the cost side off: `bcs3Sections.test.ts`). The step lines of a cost block come from the SAME function as its price
+      block's (`stepWorkingLines`, R7).
+    - **Who sees it:** `showCost` = `boqAccess.canSeeBcsCost` (Admin, Estimates). Anyone else gets the BoQ section only --
+      and the server serves them the config without its cost pipelines, so the result has no cost to show anyway.
+    - **The two split lines (owner R4):** where a pipeline makes an output as `base + <part>` (a `scale` step with formula
+      `base+<name>`), the two parts are shown from the step trace (`bcsSide.addedParts`): the cable and its conduit, the
+      pop-up box itself (leading the block, before the modules) and its modules, price and cost. The price's own round-up
+      after the sum is said only where it changed the figure. Display only: the figures row is the interpreter's output.
+    - **An alias category is unchanged but for the tag (owner answer 2 "b"):** HVAC Cables prices through the Electrical
+      wiring calculation (`alias_of`), and shows neither the split lines nor a BCS section until HVAC gets its BCS.
+    - **The grid:** the BCS SUPPLY box (the single box on a combined-only sheet) carries the opener
+      (`onBcsHelperClick`); `PricingGridHandle.applyBcsRate` puts "Use this value" through EXACTLY the typing path (the draft,
+      the debounced `commitBcsRate` -> `save_row_bcs_rates`), never `save_cell_price`; no Suggestion Event is recorded for it.
+      An Electrical row's installation cost box reads "On the BoQ summary" (placeholder + title) and stays editable.
+    - **The pages (owner answer 1 "1a"):** for a user outside Admin and Estimates the pricing page and the read-only view never
+      make the cost read (`get_sheet_bcs_rates`'s key is null), and show neither the BCS columns nor the BCS switch.
+    - **BCS-W (owner R5 "1a", R6 "ok", answer 4a; mockup boards 3 / 4): how the cost side PRINTS.** Every BCS figure shown --
+      the folded line, the headline from the BCS box, a cost block's lines and figures row, the calculator's BCS section -- is
+      whole rupees ROUNDED UP with a thousands separator (`bcsSide.bcsFigureText`; a cost block's step line ending "= n" through
+      `bcsLine`); the copy icon and "Use this value" keep the EXACT figure, and the final-value box on the BCS side shows it to
+      the paisa ("2,009.60", read back by `parseBcsValue`). BoQ figures print as before (BCS-W2 below). The scope line reads "Row <n> · BCS
+      supply cost" from the BCS box. The installation line is `BcsSide.installNote`, drawn ONCE below the sections
+      (`data-testid="bcs-install-note"`), no longer inside each cost block. The never-asked default line on an Electrical row
+      reads "<field> = <value> (not read from the BoQ; the usual default)" (`pricingSheetHelper.neverAskedWords`).
+    - **Rate Master (BCS-W, owner R2 / R4):** an Electrical FORMULA cell draws its price lines in the BoQ section and its cost
+      lines in the BCS section (the same `PriceSection`, open, no fold; `rateMasterFormulaSections.columnNoteSections`); the
+      explanation-row line shows once (under Supply formula); a template Pricing Input remark is drawn by
+      `PricingInputRemarkCell` from the row's current values (the draft while editing), price sentence in BoQ, cost sentence in
+      BCS. Every other discipline's Rate Master is unchanged.
+    - **BCS-W2 (owner R2 "2. yes"): BoQ figures print thousands separated.** `bcsSide.boqFigureText(v)` (en-IN whole part,
+      decimals as `String(moneyValue(v))` printed them) and `boqLine(line)` (the result after "= " at the end or before ", rounded";
+      the figure after "rounded up to the rupee: " at the end) are DRAWN by `RateHelperPanel.tsx`: `FiguresRow` (no `FigureFormat` =
+      the BoQ side), the headline `shown()`, the BoQ `PriceSection`'s `figureText`, `drawnBoq(g)` for BoQ section lines, the flat
+      lines (`neverAskedDisplay(boqLine(line))`) and the item-list `working` lines. NOT touched: `finalStr` / `finalNum` (the box and
+      the write), `CopyFigureButton` (`bareNumberText(moneyValue(v))`), `computedValue`. Pins: `bcsw2Separators.dom.test.tsx`.
+    - **Rate Master (BCS-W2, owner Question 1 "1a / 2a"):** the Data Viewer's rate headers carry no derived-kind word any more
+      ("List price" / "BCS price" / "BoQ price", " (install)"); the title and the code name stay; the download keeps `key [Label]`.
+      Pins: `bcsw2RateMasterTags.dom.test.tsx`.
+
+- ★ **EVERY BCS MARGIN DIVIDES BY THE AMOUNT ON SCREEN (BCS-6a; owner R1 "the actual rates ... which the user has selcted").**
+  The grid's % Margin (`computeBcsRowCells`), the Summary panel (`pricingRollup`'s per-row tendered) and the BoQ summary
+  (`sheetFigures`, which reads that tendered) read each amount column through the SAME `evaluateAmountCell` + `shownAmountValue`
+  the Amount cell renders through, and fold it in the SAME `bcsColumns.boqTotalAmount`:
+  - a BOQ Total formula ref is resolved to the sheet's REAL column (value_field + value_key + rate_subkey, null = undefined)
+    before `evaluate` sees it, because both callers look the reconciliation choice up by `entry.col` (`refEntry`; the made-up
+    `col: ""` entry only when nothing matches);
+  - with no BOQ Total formula and no confirmed amount source the panel falls back to the sheet's own amount columns
+    (`bcsAmountColumns`) like the grid -- the panel always uses the per-row path (`rollBcsSections`' `ownTendered`);
+  - a one-sided row counts its one side in a `+` (`marginFold`; owner R3 "d3 yes"), and a blank amount column whose own formula
+    sums amount columns is unfolded into its sides (`marginColumnAmount`);
+  - only a PRICEABLE row (`isPriceableType`: Preamble / Line Item) has a BoQ amount for the margin -- a "Total" / note row shows
+    the file's committed figure and would otherwise be added beside the lines it totals;
+  - a row with NO rate in the app or the file AND no amount on screen is left out, amount AND cost
+    (`PricingGrid.rowLeftOutOfMargin`; owner R-BCS-158 1 + POINT 4: a no-rate row WITH an amount counts at that amount).
+  ⚠️ On a sheet with no amount formula, a row whose rate was never entered in the app SHOWS its committed (uploaded-file) amount
+  (`evaluateAmountCell`'s no-formula fallback), so that is what its margin divides by -- not qty x the file's rate.
 
 ### Filters, selection and Suggest rates
 
@@ -797,6 +891,89 @@ _Moved verbatim from `frontend/CLAUDE.md` when it was cut down to material every
   USED and the config's line sits beneath (`familyLine`, amber, in place of the built-in alias sentence);
   Insulation and ADP (`dropdown`) keep the "Change item" picker alone.
 - **Rate-helper panel + Rate Master attribute semantics:** every invariant moved to `frontend/.claude/context/domain/pricing-rate-master-frontend.md` -- load it before any rate-helper work.
+
+### The BoQ summary block and the sheet-summary line (BCS-5)
+- `BoqSummaryBlock.tsx` holds the block, its pure figures (`sheetFigures`, `summaryTable`, `marginOf`) and `BoqSummarySheetLine`.
+  The cost gate is `canSeeBcsCost` inside `useBoqSummary`: for anyone else the summary read's SWR key is null, so neither the
+  summary nor any per-sheet read fires (the render line in `BoqSummaryBlock` is a second guard, not the working one).
+- The per-sheet reads are fetched ONE SHEET AFTER ANOTHER through `FrappeContext.call.get` (as the view page's download does),
+  never N parallel hooks; the figures run the sheet Summary's own functions (rules in `boq-pricing-editor.md`).
+- Saves go through `save_boq_summary_inputs` only; a typed area saves after `SUMMARY_SAVE_PAUSE_MS` (1 s, slice 4's pause); the
+  response replaces the SWR data. "" sent = back to the default ticks / not entered / the system's figure.
+- Figures show through `bcsSide.bcsFigureText` (whole rupees, rounded up, en-IN); a zero shows "0" (bcsFigureText(0) returns "-0").
+- **The note (BCS-6a).** `SummaryPanel` shows "How the BoQ amount was taken on this sheet" BELOW its table (the panel is a
+  full-width strip capped at 40vh; a block beside the table would squeeze the amount columns), only when it is given the BCS
+  input (cost viewers with the BCS columns on). Its three lists come from `pricingRollup.amountExceptions` (keep-document chosen /
+  a rate from the uploaded file / left out). `BoqSummaryBlock.RowRangeList` is the long-list form (count, ranges,
+  `ROW_LIST_SHOWN` ranges then "show all"); a row number jumps through `onJumpToRow` (the page passes the grid's `scrollToRow`)
+  or links to the pricing route's `?row=` (`matchRowHref`) from the BoQ summary's grey lines (`SheetExceptionLines`). The
+  panel's hierarchy (expand / collapse by row level) is untouched (R-BCS-159). No "typed" label on an unticked sheet's
+  installation (owner R6).
+- **Point 4 (BCS-6a K2c / K2d).** `amountExceptions` also returns `suspect` (`pricingRollup.rateWithoutQuantity` /
+  `installAboveSupply`, the ratio `reconcile.SUSPECT_INSTALL_TO_SUPPLY_RATIO`), and `SummaryPanel` computes the lists ALWAYS: with
+  the BCS input it is the note's 4th `li` (`data-exception="suspect"`); without it (BCS off, or a viewer without cost access) it is
+  its own block `data-note="rates-appear-incorrect"`, an `<ol start={4}>`, the sentence and `RowRangeList` only. Points 1-3 keep
+  the BCS-input gate. `rateWithoutQuantity` skips a rate-only item (K2e): `row.is_rate_only === 1`, or
+  `reconcile.isRateOnlyQtyText(row.qty_cell_text)` (`PricedRow.qty_cell_text`, from `get_priced_rows`).
+- **Point 5, the asterisk, the cleared box and the display fixes (BCS-FX; rules in `boq-pricing-editor.md`).**
+  - `bcsPoint5.ts` (pure): `point5Rows` reads `RollupNode.ownAmounts` of the Amount (Supply) columns (`bcsAmountAxes` kind
+    "supply"; the "total" columns on a combined-only sheet; quantity x supply rate through `resolveDescriptorValue` when a
+    halves sheet has no supply column) and `ratesByExcelRow`; `point5MarkedRowIndexes` = each listed row and its ancestors.
+    `SummaryPanel` renders point 5 as `<li value={5} data-exception="no-bcs-supply">` (always with the cost note) and the
+    footnote `data-note="not-final"`; `BoqSummaryBlock.sheetFigures` returns `point5` for the BoQ summary's marks.
+  - `summaryBcsCells.tsx` holds the panel's BCS cells (BoQ amount when shown, BCS Total, % Margin + "*"); `rowRangeList.tsx`
+    holds `RowRangeList` / `ROW_LIST_SHOWN` (re-exported by `BoqSummaryBlock`) - both split out for rule S1.
+  - `indianAmount.ts` is the ONE amount formatter of the panel and the grid's BCS Total Amount cell (en-IN, up to 2 decimals,
+    "" for none, "0" for zero). The grid's other cells keep `renderDescriptorCell`.
+  - The cleared box: `bcsColumns.gatherBcsRowRates` (pure) returns null for a blank / non-numeric box (`BcsRowRates` is
+    `number | null`); `buildBcsBatch` (cut / paste) and the undo history (`undoHistory.BcsDelta`, `clipboard.foldBcsWrites`)
+    carry null the same way, and a replay writes "" for it. When a NUMBER is written, `PricingGrid.gatherBcsForRow` (commit,
+    Use-this-value, auto-save) and `clipboard.foldBcsWrites` (paste, undo / redo) send the row's empty boxes as 0, so the
+    server can tell a typed 0 (saved) from "one box cleared, the rest 0" (the row's cost removed). Server: `save_row_bcs_rates`.
+  - `rateOnlyQty.rateOnlyQtyText` (pure) gives the quantity cell's text for a rate-only row (the grid's default read-only
+    branch); `BCS_INSTALL_ON_SUMMARY_SHORT` ("On summary") is the installation box's placeholder, `BCS_INSTALL_ON_SUMMARY` its
+    tooltip; `useThisSheetTicked()` (BoqSummaryBlock, the same SWR read as the sheet line) drives the panel's margin label.
+
+### The tendering page's floating tools (TB-1)
+- **The action row** reads Full screen, Lock, Freeze columns (icons only: the name is the `aria-label` and starts the hover
+  title; Lock / Freeze keep their loud on-colours), "Fast render" (a `role="switch"` on `virtualized`, the words kept),
+  "Sheet summary" (today's strip, renamed only), then "BoQ summary" and "Calculator", Review, Price any row, Save now (icon).
+  Compact (`px-2` / `gap-1`, text 14 px) so it is ONE line at 1366 and 1280 px (912 px wide). The two new buttons are for
+  `canSeeBcsCost` only, through their own name `canUseTenderingTools` - `bcs3Access.test.ts` reads the FIRST
+  `{showBcsCost && (` in the file as the BCS switch's gate, so no new code may open with that literal above it.
+- **The windows** (`FloatingWindow.tsx`): one portal node per window under `<body>`, z-50, no overlay, no focus trap; moved
+  by the top bar (`PreviouslyPricedMatches.clampDrag`), resized from the corner (`tenderingTools.clampResize`, min
+  `MIN_WINDOW`), Esc inside closes and is default-prevented AND stopped (the page's Full-screen Esc listener never sees it; an
+  Esc a Radix list already used does not close it). A press brings a window to the front by moving its portal node to the
+  end of `<body>` (the Radix lists inside share z-50 and still open above). ⚠️ Position and size live in the window: while a
+  pointer moves only the inline style changes (no React render); the end box is set once on pointer-up; the content is the
+  `children` element, so the window's own render never re-renders it. A position or size in `SheetPricingPage` state would
+  re-render the whole page on every pointer move.
+- **Where a window opens (owner, 29 Nov 23:14):** never over the action row. `FloatingWindow` measures the element matching
+  `anchorSelector` (`TENDERING_ACTION_ROW`, the row's `data-floating-anchor="tendering-action-row"` attribute) once, at open,
+  and `tenderingTools.placeBelowAnchor` puts the window's top 8 px below the row's bottom edge, height cut to the room left:
+  the BoQ summary against the right edge, the Calculator at the row's left edge and 24 px lower, so both title bars show.
+  No row on screen (toolbars collapsed) = centred, as before. Dragging stays free; nothing remembers a position (the box
+  lives in the window and goes when it closes). ⚠️ Keep the attribute on the row: without it both windows open centred,
+  over the row, again (`tenderingButtons.test.ts` pins it). Both windows close by the one shared X in the top bar
+  (`aria-label` "Close <title>", hover "Close (Esc)"); focus goes back to the button that opened it.
+- **The BoQ summary window** (`BoqSummaryWindow.tsx`) mounts `BoqSummaryBlock` with `live` (the current sheet's figures from
+  `liveSheetFigures` over the page's OWN `get_priced_rows` / `get_bcs_state` / `get_sheet_bcs_rates` messages - no second load;
+  the block skips its read of that sheet) and `refreshToken` ("Refresh" re-reads the other sheets and the summary inputs). It
+  is mounted only while open, `memo`'d on the page's per-fetch objects + a `useCallback` closer, and computes from
+  `useDeferredValue` copies, so a page render that changes none of them never reaches it. It closes on a sheet switch (its
+  live line is per-sheet). The hub calls the block with `boqId` only - unchanged. The window passes `foldable={false}`: no
+  Fold / Open button there and the body always shows (owner 29 Nov 23:55); the hub keeps Fold (the default).
+- **The Calculator window** (`CalculatorWindow.tsx`) mounts `PricingCalculator` UNCHANGED with `discipline` only (`key` =
+  the package, so a switch starts blank). ⚠️ Never pass it `onUse`, saved edits or any save callback on the BoQ page: its
+  sentinel row numbers can match a real row. The package switch is `calculatorPackages(CALCULATOR_WORKBOOKS)` (a new package =
+  one line there); it opens on `defaultCalculatorPackage(workPackages)` (the first work package that is a package name or
+  starts with one + a space, else the first package). `memo` compares the work-package list by value (the page rebuilds it
+  every render). It stays open on a sheet switch.
+- **Speed (owner: the page's responsiveness is "extremely critical")**: no new `PricingGrid` prop (`tenderingButtons.test.ts`
+  pins the list); a window opening, closing, moving or resizing must not re-render the grid, and keyboard moves / typing in a
+  cell must not slow with a window open. Check a change here with a before / after browser measure on the biggest sheet, not
+  by reading the code.
 
 ## Where the full component contracts live
 

@@ -118,7 +118,7 @@ export const chequeFormFromDetail = (d: ChequeDetail): ChequeFormInput => ({
     bank: d.bank,
     bank_name: d.bank_name ?? "",
     cheque_no: d.cheque_no,
-    cheque_date: d.cheque_date,
+    cheque_date: d.cheque_date ?? "",
     amount: d.amount,
     payee_kind: d.vendor ? "vendor" : "typed",
     vendor: d.vendor ?? "",

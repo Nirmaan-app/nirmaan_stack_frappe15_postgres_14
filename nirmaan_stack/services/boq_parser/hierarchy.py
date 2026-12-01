@@ -565,9 +565,13 @@ def resolve_hierarchy(
     else:
         level_1_style = _detect_level_1_style(classified_rows, 0)
 
+    # Excel row -> resolved-row index, for a merged row to find its merge's top row (#1788).
+    index_by_excel_row: dict[int, int] = {}
+
     for current_index, classified_row in enumerate(classified_rows):
         idx = len(resolved)
         cls = classified_row.classification
+        index_by_excel_row[classified_row.raw_row.row_number] = idx
 
         # ---------------------------------------------------------- #
         # SPACER / HEADER_REPEAT — append with no tree fields         #
@@ -761,7 +765,16 @@ def resolve_hierarchy(
         # ---------------------------------------------------------- #
         if cls == RowClassification.NOTE:
             note_text = classified_row.description or ""
-            if NOTE_PARENT_NEAREST_ROW_ENABLED:
+            merge_top = index_by_excel_row.get(classified_row.raw_row.merged_into_row)
+            if merge_top is not None and resolved[merge_top].classified_row.classification in (
+                RowClassification.SPACER, RowClassification.HEADER_REPEAT,
+            ):
+                merge_top = None  # an empty top is no row to hang under; the usual rule decides
+            if merge_top is not None:
+                # A merged row (spec #1773, #1788) hangs under its merge's top row by Excel row,
+                # whatever that row is, never the nearest item above.
+                target = merge_top
+            elif NOTE_PARENT_NEAREST_ROW_ENABLED:
                 # THREE-WAY NEAREST-WINS. All three are resolved-row indices in document order,
                 # so "nearest above" is simply the LARGEST index. level0_ancestor is a FULL
                 # candidate (a level-0 section header is a PREAMBLE the stack cannot see), never

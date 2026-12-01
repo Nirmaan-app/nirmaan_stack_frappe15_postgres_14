@@ -80,6 +80,10 @@ import {
   summariseCostBlocks,
 } from "./PricedTenderBcsDialog";
 import { buildAndDownloadReviewCsv } from "./exportReviewCsv";
+import { BoqSummaryBlock } from "./BoqSummaryBlock";
+import { MergedRowsLeftOut } from "./MergedRowsLeftOut";
+import { mergedRowLeftOutLines } from "./mergedRows";
+import { ADMIN_PROFILE, DEVELOPER_PROFILE } from "@/constants/roles";
 
 // Keyword list for presentation-only "likely non-data" hint.
 const LIKELY_SKIP_KEYWORDS = [
@@ -312,7 +316,7 @@ const BoqHubPage = () => {
   const { user_id, role } = useUserData();
   const isTemplateAdmin =
     user_id === "Administrator" ||
-    ["Nirmaan Admin Profile", "Nirmaan Estimates Executive Profile"].includes(role as string);
+    [ADMIN_PROFILE, DEVELOPER_PROFILE, "Nirmaan Estimates Executive Profile"].includes(role as string);
 
   // get_review_rows imperative call (Slice D2b) -- per-card CSV export fetch.
   // GET-capable endpoint (whitelist bare); useFrappePostCall gives the .call() form.
@@ -619,6 +623,14 @@ const BoqHubPage = () => {
   const bcsLines = bcsResult
     ? summariseCostBlocks(bcsResult)
     : { written: [] as string[], skipped: [] as string[] };
+
+  // What each download left out because it sits on a merged row, one line per sheet (#1773).
+  const bcsMergedLines = bcsResult
+    ? mergedRowLeftOutLines(bcsResult.merged_row_values_skipped, bcsResult.merged_row_costs_skipped)
+    : [];
+  const pricedMergedLines = pricedResult
+    ? mergedRowLeftOutLines(pricedResult.merged_row_values_skipped)
+    : [];
 
   // The skipped-formula columns as flat "Sheet: A, B" lines (empty when none skipped).
   const pricedSkippedLines = pricedResult
@@ -979,6 +991,9 @@ const BoqHubPage = () => {
           </DropdownMenu>
         </div>
       </div>
+
+      {/* BCS-5: the BoQ summary (Admin + Estimates only; renders nothing for anyone else). */}
+      <BoqSummaryBlock boqId={boqId} />
 
       {/* ── Removed-sheet advisory (ADR-0014 D4) ─────────────────────────── */}
       {/* Revision-only. The original's committed sheets no draft claims -> they carry     */}
@@ -1514,6 +1529,7 @@ const BoqHubPage = () => {
               </ul>
             </div>
           )}
+          <MergedRowsLeftOut lines={bcsMergedLines} />
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setBcsResultsOpen(false)}>OK</AlertDialogAction>
           </AlertDialogFooter>
@@ -1552,6 +1568,7 @@ const BoqHubPage = () => {
               </ul>
             </div>
           )}
+          <MergedRowsLeftOut lines={pricedMergedLines} />
           <AlertDialogFooter>
             <AlertDialogAction onClick={() => setPricedResultsOpen(false)}>OK</AlertDialogAction>
           </AlertDialogFooter>

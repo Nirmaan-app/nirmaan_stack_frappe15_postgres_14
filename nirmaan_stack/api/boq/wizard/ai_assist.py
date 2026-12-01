@@ -57,6 +57,7 @@ from nirmaan_stack.api.boq.wizard.review_screen import (
     _SHEET_FINALIZED,
     _apply_and_save_row_edit,
     _get_sheet_wizard_status,
+    _guard_not_merged_rows,
     _guard_row_at_parser_baseline,
     _guard_sheet_not_frozen,
     resolve_effective,
@@ -400,12 +401,12 @@ def start_check(boq_name: str, sheet_name: str, trigger: str, op_id: str, last_p
     return run_name
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_check_operation(boq_name: str = None, sheet_name: str = None) -> dict:
     """The caller's own live check of one sheet, as {"op_id": <id> | None}: the operation the review screen then
     follows (a screen that did not start it, or a new tab). None when no check of this sheet is queued or running,
     or when another user's parse started it (only its owner may read an operation; the screen then waits on the
-    sheet's own reads). Also runs the health check, as a run start does.
+    sheet's own reads). Also runs the health check, as a run start does, and commits what it heals: POST only.
 
     URL: /api/method/nirmaan_stack.api.boq.wizard.ai_assist.get_check_operation
     """
@@ -515,6 +516,7 @@ def accept_ai_suggestion(
     # human edit), BLOCK -- the user must Revert to parser first. (A standing CLAUDE
     # acceptance also blocks: re-accepting an already-accepted Claude suggestion is itself a
     # no-op-or-overwrite, so the same gate applies.) This replaces the prior silent overwrite.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index])  # spec #1773, #1788
     _guard_row_at_parser_baseline(boq_name, sheet_name, row_index)
 
     row_name = frappe.db.get_value(
@@ -879,7 +881,8 @@ def _run_ai_pass_worker(boq_name: str, sheet_name: str, run_name: str = None) ->
     """
     outcome = {"boq_name": boq_name, "sheet_name": sheet_name}
     if not ai_run_log.begin_run(run_name, boq_name, sheet_name):
-        return {"status": "stopped", **outcome}
+        superseded = ai_run_log.run_status(run_name) == "Superseded"
+        return {"status": "superseded" if superseded else "stopped", **outcome}
 
     api_key = None
     try:

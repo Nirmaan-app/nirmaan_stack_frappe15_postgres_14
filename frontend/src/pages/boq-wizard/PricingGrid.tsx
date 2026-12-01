@@ -62,7 +62,7 @@ import {
   type SetStateAction,
 } from "react";
 import { debounce, type DebouncedFunc } from "lodash";
-import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox } from "lucide-react";
+import { Palette, MessageSquare, AlertTriangle, Flag, Scale, ChevronRight, Check, CornerDownRight, Sparkles, ListChecks, ArrowUpDown, ArrowUpNarrowWide, ArrowDownWideNarrow, Filter, Inbox, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -92,6 +92,8 @@ import {
 } from "./reviewRender";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { DescriptionColumn } from "./reviewRender";
+import { isBlankMergedFigure, isMergedRow, mergedRowInputLockText, mergedRowLockText } from "./mergedRows";
+import { MergedRowPill } from "./MergedRowPill";
 import { COLOR_TOKENS, columnChipLabel } from "./boqTypes";
 import { descendantCount, rowHasDescendants } from "./collapse";
 import {
@@ -143,6 +145,7 @@ import {
 } from "./reconcile";
 import {
   classifyPasteTarget,
+  canCopyFrom,
   foldBcsWrites,
   rectDims,
   rowSelectionRange,
@@ -235,6 +238,8 @@ import type {
 import { deriveVerdictState, isRowEditable, labelFor } from "./CategoryVerdictPicker";
 import { categoryCellTitle } from "./sheetCategoryResolve";
 import { type RowSuggestions, rowSuggestionsEqual } from "./rate-helper/rateHelperTypes";
+import { indianAmount } from "./indianAmount";
+import { rateOnlyQtyText } from "./rateOnlyQty";
 
 // Depth indent step -- mirrors ReviewTree.INDENT_PX (kept in sync; the pricing grid does
 // not import ReviewTree per design v1.3 Sec.4 path b).
@@ -373,6 +378,8 @@ export function seedWidthPx(token: string): number {
       return 64;
     case "w-28":
       return 112;
+    case "w-32":
+      return 128;
     case "w-36":
       return 144;
     case "w-48":
@@ -418,6 +425,9 @@ export function seedForWidthKey(key: string): number {
   // wider seed on its own account (its figures are percentages, not unit rates). The cost boxes
   // + BCS Total keep the default; all stay user-resizable like any descriptor.
   if (key === BCS_MARGIN_COL_KEY) return seedWidthPx("w-36");
+  // BCS-FX K5 (owner Q16 (b), 28 Nov): the BCS installation column starts a little wider (128 px) so its
+  // wider box (BCS_INSTALL_BOX_CLASS) shows the "On summary" placeholder in full; still user-resizable.
+  if (key === bcsWidthKey("install")) return seedWidthPx("w-32");
   return seedWidthPx("w-28");
 }
 
@@ -576,10 +586,27 @@ export function isPriceableType(nodeType: string | null | undefined): boolean {
  * could not surface rows the widened gate now counts (Recon 6 Q8). Pure -- unit-tested.
  */
 export function isMasterSetBlank(
-  row: Pick<PricedRow, "node_type">,
+  row: Pick<PricedRow, "node_type" | "merged_into_row">,
   cat: SheetCategoryRow | undefined,
 ): boolean {
-  return isPriceableType(row.node_type) && deriveVerdictState(cat) === "unclassified";
+  // A merged row (spec #1773) takes no category, so it is never blank: the server's
+  // blank_category_eligible_rows leaves it out the same way.
+  return !isMergedRow(row) && isPriceableType(row.node_type) && deriveVerdictState(cat) === "unclassified";
+}
+
+/**
+ * May the reviewer open the category picker on this row? Never on a merged row (spec #1773, its
+ * merge's top row takes the category; the server's set_row_category refuses it). Otherwise: the
+ * row already shows a category, or it is an eligible row on a sheet classified at least once.
+ * The one rule behind the Category cell's click and its Enter key. Pure -- unit-tested.
+ */
+export function isCategoryPickable(
+  row: Pick<PricedRow, "node_type" | "merged_into_row">,
+  cat: SheetCategoryRow | undefined,
+  hasRun: boolean,
+): boolean {
+  if (isMergedRow(row)) return false;
+  return isRowEditable(cat) || (isPriceableType(row.node_type) && hasRun);
 }
 
 /**
@@ -591,7 +618,7 @@ export function isMasterSetBlank(
  * (four surfaces, ONE predicate). Pure -- unit-tested.
  */
 export function countMasterSetBlankRows(
-  rows: readonly Pick<PricedRow, "node_type" | "source_row_number">[],
+  rows: readonly Pick<PricedRow, "node_type" | "source_row_number" | "merged_into_row">[],
   categoriesByExcelRow: ReadonlyMap<number, SheetCategoryRow>,
 ): number {
   let n = 0;
@@ -849,11 +876,29 @@ export function isRowQtyBearing(row: PricedRow): boolean {
  * without override) -> read-only. The Preamble/Line-Item asymmetry is a DELIBERATE owner-
  * locked rule -- do NOT "fix" it into uniformity. The descriptor's is-rate-cell test is
  * applied SEPARATELY at the call site (this is the ROW axis only). Pure -- unit-tested.
+ *
+ * A MERGED row (spec #1773, `merged_into_row` set) is tested FIRST, before the override: its rate
+ * belongs to its merge's top row, so "Price any row" never unlocks it. Every rate-write path (typing,
+ * paste, cut, fill, the menu, undo/redo, the rate helper) reaches this predicate, and the server's
+ * save gate refuses the same rows.
  */
 export function isRateEditableRow(row: PricedRow, override: boolean): boolean {
+  if (isMergedRow(row)) return false;
   if (override) return true;
   if (row.node_type === "Line Item") return true;
   return row.node_type === "Preamble" && isRowQtyBearing(row);
+}
+
+/**
+ * Can this row's BCS cost boxes take a value? (#1781) A merged row's cost belongs to its merge's
+ * top row (the server's `save_row_bcs_rates` refuses it). Otherwise the WHOLE gate is
+ * `canSave` -- the presence of the page's save callback, withheld per bcsCostEntryReason --
+ * and DELIBERATELY none of isRateEditableRow's priceability / formula / category tests:
+ * `save_row_bcs_rates` skips those on purpose (owner-locked, bcs.py's independence section).
+ * Typing, paste, cut, fill, the menu and undo/redo all reach this one predicate.
+ */
+export function isBcsWritableRow(row: PricedRow, canSave: boolean): boolean {
+  return canSave && !isMergedRow(row);
 }
 
 /**
@@ -1002,6 +1047,74 @@ export function lookupOperandValue(
   // qty / plain amount -> the stored value (resolveDescriptorValue handles the *_by_area walk).
   const v = resolveDescriptorValue(row, rd ?? (ref as unknown as ColumnDescriptor));
   return typeof v === "number" ? v : undefined;
+}
+
+/**
+ * ★ BCS-6a P2f -- A ROW WITH NO RATE ANYWHERE: no rate entered in the app AND none written in the
+ * uploaded file, on a sheet that HAS rate columns. Owner R-BCS-158 1 (2026-11-27 00:23-00:26): "what
+ * if no rate was given in th euploade file..it was blank?? should those rows be excluded" -> "1
+ * agree" -- such a row is LEFT OUT of every margin, its amount AND its BCS cost (grid % Margin blank,
+ * the Summary panel and the BoQ summary skip it), and the note lists it.
+ *
+ * "A rate" is exactly what a formula may read (`lookupOperandValue`): a draft being typed, a saved
+ * price (incl. a deliberate 0), or a non-zero rate from the file -- the same test priceability's
+ * `isRateFilled` makes, so "no rate" here and "needs a rate" there cannot disagree. A sheet with no
+ * rate column at all is never "no rate" (nothing could ever be priced on it; its amounts stand).
+ */
+export function rowHasNoRate(
+  row: PricedRow,
+  columnDescriptors: ColumnDescriptor[],
+  draftRates: Record<string, string> = {},
+): boolean {
+  const rates = columnDescriptors.filter(isRateDescriptor);
+  if (rates.length === 0) return false;
+  return rates.every(
+    (d) =>
+      lookupOperandValue(
+        row,
+        { value_field: d.value_field, value_key: d.value_key, rate_subkey: d.rate_subkey },
+        columnDescriptors,
+        draftRates,
+      ) === undefined,
+  );
+}
+
+/**
+ * ★ BCS-6a P2f, AS AMENDED BY THE OWNER (POINT 4, 2026-11-27 01:43, "agree"): a row is LEFT OUT of every
+ * margin only when it has NO RATE anywhere (`rowHasNoRate`) AND NO AMOUNT on screen. A row with no rate
+ * but WITH an amount -- a lump sum written in the uploaded file, shown in its Amount cell -- is COUNTED at
+ * that amount, and its cost counts. "An amount on screen" = some amount cell shows a non-zero number
+ * (`evaluateAmountCell` value, or the committed figure where no formula applies) -- the same cells the
+ * user reads. Used by the grid's % Margin, the Summary panel and the BoQ summary, and by the note's
+ * exception (3).
+ */
+export function rowLeftOutOfMargin(
+  row: PricedRow,
+  columnDescriptors: ColumnDescriptor[],
+  columnFormulas: ColumnFormula[],
+  draftRates: Record<string, string> = {},
+): boolean {
+  if (!rowHasNoRate(row, columnDescriptors, draftRates)) return false;
+  return !columnDescriptors.filter(isAmountDescriptor).some((d) => {
+    const cell = evaluateAmountCell(d, row, columnDescriptors, columnFormulas, draftRates);
+    const v = cell.kind === "value" ? cell.value : cell.kind === "committed" ? resolveDescriptorValue(row, d) : null;
+    return typeof v === "number" && Number.isFinite(v) && v !== 0;
+  });
+}
+
+/**
+ * Has this row NO BoQ amount for a margin? The one rule the grid's Tendered / % Margin cells and the Summary panel's and
+ * BoQ summary's BoQ amount share: a row that is not priceable (BCS-6a: an "Other" total / note row would count its
+ * committed figure twice), a merged row (#1773: any rate it holds is dormant and its own figures show blank), or a row
+ * left out of the margin (`rowLeftOutOfMargin`).
+ */
+export function rowHasNoBoqAmount(
+  row: PricedRow,
+  columnDescriptors: ColumnDescriptor[],
+  columnFormulas: ColumnFormula[],
+  draftRates: Record<string, string> = {},
+): boolean {
+  return !isPriceableType(row.node_type) || isMergedRow(row) || rowLeftOutOfMargin(row, columnDescriptors, columnFormulas, draftRates);
 }
 
 /**
@@ -1677,7 +1790,10 @@ const fmtReconAmount = (n: number): string =>
  * contrast, not in the priced/color palette) when UNRESOLVED, a MUTED grey pill when resolved
  * (still visible -- "was a divergence, now decided" -- without nagging). Read-only (onChoose
  * absent) -> a static pill, no popover. Clicking opens a two-option chooser labelled with the
- * document and formula numbers; a resolved cell also offers "Use default" (clear -> document).
+ * document and formula numbers; a resolved cell also offers "Use default" (clear -> the default).
+ * BCS-6a, owner QR-DEFAULT = (a) (2026-11-27 01:43): the default is the CALCULATED amount (owner
+ * R-BCS-158), so with no choice made "Use formula" is the highlighted pick and the reset reads
+ * "Use default (formula)"; the two buttons' names and the violet mark are unchanged.
  */
 function ReconcileBadge({
   documentVal,
@@ -1748,7 +1864,7 @@ function ReconcileBadge({
         </p>
         <Button
           type="button"
-          variant={resolved === "keep_document" || resolved === "unset" ? "default" : "outline"}
+          variant={resolved === "keep_document" ? "default" : "outline"}
           className="h-auto w-full justify-between py-1.5 text-xs"
           onClick={() => choose("keep_document")}
         >
@@ -1757,7 +1873,7 @@ function ReconcileBadge({
         </Button>
         <Button
           type="button"
-          variant={resolved === "take_formula" ? "default" : "outline"}
+          variant={resolved === "take_formula" || resolved === "unset" ? "default" : "outline"}
           className="h-auto w-full justify-between py-1.5 text-xs"
           onClick={() => choose("take_formula")}
         >
@@ -1771,7 +1887,7 @@ function ReconcileBadge({
             className="h-auto w-full py-1 text-[11px] text-muted-foreground"
             onClick={() => choose(null)}
           >
-            Use default (document)
+            Use default (formula)
           </Button>
         )}
       </PopoverContent>
@@ -2102,6 +2218,16 @@ interface PricingGridProps {
    */
   bcsReadOnlyReason?: string | null;
   /**
+   * BCS-3: open the helper panel on a row's BCS supply cost box (owner R6). Absent => no opener (a viewer who may not see
+   * cost, or the helper off). The opener sits only in an EDITABLE supply box (or the single box of a combined-only sheet).
+   */
+  onBcsHelperClick?: (excelRow: number) => void;
+  /**
+   * BCS-3 (R-BCS-29 / P3e): the rows whose installation cost box reads "On the BoQ summary" -- the Electrical rows (the
+   * installation cost is one figure per BoQ). The box stays editable: nothing typed is hidden or deleted.
+   */
+  bcsInstallOnSummaryRows?: ReadonlySet<number>;
+  /**
    * ── BCS-S13: the % Margin RANGE FILTER, opened from the % Margin column header ──────────────
    * The applied bounds AS TYPED (`""` = open on that side) and the matched row count, both
    * DISPLAY ONLY -- the grid renders them into the header control and never filters on them.
@@ -2203,6 +2329,13 @@ export interface PricingGridHandle {
    * autosave/refetch. No-op if the cell is not an editable rate cell (onSaveRate withheld => locked).
    * The ONE write the "Use this value" affordance calls; it adds no second save path. */
   applyRate: (excelRow: number, col: string, value: number) => void;
+  /**
+   * BCS-3 ("Use this value" from the row's BCS cost box): put `value` in the row's BCS SUPPLY box -- the single box on a
+   * combined-only sheet (R-BCS-38) -- through EXACTLY the typing path (the draft, then the debounced `commitBcsRate` ->
+   * `save_row_bcs_rates`), so the whole-row gather keeps the other cost fields, undo records it, and a refusal keeps the
+   * draft. Never `save_cell_price`. A no-op where the boxes are read-only or the sheet has no supply / combined box.
+   */
+  applyBcsRate: (excelRow: number, value: number) => void;
 }
 
 // ── Editor perf fix: PricingGrid row-level memoization (recon items 1+2) ─────────
@@ -2451,21 +2584,35 @@ export function computeBcsRowCells(input: {
   // BCS-S10: the denominator through the SHARED `boqTotalAmount`, so an edited BOQ Total formula
   // moves the margin. The `evaluate` callback is UNCHANGED and still returns the figure that
   // would be on screen (formula + reconciliation resolved) -- that owner ruling did not move.
-  const amountCell = bcsTenderedAmountCell(
-    boqTotalAmount(pickBoqTotalFormula(columnFormulas), input.bcsAmountSource, (entry) => {
-      const cell = evaluateAmountCell(entry, row, columnDescriptors, columnFormulas, rowDraftRates);
-      const raw = resolveDescriptorValue(row, entry);
-      return shownAmountValue(
-        cell,
-        typeof raw === "number" ? raw : null,
-        reconChoiceMap.get(reconChoiceKey(row.source_row_number, entry.col)),
+  // BCS-6a: `boqTotalAmount` now hands this callback the sheet's REAL column for a formula ref (D1 --
+  // so `entry.col` is the real letter and the choice is found), counts a one-sided row's one side
+  // (D3, hence `columnFormulas`), and a row with NO rate anywhere AND no amount has no denominator (P2f).
+  // BCS-6a: only a PRICEABLE row (Preamble / Line Item -- `isPriceableType`, the owner-locked priceability axis) has a BoQ
+  // amount for the margin. A "Total" / note row ("Other") shows the uploaded file's committed figure on screen, and counting
+  // it beside its line items would add the total twice (P3 found 37,84,210 -> 75,68,420 on BOQ-26-00004 'FPS').
+  // #1773: nor has a merged row (`rowHasNoBoqAmount`, the rule the Summary panel shares).
+  const leftOut = rowHasNoBoqAmount(row, columnDescriptors, columnFormulas, rowDraftRates);
+  const amountCell = leftOut
+    ? ({ kind: "blank", reason: "no_amount" } as BcsComputedCell)
+    : bcsTenderedAmountCell(
+        boqTotalAmount(
+          pickBoqTotalFormula(columnFormulas),
+          input.bcsAmountSource,
+          (entry) => {
+            const cell = evaluateAmountCell(entry, row, columnDescriptors, columnFormulas, rowDraftRates);
+            const raw = resolveDescriptorValue(row, entry);
+            return shownAmountValue(
+              cell,
+              typeof raw === "number" ? raw : null,
+              reconChoiceMap.get(reconChoiceKey(row.source_row_number, entry.col)),
+            );
+          },
+          // The S12e fallback: with no confirmed amount source the sheet's OWN amount columns are
+          // the denominator. Without this the margin stayed blank while BCS Total computed fine.
+          columnDescriptors,
+          columnFormulas,
+        ),
       );
-    },
-      // The S12e fallback: with no confirmed amount source the sheet's OWN amount columns are
-      // the denominator. Without this the margin stayed blank while BCS Total computed fine.
-      columnDescriptors,
-    ),
-  );
   // BCS-S11: the numerator may be re-pointed (BCS Total by default, or the raw cost boxes).
   // The RATIO's shape stays here, in code, so bcsMarginPercent's three guards -- zero, negative
   // and non-finite denominator -- run whatever either slot was configured to.
@@ -2619,7 +2766,7 @@ function RowChevron({ rowIndex }: { rowIndex: number }) {
 // stays byte-identical (one source, no drifting copy -- the A10 compat mechanism). The extra
 // fan-out columns render a simpler span (no indent, no chevron, no fallback) inline.
 function DescriptionAnchorInner({
-  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem,
+  text, depth, rowHeight, clipDescription = true, rowIndex, isPreamble, isLineItem, mergedIntoRow,
 }: {
   text: string | null;
   depth: number;
@@ -2631,6 +2778,8 @@ function DescriptionAnchorInner({
   rowIndex: number;
   isPreamble: boolean;
   isLineItem: boolean;
+  /** Spec #1773: the row's top row when it is a merged row (0 / null on any other row). */
+  mergedIntoRow?: number | null;
 }) {
   // ONE description span, whether or not a section line sits above it -- a second copy would drift
   // (this is the shared inner precisely so the legacy anchor and the MC-5 fan-out cannot).
@@ -2665,7 +2814,16 @@ function DescriptionAnchorInner({
           is gone (owner ruling 2026-08-07, replaced by filtering in place), and with it the only
           caller that ever passed a section, so this is the bare description again -- which is what
           every sheet in the product was already getting. */}
-      {description}
+      {/* Spec #1773: a merged row's pill flows INLINE before the text (one block, as on the review
+          screen), so the description keeps the cell's width instead of wrapping beside it. */}
+      {mergedIntoRow ? (
+        <span className="min-w-0">
+          <MergedRowPill mergedIntoRow={mergedIntoRow} />
+          {description}
+        </span>
+      ) : (
+        description
+      )}
     </div>
   );
 }
@@ -2815,6 +2973,10 @@ interface PricingGridRowProps {
   onSaveBcsRates?: (args: BcsRowSaveArgs) => Promise<void>;
   /** Why the boxes are read-only (grid-level string), rendered as the cell title. */
   bcsReadOnlyReason?: string | null;
+  /** BCS-3: the BCS box opener (grid-level, stable) -- see the grid prop. */
+  onBcsHelperClick?: (excelRow: number) => void;
+  /** BCS-3: THIS row's installation cost box reads "On the BoQ summary" (a memo-safe scalar). */
+  bcsInstallOnSummary?: boolean;
   /** Commit ONE cost box (blur / Enter / the debounce firing). Gathers the whole row itself. */
   commitBcsRate?: (row: PricedRow, kind: BcsRateKind, rawValue: string) => void;
   /** Restart this box's 1s debounced auto-save (the onChange path). */
@@ -2917,6 +3079,8 @@ export function pricingRowPropsAreEqual(
     prev.bcsAmountSource === next.bcsAmountSource &&
     prev.onSaveBcsRates === next.onSaveBcsRates &&
     prev.bcsReadOnlyReason === next.bcsReadOnlyReason &&
+    prev.onBcsHelperClick === next.onBcsHelperClick &&
+    prev.bcsInstallOnSummary === next.bcsInstallOnSummary &&
     prev.commitBcsRate === next.commitBcsRate &&
     prev.scheduleBcsAutoSave === next.scheduleBcsAutoSave &&
     prev.setDraftBcsRates === next.setDraftBcsRates &&
@@ -2944,6 +3108,16 @@ export function pricingRowPropsAreEqual(
  */
 /** DEV2-B6: the opening control's words (tooltip AND screen-reader text). */
 export const RATE_HELPER_OPEN_TEXT = "Open rate suggestions";
+/** BCS-3: the BCS supply box's opener -- the same panel, opened on the BCS section. */
+export const BCS_HELPER_OPEN_TEXT = "Open rate suggestions (BCS - our cost)";
+/** BCS-3 (R-BCS-29, P3e): what an Electrical row's installation cost box says -- the full sentence, the cell's tooltip. */
+export const BCS_INSTALL_ON_SUMMARY = "On the BoQ summary";
+/** BCS-FX (owner R-BCS-180 / R-BCS-181 W15, ODD-11): the box's own placeholder -- short, so it is never cut off ("On the Bo"). */
+export const BCS_INSTALL_ON_SUMMARY_SHORT = "On summary";
+/** BCS-FX K5 (owner Q16 (b)): the installation box is 96 px with 8 px side padding (the other cost boxes stay 80 px /
+ *  12 px), so the 12 px "On summary" placeholder (about 72 px of text) has 78 px of room inside the 128 px default
+ *  column; the font is unchanged and the cell's tooltip stays. Measured in the live browser at the C11 re-cert. */
+export const BCS_INSTALL_BOX_CLASS = "w-24 px-2";
 
 /** PURE (DEV2-B6 PANEL ICON). What a rate cell shows to open the panel:
  *  "badge+sparkle" -- this cell has a badge entry (count / tick): the badge, and beside it the visible sparkle;
@@ -3017,6 +3191,8 @@ const PricingGridRow = memo(function PricingGridRow({
   bcsAmountSource = null,
   onSaveBcsRates,
   bcsReadOnlyReason = null,
+  onBcsHelperClick,
+  bcsInstallOnSummary = false,
   commitBcsRate,
   scheduleBcsAutoSave,
   setDraftBcsRates,
@@ -3086,6 +3262,9 @@ const PricingGridRow = memo(function PricingGridRow({
         .filter(Boolean)
         .join("; ") || undefined
     : undefined;
+  // Spec #1773: a merged row's lock (gutter icon + tooltip + grey row tint). Its rate is locked by
+  // isRateEditableRow; this only shows why.
+  const mergedLock = mergedRowLockText(row);
 
   return (
     <tr
@@ -3109,7 +3288,9 @@ const PricingGridRow = memo(function PricingGridRow({
           ? "bg-blue-100 dark:bg-blue-900/40"
           : isCurrentHit
             ? "bg-yellow-100 dark:bg-yellow-900/40"
-            : "hover:bg-muted/30",
+            : mergedLock
+              ? "bg-muted/60 text-muted-foreground"
+              : "hover:bg-muted/30",
       )}
       // Frozen-left Slice 1: the captured row height (both panes share it -> aligned). undefined
       // when not frozen -> no attribute -> natural height (byte-for-byte). data-rowidx tags the
@@ -3132,7 +3313,7 @@ const PricingGridRow = memo(function PricingGridRow({
       <td
         {...tdFocusProps(0)}
         data-colkey="a0"
-        title={hasFlag ? flagTitle : undefined}
+        title={mergedLock ?? (hasFlag ? flagTitle : undefined)}
         className={cn(
           "relative px-2 py-1.5 text-muted-foreground align-top border-r border-border tabular-nums",
           flagCritical && "border-l-4 border-l-rose-500 dark:border-l-rose-600",
@@ -3169,6 +3350,13 @@ const PricingGridRow = memo(function PricingGridRow({
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-amber-600 dark:text-amber-400",
               )}
+            />
+          )}
+          {mergedLock && (
+            <Lock
+              role="img"
+              aria-label={mergedLock}
+              className="h-3 w-3 shrink-0 text-muted-foreground"
             />
           )}
           {row.source_row_number}
@@ -3272,6 +3460,7 @@ const PricingGridRow = memo(function PricingGridRow({
                     rowIndex={row.row_index}
                     isPreamble={isPreamble}
                     isLineItem={isLineItem}
+                    mergedIntoRow={row.merged_into_row}
                   />
                 ) : (
                   <div
@@ -3315,6 +3504,7 @@ const PricingGridRow = memo(function PricingGridRow({
               rowIndex={row.row_index}
               isPreamble={isPreamble}
               isLineItem={isLineItem}
+              mergedIntoRow={row.merged_into_row}
             />
           </td>
         )}
@@ -3345,13 +3535,10 @@ const PricingGridRow = memo(function PricingGridRow({
         // distinctly from `isHuman` because emerald + a tick reads as "your pick", which on a
         // carried row attributes to this reviewer a decision made on another BoQ entirely.
         const isCarried = state === "carried";
-        // CL-6: eligibility (Preamble/Line Item) is the click + amber-fill axis. A non-eligible row
-        // (node_type "Other" -- notes/subtotals) is never clickable and never amber.
-        const eligible = isPriceableType(row.node_type);
-        // Clickable when the page wired the picker AND (the cell is already classified OR it is an
-        // eligible blank cell on a sheet that has been classified at least once). Nothing is
-        // clickable on a never-run sheet; a non-eligible row is never clickable.
-        const editable = !!onCategoryClick && (isRowEditable(cat) || (eligible && hasRun));
+        // Clickable when the page wired the picker AND isCategoryPickable: never on a merged row
+        // (spec #1773); else the cell is already classified OR it is an eligible (Preamble/Line
+        // Item) blank cell on a sheet classified at least once. A note/subtotal row never is.
+        const editable = !!onCategoryClick && isCategoryPickable(row, cat, hasRun);
         // Amber "needs a category" FILL (Slice G2e): IS the shared master-set-blank predicate -- an
         // ELIGIBLE row whose category cell is EMPTY (unclassified: with OR without a record, incl.
         // no-record rows). This is the SAME predicate the page's Check-Category filter uses
@@ -3431,7 +3618,8 @@ const PricingGridRow = memo(function PricingGridRow({
         const colorBorderClass = cellColor
           ? colorClassForToken(cellColor)
           : "border-l border-border";
-        const colorPicker = onSaveColor ? (
+        // #1781: a merged row offers no picker (cell or whole row); its look belongs to the top row.
+        const colorPicker = onSaveColor && !isMergedRow(row) ? (
           <ColorPicker
             current={cellColor}
             onApply={(token, wholeRow) => {
@@ -3617,6 +3805,22 @@ const PricingGridRow = memo(function PricingGridRow({
           );
         }
 
+        // ── Spec #1773: a merged row's rate and amount cells, and a quantity cell its merge covers, show
+        //    BLANK (it is priced on its merge's top row); its own quantity shows read-only (Q2). Reached
+        //    only read-only: isRateEditableRow refused the rate above. ──
+        if (isBlankMergedFigure(row, d, resolveDescriptorValue(row, d))) {
+          return (
+            <td
+              key={d.col}
+              {...tdFocusProps(colIndex)}
+              data-colkey={columnWidthKey("descriptor", d.col)}
+              className={cn("group relative px-2 py-1.5 align-top", colorBorderClass, cellNavClass(colIndex))}
+            >
+              {colorPicker}
+            </td>
+          );
+        }
+
         // ── AMOUNT cell (F4): formula-wins-else-pairing (uses this row's draft slice). ──
         if (isAmountDescriptor(d)) {
           const cell = evaluateAmountCell(d, row, columnDescriptors, columnFormulas, rowDraftRates);
@@ -3669,7 +3873,7 @@ const PricingGridRow = memo(function PricingGridRow({
                   formulaVal={cell.value}
                   resolved={recon.resolved}
                   onChoose={
-                    onSaveReconChoice
+                    onSaveReconChoice && !isMergedRow(row)
                       ? (choice) =>
                           onSaveReconChoice({
                             excelRow: row.source_row_number,
@@ -3735,7 +3939,8 @@ const PricingGridRow = memo(function PricingGridRow({
                 )}
               />
             )}
-            {renderDescriptorCell(val)}
+            {/* BCS-FX (owner R-BCS-180 / ODD-8): a rate-only row's quantity reads as the file has it ("RO"), not 0 -- display only. */}
+            {rateOnlyQtyText(row, d, val) ?? renderDescriptorCell(val)}
             {/* SLICE 3 (owner Q-c): NO pending mark here -- a read-only rate cell cannot take a rate, so a
                 heading / preamble row in a pending_label category shows nothing; the mark lives ONLY in
                 the editable branch above (the grid's own rate-editable condition). */}
@@ -3798,7 +4003,8 @@ const PricingGridRow = memo(function PricingGridRow({
               {cell.kind === "value" ? format(cell.value) : null}
             </td>
           );
-          const editable = !!onSaveBcsRates && !!commitBcsRate && !!setDraftBcsRates;
+          const editable =
+            isBcsWritableRow(row, !!onSaveBcsRates) && !!commitBcsRate && !!setDraftBcsRates;
           return (
             <>
               {bcsKinds.map((kind, i) => {
@@ -3807,13 +4013,17 @@ const PricingGridRow = memo(function PricingGridRow({
                 const key = bcsCellKey(row.row_index, field);
                 const value = merged[field] ?? "";
                 const costed = bcsRow?.is_filled === 1;
+                // BCS-3: the supply box opens the helper on the BCS side; a combined-only sheet's single box carries it
+                const opensHelper = !!onBcsHelperClick && (kind === "supply" || (kind === "combined" && !bcsKinds.includes("supply")));
+                // BCS-3 (R-BCS-29): an Electrical row's installation cost is one figure per BoQ, on the BoQ summary
+                const onSummary = bcsInstallOnSummary && kind === "install";
                 if (!editable) {
                   return (
                     <td
                       key={field}
                       {...tdFocusProps(colIndex)}
                       data-colkey={bcsWidthKey(kind)}
-                      title={bcsReadOnlyReason ?? undefined}
+                      title={mergedRowInputLockText(row) ?? (onSummary && value === "" ? BCS_INSTALL_ON_SUMMARY : bcsReadOnlyReason) ?? undefined}
                       className={cn(
                         "px-2 py-1.5 text-right align-top tabular-nums border-l border-border",
                         cellNavClass(colIndex),
@@ -3827,7 +4037,7 @@ const PricingGridRow = memo(function PricingGridRow({
                   <td
                     key={field}
                     data-colkey={bcsWidthKey(kind)}
-                    title={costed ? "Cost entered" : undefined}
+                    title={onSummary ? BCS_INSTALL_ON_SUMMARY : costed ? "Cost entered" : undefined}
                     className={cn(
                       "relative px-1 py-1 align-top border-l border-border",
                       // The cost layer gets the SAME priced-emerald wash the rate cells use --
@@ -3838,10 +4048,26 @@ const PricingGridRow = memo(function PricingGridRow({
                     )}
                   >
                     <div className="flex items-center justify-end gap-0.5">
+                      {opensHelper && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onBcsHelperClick!(row.source_row_number);
+                          }}
+                          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-primary hover:bg-primary/10"
+                          title={BCS_HELPER_OPEN_TEXT}
+                          aria-label={BCS_HELPER_OPEN_TEXT}
+                          data-testid="bcs-helper-open"
+                        >
+                          <Sparkles className="h-4 w-4" />
+                        </button>
+                      )}
                       <Input
                         {...inputFocusProps(colIndex)}
                         type="text"
                         inputMode="decimal"
+                        placeholder={onSummary ? BCS_INSTALL_ON_SUMMARY_SHORT : undefined}
                         value={value}
                         onChange={(e) => {
                           const v = e.target.value;
@@ -3856,7 +4082,7 @@ const PricingGridRow = memo(function PricingGridRow({
                           }
                         }}
                         onBlur={() => commitBcsRate(row, kind, value)}
-                        className="h-7 w-20 text-right text-xs tabular-nums scroll-mt-9"
+                        className={`h-7 ${kind === "install" ? BCS_INSTALL_BOX_CLASS : "w-20"} text-right text-xs tabular-nums scroll-mt-9`}
                       />
                     </div>
                   </td>
@@ -3874,7 +4100,7 @@ const PricingGridRow = memo(function PricingGridRow({
                 BCS_TOTAL_COL_KEY,
                 bcsColStart + bcsKinds.length,
                 totalCell,
-                (v) => renderDescriptorCell(v),
+                (v) => indianAmount(v),
                 "BCS Total Amount — quantity x the cost entered",
               )}
               {/* % Margin needs its OWN formatter: renderDescriptorCell is the sheet's
@@ -3902,7 +4128,7 @@ const PricingGridRow = memo(function PricingGridRow({
         <RemarkCell
           remark={row.remark}
           onSave={
-            onSaveRemark
+            onSaveRemark && !isMergedRow(row)
               ? (remark) =>
                   onSaveRemark({
                     excelRow: row.source_row_number,
@@ -3945,7 +4171,7 @@ PricingGridRow.displayName = "PricingGridRow";
 // future non-stable prop silently kills the shield (see frontend/.claude/context/domain/
 // boq-pricing-editor-frontend.md).
 export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(function PricingGrid(
-  { rows, columnDescriptors, onSaveRate, onBatchWrite, onDirtyChange, onHistoryChange, override = false, formulasComplete = true, categoryGateOpen = true, onSaveRemark, onSaveColor, columnFormulas = [], onSaveFormula, rowFlags, expanded = false, reconChoices = [], categoriesByExcelRow = EMPTY_CATEGORY_MAP, hasRun = false, rowTypeFilterOptions = EMPTY_FILTER_OPTIONS, rowTypeFilter = EMPTY_FILTER_SET, onRowTypeFilterChange, categoryFilterOptions = EMPTY_FILTER_OPTIONS, categoryFilter = EMPTY_FILTER_SET, onCategoryFilterChange, categoryLabelById = EMPTY_CATEGORY_LABEL_MAP, pendingLabelByCategory = EMPTY_PENDING_LABEL_MAP, onCategoryClick, rowSuggestionsByExcelRow = EMPTY_SUGGESTIONS_MAP, matchResultRows = EMPTY_ROW_SET, onSuggestionBadgeClick, tickableRows = EMPTY_ROW_SET, selectedRows = EMPTY_ROW_SET, onToggleTick, showOnlyTicked = false, onToggleTicked, onSaveReconChoice, hiddenCols, currentHitExcelRow = null, collapsed, childrenByParent, onToggleCollapse, onRevealRow, frozen = false, virtualized = false, bcsKinds = EMPTY_BCS_KINDS, bcsRatesByExcelRow = EMPTY_BCS_RATES_MAP, bcsQtySource = null, bcsAmountSource = null, onSaveBcsRates, bcsReadOnlyReason = null, marginFrom = "", marginTo = "", marginRangeCount = null, onApplyMarginRange, marginSortDir = null, onCycleMarginSort, viewFiltersActive = false, onClearViewFilters },
+  { rows, columnDescriptors, onSaveRate, onBatchWrite, onDirtyChange, onHistoryChange, override = false, formulasComplete = true, categoryGateOpen = true, onSaveRemark, onSaveColor, columnFormulas = [], onSaveFormula, rowFlags, expanded = false, reconChoices = [], categoriesByExcelRow = EMPTY_CATEGORY_MAP, hasRun = false, rowTypeFilterOptions = EMPTY_FILTER_OPTIONS, rowTypeFilter = EMPTY_FILTER_SET, onRowTypeFilterChange, categoryFilterOptions = EMPTY_FILTER_OPTIONS, categoryFilter = EMPTY_FILTER_SET, onCategoryFilterChange, categoryLabelById = EMPTY_CATEGORY_LABEL_MAP, pendingLabelByCategory = EMPTY_PENDING_LABEL_MAP, onCategoryClick, rowSuggestionsByExcelRow = EMPTY_SUGGESTIONS_MAP, matchResultRows = EMPTY_ROW_SET, onSuggestionBadgeClick, tickableRows = EMPTY_ROW_SET, selectedRows = EMPTY_ROW_SET, onToggleTick, showOnlyTicked = false, onToggleTicked, onSaveReconChoice, hiddenCols, currentHitExcelRow = null, collapsed, childrenByParent, onToggleCollapse, onRevealRow, frozen = false, virtualized = false, bcsKinds = EMPTY_BCS_KINDS, bcsRatesByExcelRow = EMPTY_BCS_RATES_MAP, bcsQtySource = null, bcsAmountSource = null, onSaveBcsRates, bcsReadOnlyReason = null, onBcsHelperClick, bcsInstallOnSummaryRows = EMPTY_ROW_SET, marginFrom = "", marginTo = "", marginRangeCount = null, onApplyMarginRange, marginSortDir = null, onCycleMarginSort, viewFiltersActive = false, onClearViewFilters },
   ref,
 ) {
   // Cluster B: per-cell reconciliation choice map (per-SHEET; reference-stable across a keystroke
@@ -4324,6 +4550,9 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
   useLayoutEffect(() => {
     applyRateRef.current = applyRate;
   }, [applyRate]);
+  // BCS-3: "Use this value" from the BCS box -- the same steps as typing in it (draft, then the debounced commit). Defined
+  // with the typing path's own pieces, so there is no second save path for a cost.
+  const applyBcsRateRef = useRef<(excelRow: number, value: number) => void>(() => {});
   // BCS-S4: the % Margin reading the range filter tests. Same ref pattern as undo/redo/applyRate --
   // the handle delegates to the LATEST closure, so it need not rebuild when rows/descriptors/drafts
   // change, and a reading taken at any moment sees the values on screen at that moment. Assigned
@@ -4378,9 +4607,16 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     (row: PricedRow, extra?: { field: BcsRateField; value: string }): BcsRowRates => {
       const drafts = bcsDraftsForRow(row.row_index, draftBcsRatesRef.current);
       if (extra) drafts.set(extra.field, extra.value);
-      return gatherBcsRowRates(
+      const rates = gatherBcsRowRates(
         mergeBcsRowValues(bcsRatesRef.current.get(row.source_row_number), drafts),
       );
+      // BCS-FX (ruled BCSFX-30 Q12 (a)): a NUMBER committed -> the EMPTY siblings go as 0 (what the server stores for them
+      // anyway), so a typed 0 on a never-costed row saves a 0; a CLEARED box keeps its siblings as they are, so the server
+      // can tell "one box cleared, the rest 0" (the row's cost removed, BCSFX-26 Q11 (a)).
+      if (extra && extra.value.trim() !== "" && Number.isFinite(parseFloat(extra.value))) {
+        return { supply_rate: rates.supply_rate ?? 0, install_rate: rates.install_rate ?? 0, combined_rate: rates.combined_rate ?? 0 };
+      }
+      return rates;
     },
     [],
   );
@@ -4403,9 +4639,10 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
       if (rawValue === saved) return; // unchanged vs the saved value -> nothing to do
       if (bcsAttemptRef.current[key] === rawValue) return; // dedupe blur+Enter same value
       bcsAttemptRef.current[key] = rawValue;
+      // BCS-FX (R-BCS-175): a row with no saved cost was "not entered" (null), so undo puts it back as cleared, never as 0
       const oldNum = (() => {
         const n = parseFloat(saved);
-        return Number.isFinite(n) ? n : 0;
+        return Number.isFinite(n) ? n : null;
       })();
       const rates = gatherBcsForRowRef.current(row, { field, value: rawValue });
       void onSaveBcsRates({
@@ -4461,6 +4698,18 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     },
     [onSaveBcsRates],
   );
+
+  useLayoutEffect(() => {
+    applyBcsRateRef.current = (excelRow: number, value: number) => {
+      if (!onSaveBcsRates) return;
+      const kind: BcsRateKind | null = bcsKinds.includes("supply") ? "supply" : bcsKinds.includes("combined") ? "combined" : null;
+      const row = rowsRef.current.find((r) => r.source_row_number === excelRow);
+      if (!kind || !row) return;
+      const key = bcsCellKey(row.row_index, BCS_RATE_FIELD[kind]);
+      setDraftBcsRates((prev) => ({ ...prev, [key]: String(value) }));
+      scheduleBcsAutoSave(row, kind);
+    };
+  }, [onSaveBcsRates, bcsKinds, scheduleBcsAutoSave]);
 
   // Keep the latest-state closures fresh for the BCS debounce / flush (refs avoid stale
   // captures), mirroring the rate path's effect above.
@@ -4669,12 +4918,12 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     const d = descriptorAt(c);
     return d && isRateDescriptor(d) ? "rate" : "other";
   };
-  // Is the cost box at colIndex c writable? DELIBERATELY NOT rateWritableAt: save_row_bcs_rates
+  // Is the cost box at (row, c) writable? DELIBERATELY NOT rateWritableAt: save_row_bcs_rates
   // skips the formula, priceability and category gates on purpose (bcs.py:41-59), so cost entry
-  // is available on rows -- a qty-less Preamble included -- where a rate is not. The whole gate
-  // is the presence of the save callback, which the page withholds per bcsCostEntryReason.
-  const bcsWritableAt = (c: number): boolean =>
-    !!onSaveBcsRates && isBcsInputColumn(bcsAt(c));
+  // is available on rows -- a qty-less Preamble included -- where a rate is not. The row gate is
+  // isBcsWritableRow: the save callback (withheld per bcsCostEntryReason) and not a merged row.
+  const bcsWritableAt = (row: PricedRow, c: number): boolean =>
+    isBcsWritableRow(row, !!onSaveBcsRates) && isBcsInputColumn(bcsAt(c));
   // One row's merged cost values (draft-or-stored) -- the SAME merge the cells render from.
   const bcsMergedFor = (row: PricedRow): Record<BcsRateField, string | null> =>
     mergeBcsRowValues(
@@ -4693,10 +4942,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     );
   };
   // Read one cell's copyable value (the optimistic draft when present, else the saved value). Returns
-  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range).
+  // a SKIP hole (null) for a non-copyable cell (anchor / amount / qty / out-of-range, any cell of a
+  // merged row).
   const readCellForCopy = (rArr: number, c: number): ClipCell => {
     const row = rows[rArr];
-    if (!row) return null;
+    if (!row || !canCopyFrom(row)) return null;
     if (c === remarksColIndex) return { kind: "remark", value: row.remark ?? "" };
     const b = bcsAt(c);
     if (b) {
@@ -4767,11 +5017,13 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     crossKind: number,
     nonPriceable: number,
     notCostable = 0,
+    onMergedRows = 0,
   ): string => {
     const head = `Wrote ${written} cell${written === 1 ? "" : "s"}`;
     const bits: string[] = [];
     if (nonPriceable) bits.push(`${nonPriceable} not priceable`);
     if (notCostable) bits.push(`${notCostable} not costable`);
+    if (onMergedRows) bits.push(`${onMergedRows} on merged rows`);
     if (crossKind) bits.push(`${crossKind} wrong type`);
     return bits.length ? `${head}; skipped ${bits.join(", ")}.` : `${head}.`;
   };
@@ -4897,11 +5149,12 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
   const buildBcsBatch = (intents: BcsIntent[]) => {
     const drafts: Record<string, string> = {};
     const perRow = new Map<number, BcsDelta[]>();
-    const folded: { excelRow: number; field: BcsRateField; value: number; description?: string }[] =
+    const folded: { excelRow: number; field: BcsRateField; value: number | null; description?: string }[] =
       [];
     for (const it of intents) {
       const n = parseFloat(it.raw);
-      const value = Number.isFinite(n) ? n : 0;
+      // BCS-FX (R-BCS-175): a cut or a pasted blank CLEARS the box -- "not entered" (null), never a 0
+      const value = Number.isFinite(n) ? n : null;
       const savedStr = bcsRatesByExcelRow.get(it.row.source_row_number)?.[it.field];
       folded.push({
         excelRow: it.row.source_row_number,
@@ -4915,7 +5168,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         excelRow: it.row.source_row_number,
         field: it.field,
         draftKey: bcsCellKey(it.row.row_index, it.field),
-        oldValue: typeof savedStr === "number" ? savedStr : 0,
+        oldValue: typeof savedStr === "number" ? savedStr : null,
         newValue: value,
         description: it.row.description ?? undefined,
       });
@@ -4981,12 +5234,21 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     for (let i = 0; i < block.rows; i++) {
       for (let j = 0; j < block.cols; j++) {
         const cell = block.cells[i][j];
-        if (!cell) continue;
         const r = rect.top + i;
         const c = rect.left + j;
         const row = rows[r];
+        if (!cell) {
+          // A merged row's input cells read as holes (canCopyFrom), but a cut there is a refused
+          // write, so it is counted as skipped, not passed over like an amount cell.
+          if (row && isMergedRow(row) && cellKindAt(c) !== "other") skips.push({ r, c });
+          continue;
+        }
         if (!row) continue;
         if (cell.kind === "remark") {
+          if (isMergedRow(row)) {
+            skips.push({ r, c });
+            continue;
+          }
           writes.push({
             kind: "remark",
             args: { excelRow: row.source_row_number, remark: "", description: row.description ?? undefined },
@@ -4995,7 +5257,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         } else if (cell.kind === "bcs") {
           // A cut cost box clears to 0 -- collected, then folded into ONE write per row below.
           const b = bcsAt(c);
-          if (isBcsInputColumn(b) && bcsWritableAt(c)) {
+          if (isBcsInputColumn(b) && bcsWritableAt(row, c)) {
             bcsIntents.push({ row, field: BCS_RATE_FIELD[b], raw: "" });
           } else {
             skips.push({ r, c });
@@ -5055,6 +5317,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     let crossKind = 0;
     let nonPriceable = 0;
     let notCostable = 0;
+    let onMergedRows = 0;
     let cellsWritten = 0;
     for (let i = 0; i < block.rows; i++) {
       for (let j = 0; j < block.cols; j++) {
@@ -5068,7 +5331,8 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           clip.kind,
           cellKindAt(c),
           (clip.kind === "rate" && rateWritableAt(row, c)) ||
-            (clip.kind === "bcs" && bcsWritableAt(c)),
+            (clip.kind === "bcs" && bcsWritableAt(row, c)),
+          isMergedRow(row),
         );
         if (verdict === "WRITE") {
           if (clip.kind === "remark") {
@@ -5105,6 +5369,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           skips.push({ r, c });
           if (verdict === "SKIP_CROSS_KIND") crossKind++;
           else if (verdict === "SKIP_NOT_COSTABLE") notCostable++;
+          else if (verdict === "SKIP_MERGED_ROW") onMergedRows++;
           else nonPriceable++;
         }
       }
@@ -5114,7 +5379,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     void runBatch(writes, drafts, bcsDrafts)?.then((o) =>
       recordLandedBatch(deltas, o.written, bcsGroups),
     );
-    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable));
+    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable, onMergedRows));
   };
 
   const doFillDown = () => {
@@ -5134,6 +5399,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     let crossKind = 0;
     let nonPriceable = 0;
     let notCostable = 0;
+    let onMergedRows = 0;
     let cellsWritten = 0;
     for (let c = rect.left; c <= rect.right; c++) {
       const top = readCellForCopy(rect.top, c);
@@ -5145,7 +5411,8 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           top.kind,
           cellKindAt(c),
           (top.kind === "rate" && rateWritableAt(row, c)) ||
-            (top.kind === "bcs" && bcsWritableAt(c)),
+            (top.kind === "bcs" && bcsWritableAt(row, c)),
+          isMergedRow(row),
         );
         if (verdict === "WRITE") {
           if (top.kind === "remark") {
@@ -5182,6 +5449,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           skips.push({ r, c });
           if (verdict === "SKIP_CROSS_KIND") crossKind++;
           else if (verdict === "SKIP_NOT_COSTABLE") notCostable++;
+          else if (verdict === "SKIP_MERGED_ROW") onMergedRows++;
           else nonPriceable++;
         }
       }
@@ -5191,7 +5459,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     void runBatch(writes, drafts, bcsDrafts)?.then((o) =>
       recordLandedBatch(deltas, o.written, bcsGroups),
     );
-    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable));
+    showClipboardMsg(pasteSummary(cellsWritten, crossKind, nonPriceable, notCostable, onMergedRows));
   };
 
   // ── Slice B: undo / redo -- replay rate gestures through the EXISTING save path ────
@@ -5218,11 +5486,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
   // the belt-and-suspenders guard). Skipped deltas are simply not written.
   // BCS-S3a: is this cost delta's target still writable NOW? The box's kind must still be live
   // on this sheet (a re-commit can change the sheet's rate columns under a session's history)
-  // and the row must still be rendered. NO priceability / formula / category test -- the same
-  // deliberate asymmetry the capture path has.
+  // and the row must still be rendered and not merged (#1781). NO priceability / formula / category
+  // test -- the same deliberate asymmetry the capture path has.
   const isBcsDeltaWritable = (d: BcsDelta): boolean => {
-    if (!onSaveBcsRates) return false;
-    if (!rows.some((r) => r.source_row_number === d.excelRow)) return false;
+    const row = rows.find((r) => r.source_row_number === d.excelRow);
+    if (!row || !isBcsWritableRow(row, !!onSaveBcsRates)) return false;
     return bcsKinds.some((k) => BCS_RATE_FIELD[k] === d.field);
   };
 
@@ -5255,7 +5523,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
           },
         );
         writes.push(...folded);
-        for (const d of liveBcs) bcsDrafts[d.draftKey] = String(d.newValue);
+        for (const d of liveBcs) bcsDrafts[d.draftKey] = d.newValue === null ? "" : String(d.newValue);
       }
       void runBatch(writes, drafts, bcsDrafts);
     } finally {
@@ -5328,7 +5596,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
         const row = rows[rect.top + i];
         if (!row) continue;
         const c = rect.left + j;
-        if (cell.kind === "remark" || rateWritableAt(row, c) || bcsWritableAt(c)) writable = true;
+        if ((cell.kind === "remark" && !isMergedRow(row)) || rateWritableAt(row, c) || bcsWritableAt(row, c)) writable = true;
       }
     }
     return {
@@ -5387,7 +5655,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     const b = bcsAt(cell.colIndex);
     if (!isBcsInputColumn(b)) return;
     const row = rows[cell.rowIndex];
-    if (!row) return;
+    if (!row || isMergedRow(row)) return;
     const field = BCS_RATE_FIELD[b];
     const draft = draftBcsRates[bcsCellKey(row.row_index, field)];
     if (draft === undefined) return; // nothing typed -> nothing to commit
@@ -5445,7 +5713,11 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
     // but only when editable (onSaveRemark present). A read-only remarks cell has nothing
     // to open, so Enter falls through to the generic Enter->down below (matching every other
     // read-only cell). preventDefault stops the cell's native button/Enter side effects.
-    if (activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark) {
+    const activeRow = rows[activeCell.rowIndex];
+    if (
+      activeCell.colIndex === remarksColIndex && e.key === "Enter" && onSaveRemark &&
+      activeRow && !isMergedRow(activeRow)
+    ) {
       e.preventDefault();
       // V2: open by the row's DURABLE excel row (the active cell is a mounted array index -> resolve).
       setOpenRemarkExcelRow(rows[activeCell.rowIndex]?.source_row_number ?? null);
@@ -5472,7 +5744,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
       const r = rows[activeCell.rowIndex];
       const cat = r ? categoriesByExcelRow.get(r.source_row_number) : undefined;
       const el = cellRefs.current.get(navKey(activeCell.rowIndex, effectiveAnchorCount));
-      if (r && (isRowEditable(cat) || (isPriceableType(r.node_type) && hasRun)) && el) {
+      if (r && isCategoryPickable(r, cat, hasRun) && el) {
         e.preventDefault();
         onCategoryClick(r.source_row_number, el as HTMLElement);
         return;
@@ -5584,6 +5856,7 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
       // U1 rate-helper: delegate to the latest applyRate via a ref (like undo/redo) so the handle
       // need not rebuild when rows/descriptors change.
       applyRate: (excelRow, col, value) => applyRateRef.current(excelRow, col, value),
+      applyBcsRate: (excelRow, value) => applyBcsRateRef.current(excelRow, value),
       // BCS-S4: every row's % Margin, taken at the moment it is asked for (BCS-S13: on an explicit
       // filter Apply). Delegates via a ref for the same reason undo/redo/applyRate do.
       computeMargins: (rowsToMeasure) => computeMarginsRef.current(rowsToMeasure),
@@ -6670,6 +6943,8 @@ export const PricingGrid = memo(forwardRef<PricingGridHandle, PricingGridProps>(
       bcsAmountSource={bcsAmountSource}
       onSaveBcsRates={onSaveBcsRates}
       bcsReadOnlyReason={bcsReadOnlyReason}
+      onBcsHelperClick={onBcsHelperClick}
+      bcsInstallOnSummary={bcsInstallOnSummaryRows.has(row.source_row_number)}
       commitBcsRate={commitBcsRate}
       scheduleBcsAutoSave={scheduleBcsAutoSave}
       setDraftBcsRates={setDraftBcsRates}

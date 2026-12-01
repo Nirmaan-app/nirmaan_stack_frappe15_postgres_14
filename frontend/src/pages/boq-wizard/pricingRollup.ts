@@ -45,10 +45,18 @@ import {
   findPairedRateDescriptor,
   isAmountDescriptor,
   lookupOperandValue,
+  rowLeftOutOfMargin,
+  rowHasNoBoqAmount,
+  isPriceableType,
+  evaluateAmountCell,
+  shownAmountValue,
+  isCellPriced,
+  isRateDescriptor,
 } from "./PricingGrid";
 import { evaluateAmountColumn, pickFormula } from "./amountFormula";
 import { computeDepths, resolveDescriptorValue } from "./reviewRender";
-import { isRowIncomplete } from "./priceability";
+import { hasAnyQty, isPriceableLine, isRowIncomplete } from "./priceability";
+import { isMergedRow } from "./mergedRows";
 // BCS-S5: the cost axis of the SAME tree. The arithmetic lives in bcsColumns (unchanged); the
 // section rolling + the recomputed ratio live in the pure bcsRollup leaf.
 import { rollBcsSections, type BcsRollupResult } from "./bcsRollup";
@@ -60,6 +68,7 @@ import {
   pickMarginCostFormula,
   marginCostCell,
   boqTotalAmount,
+  bcsAmountColumns,
   mergeBcsRowValues,
   type BcsRateKind,
 } from "./bcsColumns";
@@ -68,6 +77,8 @@ import {
   buildReconChoiceMap,
   reconChoiceKey,
   resolveDivergence,
+  SUSPECT_INSTALL_TO_SUPPLY_RATIO,
+  isRateOnlyQtyText,
 } from "./reconcile";
 import { ROLE_LABELS } from "./boqTypes";
 import type {
@@ -215,6 +226,8 @@ function rowOwnAmount(
   columnFormulas: ColumnFormula[],
   choiceMap: Map<string, ReconChoice>,
 ): number | null {
+  // A MERGED row (spec #1773) has no amount of its own: its figures belong to its merge's top row.
+  if (isMergedRow(row)) return null;
   // FORMULA-WINS (only when one applies) -- reuses F2's precedence + evaluator.
   const concreteCol: AmountFormulaRef = {
     value_field: amountD.value_field,
@@ -421,6 +434,11 @@ export function rollupByParent(
   if (bcsInput) {
     const bcsRowByIdx = new Map<number, number | null>();
     for (const r of rows) {
+      // A merged row's stored cost is a dormant value (#1773 review): the cost side skips it.
+      if (isMergedRow(r)) {
+        bcsRowByIdx.set(r.row_index, null);
+        continue;
+      }
       const qty = bcsRowQuantity(
         bcsInput.qtySource,
         (e) => resolveDescriptorValue(r, e),
@@ -455,40 +473,180 @@ export function rollupByParent(
         qty,
         resolveSheetColumn,
       );
-      bcsRowByIdx.set(r.row_index, costCell.kind === "value" ? costCell.value : null);
+      // BCS-6a P2f: a row with NO rate anywhere (none in the app, none in the uploaded file) AND no
+      // amount on screen is LEFT OUT of the margin -- its BCS cost as well as its amount (owner R-BCS-158 1,
+      // "1 agree"; POINT 4: a no-rate row WITH an amount, a file lump sum, counts at that amount).
+      bcsRowByIdx.set(
+        r.row_index,
+        costCell.kind === "value" && !rowLeftOutOfMargin(r, columnDescriptors, columnFormulas) ? costCell.value : null,
+      );
     }
-    // BCS-S10: when the sheet declares a BOQ Total formula the section denominator must be the
-    // rolled PER-ROW figure, not the per-column sum -- see rollBcsSections' `ownTendered`. No
-    // formula -> undefined -> the column path, byte-identical to pre-S10.
+    // BCS-S10 / BCS-6a: the section denominator is ALWAYS the rolled PER-ROW figure (see
+    // rollBcsSections' `ownTendered`), with or without a BOQ Total formula -- the SAME `boqTotalAmount`
+    // the grid's % Margin column divides by, so the panel and the column cannot disagree:
+    //   * D2: with no BOQ Total formula and no confirmed amount source, `boqTotalAmount` falls back to
+    //     the sheet's own amount columns (`bcsAmountColumns`, the S12e rule the grid and the BoQ
+    //     summary already used). Until BCS-6a the panel read the CONFIRMED columns only and showed no
+    //     amount and a blank % Margin on 33 dev2 sheets (BCS-S6 D2).
+    //   * D1: a formula ref reaches the resolver as the sheet's real column, so the choice is found.
+    //   * D3: a one-sided row counts its one side (`columnDescriptors` + `columnFormulas` passed).
+    //   * P2f: a row with no rate anywhere and no amount is out (null), exactly as its cost above.
+    // BCS-6a: each amount column is read EXACTLY as the grid's % Margin column reads it -- the amount ON
+    // SCREEN (`evaluateAmountCell` + `shownAmountValue`, saved-only: no drafts), owner R1 "the actual rates
+    // ... which the user has selcted". `rowOwnAmount` (the panel's own amount columns) is not used here: its
+    // no-formula path recomputes qty x rate and never shows a committed figure, so a lump sum written in
+    // the file (POINT 4) would have been dropped from the panel's margin while the grid counted it.
+    const shownAmount = (r: PricedRow) => (entry: ColumnDescriptor): number | null => {
+      const cell = evaluateAmountCell(entry, r, columnDescriptors, columnFormulas, {});
+      const raw = resolveDescriptorValue(r, entry);
+      return shownAmountValue(cell, typeof raw === "number" ? raw : null, choiceMap.get(reconChoiceKey(r.source_row_number, entry.col)));
+    };
     const boqFormula = pickBoqTotalFormula(columnFormulas);
     const boqByIdx = new Map<number, number | null>();
-    if (boqFormula) {
-      for (const r of rows) {
-        boqByIdx.set(
-          r.row_index,
-          // The SAME saved-only resolver every other rollup figure uses (formula precedence +
-          // reconciliation choice), so the section denominator and the panel's amount columns
-          // still come from one decision.
-          boqTotalAmount(
-            boqFormula,
-            bcsInput.amountSource,
-            (entry) =>
-              rowOwnAmount(r, entry as ColumnDescriptor, columnDescriptors, columnFormulas, choiceMap),
-            columnDescriptors,
-          ),
-        );
-      }
+    for (const r of rows) {
+      boqByIdx.set(
+        r.row_index,
+        // BCS-6a / #1773: a non-priceable row, a merged row or a row left out adds nothing -- the grid's rule (`rowHasNoBoqAmount`).
+        rowHasNoBoqAmount(r, columnDescriptors, columnFormulas)
+          ? null
+          : boqTotalAmount(
+              boqFormula,
+              bcsInput.amountSource,
+              (entry) => shownAmount(r)(entry as ColumnDescriptor),
+              columnDescriptors,
+              columnFormulas,
+            ),
+      );
     }
     bcs = rollBcsSections(
       roots,
       (idx) => bcsRowByIdx.get(idx) ?? null,
-      (bcsInput.amountSource?.columns ?? []).map((c) => c.col),
+      bcsAmountColumns(bcsInput.amountSource, columnDescriptors).map((c) => c.col),
       grandTotals,
-      boqFormula ? (idx) => boqByIdx.get(idx) ?? null : null,
+      (idx) => boqByIdx.get(idx) ?? null,
     );
   }
 
   return { columns, roots, grandTotals, integrityErrors, bcs };
+}
+
+// ── BCS-6a P2g: the note's three exception lists ─────────────────────────────────────────────────
+/**
+ * "How the BoQ amount was taken on this sheet" (owner R-BCS-156 / 158 / 159, R3 / R5 / R6; mockup board 2): every row's
+ * BoQ amount is quantity x the rate chosen, as shown in the Amount column, except the rows listed here, by Excel row number
+ * (ascending, each once). Saved-only, as every other Summary figure.
+ *   keptDocument -- an amount cell whose document and calculated amounts differ and where the user CHOSE "keep the
+ *                   document's amount" (`resolveDivergence` -> keep_document). Since BCS-6a that happens only by choice.
+ *   fileRate     -- a priceable line (priceability's owner-locked rule) at least one of whose rates comes from the uploaded
+ *                   file, not from the app (a rate that `lookupOperandValue` reads, without the "priced in the app" marker).
+ *                   Owner Q-NOTE-2 = (a), 2026-11-27 01:43: "ANY rate it uses comes from the uploaded file".
+ *   leftOut      -- no rate in the app or in the file AND no amount on screen (`rowLeftOutOfMargin`, P2f + POINT 4), on a
+ *                   priceable line or on a row that carries a BCS cost (`costRows`) -- its amount and its cost are left out.
+ *   suspect      -- BCS-6a K2c, the 4th point (owner ANSWER 12, 2026-11-27 10:25 / 10:43): "The rates/amounts on these rows
+ *                   appear incorrect." A Preamble / Line Item row whose effective rates (as the grid reads them) show
+ *                   `rateWithoutQuantity` OR `installAboveSupply` -- NEVER a comparison with the uploaded file's amount (owner:
+ *                   "no relation to the uploaded numbers"). It drops out once the user has picked a value on one of its amount
+ *                   cells ("Use formula" or "Keep document"), or has typed a rate that clears the condition.
+ */
+export interface AmountExceptions {
+  keptDocument: number[];
+  fileRate: number[];
+  leftOut: number[];
+  suspect: number[];
+}
+
+/** The row's effective rate for one rate column, as the grid reads it (saved price incl. a deliberate 0, else a non-zero file rate). */
+function effectiveRate(row: PricedRow, d: ColumnDescriptor, descriptors: ColumnDescriptor[]): number | undefined {
+  return lookupOperandValue(row, { value_field: d.value_field, value_key: d.value_key, rate_subkey: d.rate_subkey }, descriptors, {});
+}
+
+/** K2c rule (1), owner "1 ok": a rate is present (supply, install or combined > 0) but the quantity is missing or 0 everywhere.
+ *  K2e (owner ANSWER 16 / 18): a RATE-ONLY item is never listed - (a) the parser marked it (`is_rate_only`), or (b) the file's
+ *  quantity cell reads a rate-only text (`isRateOnlyQtyText`, the list `RATE_ONLY_QTY_TEXTS`). Still listed: a number in the
+ *  file's quantity cell the row reads as 0, and a blank / 0 quantity with no rate-only mark. */
+export function rateWithoutQuantity(row: PricedRow, descriptors: ColumnDescriptor[]): boolean {
+  if (hasAnyQty(row)) return false;
+  if (row.is_rate_only === 1 || isRateOnlyQtyText(row.qty_cell_text)) return false;
+  return descriptors.filter(isRateDescriptor).some((d) => (effectiveRate(row, d, descriptors) ?? 0) > 0);
+}
+
+/** K2c rule (2): the install rate is more than `SUSPECT_INSTALL_TO_SUPPLY_RATIO` times the supply rate (both > 0), per scalar pair or per
+ *  area. No lower limit (owner: "some installation rates may be below 10% of the supply rate"). */
+export function installAboveSupply(row: PricedRow, descriptors: ColumnDescriptor[]): boolean {
+  const rates = descriptors.filter(isRateDescriptor);
+  const pairs: Array<[ColumnDescriptor | undefined, ColumnDescriptor | undefined]> = [
+    [rates.find((d) => d.value_field === "rate_supply"), rates.find((d) => d.value_field === "rate_install")],
+  ];
+  for (const area of new Set(rates.filter((d) => d.value_field === "rate_by_area").map((d) => d.value_key))) {
+    const inArea = rates.filter((d) => d.value_field === "rate_by_area" && d.value_key === area);
+    pairs.push([inArea.find((d) => d.rate_subkey === "supply_rate"), inArea.find((d) => d.rate_subkey === "install_rate")]);
+  }
+  return pairs.some(([s, i]) => {
+    if (!s || !i) return false;
+    const sv = effectiveRate(row, s, descriptors) ?? 0;
+    const iv = effectiveRate(row, i, descriptors) ?? 0;
+    return sv > 0 && iv > 0 && iv > SUSPECT_INSTALL_TO_SUPPLY_RATIO * sv;
+  });
+}
+
+export function amountExceptions(
+  rows: PricedRow[],
+  columnDescriptors: ColumnDescriptor[],
+  columnFormulas: ColumnFormula[] = [],
+  reconChoices: ReconciliationChoiceRef[] = [],
+  costRows?: ReadonlySet<number>,
+): AmountExceptions {
+  const choiceMap = buildReconChoiceMap(reconChoices);
+  const amountDescs = columnDescriptors.filter(isAmountDescriptor);
+  const rateDescs = columnDescriptors.filter(isRateDescriptor);
+  const kept = new Set<number>();
+  const file = new Set<number>();
+  const out = new Set<number>();
+  const suspect = new Set<number>();
+  for (const r of rows) {
+    const er = r.source_row_number;
+    if (typeof er !== "number") continue;
+    // #1773: a merged row is in no point: its rates, cost and choices are dormant, and it never counts in the margin.
+    if (isMergedRow(r)) continue;
+    const priceable = isPriceableLine(r, columnDescriptors);
+    // K2c: the 4th point - a Preamble / Line Item row whose rates look wrong, until the user picks a value on one of its cells.
+    const picked = amountDescs.some((d) => choiceMap.has(reconChoiceKey(er, d.col)));
+    if (isPriceableType(r.node_type) && !picked
+      && (rateWithoutQuantity(r, columnDescriptors) || installAboveSupply(r, columnDescriptors))) suspect.add(er);
+    if (rowLeftOutOfMargin(r, columnDescriptors, columnFormulas)) {
+      if (priceable || costRows?.has(er)) out.add(er);
+      continue;
+    }
+    for (const d of amountDescs) {
+      const cell = evaluateAmountCell(d, r, columnDescriptors, columnFormulas, {});
+      if (cell.kind !== "value") continue;
+      const raw = resolveDescriptorValue(r, d);
+      const rec = resolveDivergence(typeof raw === "number" ? raw : null, cell.value, choiceMap.get(reconChoiceKey(er, d.col)));
+      if (rec.diverges && rec.resolved === "keep_document") kept.add(er);
+    }
+    if (
+      priceable &&
+      rateDescs.some(
+        (d) =>
+          !isCellPriced(r, d) &&
+          lookupOperandValue(r, { value_field: d.value_field, value_key: d.value_key, rate_subkey: d.rate_subkey }, columnDescriptors, {}) !== undefined,
+      )
+    )
+      file.add(er);
+  }
+  const sorted = (x: Set<number>) => [...x].sort((a, b) => a - b);
+  return { keptDocument: sorted(kept), fileRate: sorted(file), leftOut: sorted(out), suspect: sorted(suspect) };
+}
+
+/** Consecutive row numbers joined into ranges: [4,5,6,9] -> [[4,6],[9,9]]. Pure (the note's long-list form). */
+export function rowRanges(rowsAsc: readonly number[]): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const n of rowsAsc) {
+    const last = out[out.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else out.push([n, n]);
+  }
+  return out;
 }
 
 // ── Summary-panel default-view helpers (display support; rollupByParent UNCHANGED) ──
