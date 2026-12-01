@@ -25,6 +25,7 @@ GATES (the shape of `save_row_bcs_rates`, every gate before any write so a refus
      here, so this is NOT the cost gate.
   2. the committed cell exists      (pricing._resolve_committed_cell -- the same refusal save_row_bcs_rates gives)
   3. the sheet is not locked        (pricing._guard_sheet_not_locked -- the same refusal)
+  3b. the row is not a merged row    (pricing._guard_not_merged_row, spec #1773: a save and a clear are both refused)
   4. the single-editor pricing lock (pricing_lock.acquire_or_refresh -- the same BOQ_PRICING_LOCKED refusal)
 The BCS readiness gate is NOT run: an edit is not a cost.
 
@@ -51,6 +52,7 @@ from nirmaan_stack.api.boq.wizard.create_from_template import _WIZARD_ROLE_PROFI
 from nirmaan_stack.api.boq.wizard.pricing import (
     _coerce_int,
     _current_sheet_name,
+    _guard_not_merged_row,
     _guard_sheet_not_locked,
     _resolve_committed_cell,
 )
@@ -113,10 +115,11 @@ def _parse_edits(value) -> dict:
 
 
 def _guard_row_writable(boq_name, sheet_name, excel_row, committed_version) -> None:
-    """Gates 2 - 4 in save_row_bcs_rates' order, then a row lock so two saves of one sheet cannot both supersede the same
+    """Gates 2 - 4 (with 3b) in save_row_bcs_rates' order, then a row lock so two saves of one sheet cannot both supersede the same
     record. Every refusal comes before any write."""
-    _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
+    node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    _guard_not_merged_row(node["name"], "Use the helper")
     acquire_or_refresh(boq_name, sheet_name, committed_version, frappe.session.user, now_datetime())
     sheet_row = _current_sheet_name(boq_name, sheet_name, committed_version)
     if sheet_row:
