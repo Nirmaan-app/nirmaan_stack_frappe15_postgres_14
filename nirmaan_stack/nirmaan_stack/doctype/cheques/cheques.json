@@ -71,7 +71,7 @@
    "fieldtype": "Date",
    "in_list_view": 1,
    "label": "Cheque/Payment Date",
-   "reqd": 1
+   "mandatory_depends_on": "eval:doc.cheque_type!='Security Deposit'"
   },
   {
    "fieldname": "amount",
@@ -216,7 +216,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-31 18:00:00.000000",
+ "modified": "2026-11-30 10:46:46.150074",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Cheques",

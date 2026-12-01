@@ -20,7 +20,7 @@ export interface ChequesDocType {
 	/** Cheque No : Data */
 	cheque_no: string
 	/** Cheque/Payment Date : Date */
-	cheque_date: string
+	cheque_date?: string | null
 	/** Cheque Amount : Currency */
 	amount: number
 	/** Vendor : Link - Vendors */

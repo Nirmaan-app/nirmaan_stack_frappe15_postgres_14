@@ -86,7 +86,7 @@ export interface Cheques {
     /** The first six-digit group of the magnetic strip; leading zeros kept. */
     cheque_no: string;
     /** The Cheque/Payment Date (`CHEQUE_PAYMENT_DATE_LABEL`): the paper date, then the day the bank paid it. */
-    cheque_date: string;
+    cheque_date: string | null;
     amount: number;
     /** Exactly one of vendor or payee_name is set. */
     vendor?: string | null;

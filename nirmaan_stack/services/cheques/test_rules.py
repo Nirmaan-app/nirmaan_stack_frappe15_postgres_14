@@ -460,3 +460,28 @@ class TestCreditChequeDate(unittest.TestCase):
 
     def test_a_credit_term_with_no_due_date_is_refused(self):
         self.assertEqual(self._request(is_cheque=True, due_date=None), "Credit payment term must have a due date set.")
+
+
+class TestChequePaymentDate(unittest.TestCase):
+    """A Security Deposit cheque may have no Cheque/Payment Date (owner 2026-11-30): it is never cashed and is
+    often handed over undated. A Payment cheque still needs one: the bank import clears it by that date."""
+
+    HEADER = rules.ChequeHeader(bank=rules.ICICI_BANK, bank_name=None, cheque_no="000760", cheque_date=None,
+                                amount=200000.0, vendor="V", payee_name=None, description=None, attachment="sd.jpg")
+
+    def test_a_deposit_with_no_date_saves(self):
+        self.assertIsNone(rules.header_problem(
+            self.HEADER, line_count=0, photo_required=True, cheque_type=rules.CHEQUE_TYPE_SECURITY_DEPOSIT))
+
+    def test_a_payment_cheque_with_no_date_is_refused(self):
+        self.assertEqual(
+            rules.header_problem(self.HEADER, line_count=1, photo_required=True, cheque_type=rules.CHEQUE_TYPE_PAYMENT),
+            "Enter the Cheque/Payment Date.",
+        )
+
+    def test_the_doctype_leaves_the_date_to_this_rule(self):
+        # Frappe v15 checks `mandatory_depends_on` only on the Desk form, so `reqd` must stay off for a deposit
+        # to save; the condition names the type this rule exempts.
+        field = _field("cheques", "cheque_date")
+        self.assertFalse(field.get("reqd"))
+        self.assertEqual(field.get("mandatory_depends_on"), f"eval:doc.cheque_type!='{rules.CHEQUE_TYPE_SECURITY_DEPOSIT}'")
