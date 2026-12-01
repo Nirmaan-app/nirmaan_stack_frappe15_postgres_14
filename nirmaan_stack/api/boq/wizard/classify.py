@@ -528,6 +528,17 @@ def set_row_category(boq=None, sheet_name=None, excel_row=None, human_category_i
     # persist.set_human_verdict carries a defence-in-depth copy of this same guard.
     _guard_classification_not_frozen(boq, sheet_name, cv)
 
+    # The row must exist in the committed tier, and a merged row takes no category: its merge's top
+    # row carries the item (spec #1773). Reject-mutates-nothing.
+    node = pricing._resolve_committed_cell(boq, sheet_name, excel_row, cv)
+    top = persist.node_merged_into_row(node["name"])
+    if top:
+        frappe.throw(
+            f"This row is merged with row {top} in the client's file. "
+            f"Give its category on row {top}.",
+            title="Merged row",
+        )
+
     # Validate against the frozen category set (allow "" -> clear back to the machine verdict).
     val = (human_category_id or "").strip()
     if val:

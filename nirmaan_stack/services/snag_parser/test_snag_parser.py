@@ -3,12 +3,8 @@
 Plain `unittest.TestCase`, NOT `FrappeTestCase`: this package has no frappe
 dependency, so the suite runs with no bench context, no site and no database.
 
-    # in-container / anywhere frappe's deps import cleanly:
+    # from the app root, with any Python that has openpyxl:
     python3 -m unittest nirmaan_stack.services.snag_parser.test_snag_parser -v
-
-    # on a host where `nirmaan_stack/__init__.py` cannot import firebase_admin,
-    # run it from the services directory instead (same code, shorter path):
-    cd nirmaan_stack/services && python3 -m unittest snag_parser.test_snag_parser -v
 
 The fixture is a copy of the real consultant file `Food Box MEP Snags list.xlsx`
 (plan §2). Every number below is MEASURED from it, not assumed.

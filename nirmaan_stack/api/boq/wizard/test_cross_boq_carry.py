@@ -381,7 +381,7 @@ class TestCrossBoqRateCarry(FrappeTestCase):
         sheet, _ = self._plan_by_dest()
         self.assertEqual(sheet["counts"], {
             "clean": 2, "conflict": 1, "removed": 3,
-            "no_rate_column": 1, "non_priceable": 1,
+            "no_rate_column": 1, "merged_row": 0, "non_priceable": 1,
         })
         self.assertTrue(sheet["formulas_complete"])
         self.assertEqual(sheet["source_sheet_name"], self.SRC)
@@ -940,7 +940,7 @@ class TestApplySheetCarrySynchronous(FrappeTestCase):
         # ONE outcome shape across every layer, so the client reads a uniform result.
         self.assertEqual(
             set(sheet["layers"]["categories"]),
-            {"carried", "replaced", "kept", "unmatched", "ineligible", "dropped"},
+            {"carried", "replaced", "kept", "unmatched", "merged_row", "ineligible", "dropped"},
         )
         self.assertEqual(sheet["counts"]["clean"], 1)      # row 10
         self.assertEqual(sheet["counts"]["conflict"], 1)   # row 11, dest already priced

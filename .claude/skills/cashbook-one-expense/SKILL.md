@@ -44,7 +44,7 @@ Rerun both checks when a change touches any of these (the coverage record):
 | `nirmaan_stack/services/outflow_import/candidates.py` | `prior_import_sightings` (which stored lines count as already imported: every status) |
 | `nirmaan_stack/api/outflow_import/card_create.py` | `_create_one` -- the locking prior art the spec copies |
 | `nirmaan_stack/nirmaan_stack/doctype/outflow_row_match/outflow_row_match.py` | `ensure_one_import_created_expense_per_transfer` (rule 3's index); `ensure_settled_target_unique` never fires for a Cashbook create |
-| `nirmaan_stack/services/outflow_import/import_created_expense.py` | `IMPORT_CREATED_EXPENSE_INDEX`, `IMPORT_CREATED_EXPENSE_PREDICATE`, `is_import_created_expense_refusal`, `import_created_expense_holding` |
+| `nirmaan_stack/services/outflow_import/import_created_expense.py` | `IMPORT_CREATED_EXPENSE_INDEX`, `IMPORT_CREATED_EXPENSE_PREDICATE`, `IMPORT_CREATED_EXPENSE_KEY`, `import_created_expense_key`, `line_identity_of`, `is_import_created_expense_refusal`, `import_created_expense_holding` |
 | `nirmaan_stack/api/outflow_import/porter_rectify.py`, `rectify.py`, `rectify_replace.py`, `rectify_transfer.py`, `rectify_sources.py`, `cashbook_matches.py` | Move (#1757, spec #1753): `rectify_line` (row, leg, Expense locks; `stamp_reversed`; one savepoint), `replace_expense` (the replacement through `create_expense_from_row`, same `payment_ref`; `delete_created`; `record_cashbook_match`), `move_to_internal_transfer` -- one transaction per line, committed by `_rectify_group` |
 | any new unique index or advisory lock on expenses, `payment_ref` or Cashbook lines; any new writer of an Expense, a `payment_ref`, an `Outflow Row Match` or a Cashbook line's `row_status` | changes a rule or a step of the model |
 
@@ -125,8 +125,9 @@ An unexpected result is a real bug only if every step of the trace is something 
 3. The database rules (below) still hold: Frappe still opens Postgres at REPEATABLE READ
    (`frappe/database/postgres/database.py`), `ofm_match_import_created_expense_unique` still exists with
    the predicate `import_created_expense.IMPORT_CREATED_EXPENSE_PREDICATE` (Settled, an Expense target, and
-   `created_by_import = 1 OR source = 'Cashbook'`), every writer of a Cashbook line's match row still sets
-   `source` from the line, and no unique index covers `payment_ref`.
+   `created_by_import = 1 OR source = 'Cashbook'`), its key `IMPORT_CREATED_EXPENSE_KEY` is still the Txn Id
+   for a Cashbook line ('Cashbook' is not in `duplicates.WIDE_IDENTITY_SOURCES`), every writer of a Cashbook
+   line's match row still sets `source` from the line, and no unique index covers `payment_ref`.
 4. If the race test agrees with the model (red where the model fails), it is a real bug.
 
 If a step does not match the code, fix the model and say so; never weaken `AtMostOneExpensePerTxnId` or
@@ -147,7 +148,12 @@ The database rules everything rests on (REPEATABLE READ):
    row goes in with its Expense (or its Link's `payment_ref` write), in one transaction, so the second write
    rolls back whole. In the model: `index_rows`; `LINK_HOLDS_TXN_ID` False is the index before #1601. The
    owner accepted (2026-11-03) that the index keys on the Txn Id alone, so a Cashbook Link is also refused
-   when another source's created Expense holds the same Txn Id.
+   when another source's created Expense holds the same Txn Id. The one exception is a bank passbook
+   (`duplicates.WIDE_IDENTITY_SOURCES`, ICICI Bank Statement): the key is per source
+   (`IMPORT_CREATED_EXPENSE_KEY`), and a passbook line is keyed on its line identity
+   (`Outflow Row Match.line_identity`), so its created Expense holds no Txn Id. Every passbook match row the
+   index covers has a line identity (`validate` inserts none without). A Cashbook line's key is its Txn Id, which
+   is what the model's `index_rows` hold; `test_icici_one_expense_per_line` covers the passbook.
 
 ⚠️ Only a connection's FIRST transaction runs at REPEATABLE READ. After a `frappe.db.commit()`, Frappe's
 `START TRANSACTION` runs at the server default, READ COMMITTED (measured; `cashbook._lock_pending_line`'s
@@ -258,6 +264,23 @@ Measured at `5830c8599` with `run.sh`: every config came out as expected (exit 0
    match insert moved to `record_card_match`), `settle.create_expense_from_row` (`carried` fields, never
    `payment_ref`) and `cashbook_bills.copy_created_line_bills` (bills approved on arrival): re-read, no step changed.
    The sync commit stays `5830c8599` because the #1708 drift above is still open.
+
+7. **The index keys a bank passbook on the line's identity; a Cashbook line's key is its Txn Id as before.** The
+   key is `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`. For a source in `duplicates.WIDE_IDENTITY_SOURCES`
+   it is `Outflow Row Match.line_identity`: the upload's own identity of the line (`duplicates.row_identity`: Txn
+   Id, amount, date, direction, remarks, as `duplicates.identity_key`), which the match record's `validate` sets
+   on every insert (`import_created_expense.line_identity_of`). An ICICI statement prints one Tran. Id on several
+   lines, and each takes its own created Expense; one bank line staged in two batches takes one, because its
+   copies share an identity. The key is what the bank printed and never the staged row (`import_row`): keyed on
+   the row, each copy of one bank line would take an Expense of its own. Every row the index covers has a `source`
+   and, on a passbook, a line identity (`validate` inserts none without, and the patch refuses a database that
+   holds one), so the index is the whole rule. Every other source's key is `transfer_id`. `import_created_expense_holding` and
+   `already_imported_sentence` take that key; the Cashbook job and a Cashbook line's Link pass the Txn Id, which
+   is their key. Re-read, no step changed, and every config and the race test came out as expected. A passbook
+   line's created Expense holds its line identity, so it no longer refuses a Cashbook line that carries the same
+   string as its Txn Id (rule 3's accepted reach is now among the sources keyed on the Txn Id). Tests:
+   `test_icici_one_expense_per_line` (two lines of one Txn Id, one line in two batches, each source's key, the
+   patch) and the match record's `test_outflow_row_match`.
 
 ## When the code changes on purpose
 

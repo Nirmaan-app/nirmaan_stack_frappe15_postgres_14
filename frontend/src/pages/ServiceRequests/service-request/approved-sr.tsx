@@ -64,6 +64,9 @@ import { PaymentVoucherActions } from "@/components/paymentsVoucher/PaymentVouch
 import { PaymentUtrOrCheque } from "@/components/cheques/PaymentUtrOrCheque";
 import { PoChequesCard } from "@/components/cheques/PoChequesCard";
 import { useChequeChips } from "@/components/cheques/useChequeChips";
+import { listedInTransactionDetails, pendingChequePayments } from "@/utils/cheques/transactionDetails";
+import { PendingChequesBadge } from "@/components/cheques/PendingChequesBadge";
+import { chequesCardCopy } from "@/utils/cheques/poCheques";
 import { GstPaymentTag } from "@/pages/ProjectPayments/components/GstPaymentTag";
 import { usePaymentSummary } from "@/pages/ProjectPayments/components/PaymentSummaryBlock";
 import { PayForChoice } from "@/pages/ProjectPayments/components/PayForChoice";
@@ -72,7 +75,7 @@ import { useGstPaymentRequests } from "@/pages/ProjectPayments/hooks/useGstPayme
 import { PayFor, workOrderPaymentCap } from "@/pages/ProjectPayments/components/paymentSummaryView";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { gstMatchesVendor, isGstOn } from "@/utils/workOrderGst";
-import { canMatchGstToVendor, isNirmaanAdmin } from "@/constants/roles";
+import { canMatchGstToVendor, isNirmaanAdmin, isAdminProfile, isDeveloperProfile } from "@/constants/roles";
 import { MatchGstToVendorDialog } from "../components/MatchGstToVendorDialog";
 import { TdsCutUndoActions } from "../components/TdsCutUndoActions";
 import { RejectionReasonNote } from "@/pages/ProjectPayments/components/RejectionReasonNote";
@@ -265,9 +268,16 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
 
     // Refunds against this WO sit in the payments table as their own rows (badge "Vendor Refund").
     const { refunds } = useVendorRefunds({ documentType: "Service Requests", documentName: id ?? "" });
-    const transactionRows = useMemo(() => mergePaymentsAndRefunds(projectPayments, refunds), [projectPayments, refunds]);
-    // The cheque chip's number and status for every payment on a Cheque: one call for the card (#1416).
-    const chequeChips = useChequeChips((projectPayments || []).map((p) => p.cheque));
+    // As on the PO page, a cheque payment is listed only once it is Paid or Rejected (owner, 2026-12-01); the WO's
+    // cheque card shows it before that. A row filter only: the paid and pending totals below read every payment.
+    // No hook of its own: this page's hooks sit below an early return (frozen rules-of-hooks count), so add none.
+    const listedPayments = (projectPayments || []).filter(listedInTransactionDetails);
+    const transactionRows = useMemo(
+        () => mergePaymentsAndRefunds((projectPayments || []).filter(listedInTransactionDetails), refunds),
+        [projectPayments, refunds]
+    );
+    // The cheque chip's number and status for every listed payment on a Cheque: one call for the card (#1416).
+    const chequeChips = useChequeChips(listedPayments.map((p) => p.cheque));
 
     // Fetch vendor invoices for this SR
     const { data: vendorInvoices, isLoading: vendorInvoicesLoading } = useFrappeGetDocList<VendorInvoice>("Vendor Invoices", {
@@ -283,6 +293,10 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
     const { workOrderTds, mutate: workOrderTdsMutate } = useWorkOrderTds(id);
     const tdsByPayment = workOrderTds?.payments ?? {};
     const tdsForecasts = workOrderTds?.forecasts ?? {};
+    // The cheque payments Transaction Details leaves out (not yet Paid or Rejected), for the header's badge: each
+    // at its cheque amount, the same To be paid its row will show once listed. A plain value, not a hook (as above).
+    const pendingCheques = pendingChequePayments(projectPayments, (p) =>
+        paymentTableFigures(p.amount, tdsByPayment[p.name], tdsForecasts[p.name]).toBePaid);
 
     // A new request can be auto-approved with TDS withheld at insert, so the lists must refresh
     // together -- otherwise the new row shows its net amount with no TDS and the label lags.
@@ -530,7 +544,7 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
     const deleteDisabled = isDeleting || summaryPage || accountsPage || isFinalized ||
         ((projectPayments || [])?.length > 0) ||
         ((vendorInvoices || [])?.length > 0) ||
-        (orderData?.owner !== user_id && role !== "Nirmaan Admin Profile" && role !== "Nirmaan PMO Executive Profile");
+        (orderData?.owner !== user_id && !(isAdminProfile(role) || isDeveloperProfile(role)) && role !== "Nirmaan PMO Executive Profile");
 
     return (
         <div className="flex-1 space-y-4">
@@ -679,7 +693,14 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                 <Card className="rounded-sm shadow-m col-span-7 max-[1000px]:col-span-1 overflow-x-auto">
                     <CardHeader>
                         <CardTitle className="text-xl max-sm:text-lg text-red-600 flex items-center justify-between">
-                            <p>Transaction Details</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <p>Transaction Details</p>
+                                <PendingChequesBadge
+                                    rows={pendingCheques.rows}
+                                    total={pendingCheques.total}
+                                    cardTitle={chequesCardCopy("Service Requests").title}
+                                />
+                            </div>
 
                             <div className="flex items-center gap-2">
                                 {!accountsPage && !summaryPage && (
@@ -914,15 +935,15 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                                                     <TdsCutUndoActions
                                                         payment={payment}
                                                         deduction={tdsByPayment[payment?.name]}
-                                                        isAdmin={isNirmaanAdmin(role, user_id)}
+                                                        isAdmin={isNirmaanAdmin(role, user_id) || isDeveloperProfile(role)}
                                                         onDone={() => Promise.all([refreshPayments(), service_request_mutate()])}
                                                     />
                                                     {/* Approved: Admin only (owner, 18 Sep) — as on the PO page. Paid: never.
                                                         Deleting the payment also deletes its Payment TDS Deduction (server on_trash).
                                                         A REJECTED payment: Admin also gets the trash in the summary view, which is how
                                                         every WO opens (owner, 2026-09-21). */}
-                                                    {payment?.status !== "Paid" && payment?.status !== "Reconciliation Pending" && (payment?.status !== "Approved" || role === "Nirmaan Admin Profile") &&
-                                                        (!summaryPage || (payment?.status === "Rejected" && role === "Nirmaan Admin Profile")) &&
+                                                    {payment?.status !== "Paid" && payment?.status !== "Reconciliation Pending" && (payment?.status !== "Approved" || isAdminProfile(role) || isDeveloperProfile(role)) &&
+                                                        (!summaryPage || (payment?.status === "Rejected" && (isAdminProfile(role) || isDeveloperProfile(role)))) &&
                                                         <Button
                                                             variant="ghost"
                                                             size="icon"
@@ -1152,9 +1173,10 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                 </Card>
             </div>)}
 
-            {/* Security Deposit cheques that secure this Work Order (ADR-0035 Amendment C); the card renders only
-                for cheque users. A Work Order is paid Online, so no Payment cheque is ever listed here. Shown on an
-                open Work Order only, the ones the "Secures" picker offers. */}
+            {/* The Payment cheques that pay this Work Order and the Security Deposit cheques that secure it
+                (ADR-0035 Amendments C and D); the card renders only for cheque users. A cheque payment joins
+                Transaction Details only once it is Paid or Rejected. Shown on an open Work Order only, the ones the
+                "Secures" picker offers. */}
             {!isPMUser && WO_DEPOSIT_STATUSES.includes(service_request?.status) && (
                 <PoChequesCard
                     className="rounded-sm shadow-md overflow-x-auto"

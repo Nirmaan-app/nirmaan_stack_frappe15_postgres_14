@@ -8,7 +8,7 @@
  * view (counts + a sheet-level tick; conflicts always shown, clean rows folded behind an expander,
  * skips listed muted), collects the user's decisions, and POSTs start_cross_boq_carry (a long
  * job). The SERVER re-derives every outcome + target column + rate (a client-supplied outcome /
- * column / rate is NEVER trusted); the hard skips (removed / no_rate_column / non_priceable) are
+ * column / rate is NEVER trusted); the hard skips (removed / no_rate_column / merged_row / non_priceable) are
  * shown but never selectable. NEW dest rows never enter the plan -- they are
  * reported as "M rows need new values" and found via the pricing editor's "Show unpriced" filter.
  *
@@ -34,6 +34,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { CARRY_LAYER_KEYS } from "./boqTypes";
+import { mergedRowBadge } from "./mergedRows";
 import type {
   ApplySheetCarryResponse,
   CrossBoqCarryCounts,
@@ -192,11 +193,16 @@ export function planTotals(sheets: CrossBoqCarrySheet[]): PlanTotals {
     t.cleanCells += c.clean;
     t.conflictCells += c.conflict;
     t.writableCells += c.clean + c.conflict;
-    t.skipCells += c.removed + c.no_rate_column + c.non_priceable;
+    t.skipCells += skipCount(c);
     t.needsNewValues += sheet.needs_new_value_count;
     if (!sheet.formulas_complete) t.blockedSheets.push(sheet.sheet_name);
   }
   return t;
+}
+
+/** Every PLAN skip of one sheet, summed: the one figure both the sheet line and the totals show. */
+function skipCount(c: CrossBoqCarryCounts): number {
+  return c.removed + c.no_rate_column + c.merged_row + c.non_priceable;
 }
 
 export interface SheetCountsDisplay {
@@ -211,7 +217,7 @@ export function sheetCountsDisplay(sheet: CrossBoqCarrySheet): SheetCountsDispla
   return {
     copy: c.clean,
     conflicts: c.conflict,
-    skipped: c.removed + c.no_rate_column + c.non_priceable,
+    skipped: skipCount(c),
   };
 }
 
@@ -322,12 +328,21 @@ export function summarizeSheetCarry(
   return parts.join(" ");
 }
 
-/** Human labels for the three PLAN skip reasons (shown on the muted per-sheet skip list). */
+/** Human labels for each PLAN skip reason (shown on the muted per-sheet skip list). A merged row's
+ *  label names its top row instead (`skipReasonLabel`); this entry is the fallback with no row. */
 export const SKIP_REASON_LABEL: Record<NonNullable<CrossBoqCarryPlanRow["skip_reason"]>, string> = {
   removed: "Removed in the revision",
   no_rate_column: "Rate column not in the revision",
+  merged_row: "Merged row",
   non_priceable: "Not priceable in the revision",
 };
+
+/** One skipped row's label. A merged row takes the "Merged into row N" pill's own label
+ *  (`mergedRowBadge`, the one home of that wording), naming the row that carries its rate. */
+export function skipReasonLabel(row: CrossBoqCarryPlanRow): string {
+  if (!row.skip_reason) return "Not carried";
+  return mergedRowBadge(row)?.label ?? SKIP_REASON_LABEL[row.skip_reason];
+}
 
 /**
  * How many rate cells the apply will actually WRITE: every selected CLEAN copy, plus the selected
@@ -884,7 +899,7 @@ function CarrySheetSection({
                       {row.description || "(no description)"}
                     </span>
                     <span className="shrink-0">
-                      {row.skip_reason ? SKIP_REASON_LABEL[row.skip_reason] : "Not carried"}
+                      {skipReasonLabel(row)}
                     </span>
                   </li>
                 ))}

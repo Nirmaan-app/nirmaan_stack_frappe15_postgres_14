@@ -78,6 +78,7 @@ class CardBillCase(CardInvoiceCase):
         ).insert(ignore_permissions=True).name
         frappe.get_doc(
             {"doctype": "Outflow Row Match", "import_row": self.line, "import_batch": self.batch,
+             "source": "ICICI Credit Card Statement",
              "transfer_id": "70000000001", "target_doctype": NPE, "target_name": self.spend, "target_amount": 1180,
              "match_kind": "Settled", "match_basis": "card statement", "created_by_import": 1}
         ).insert(ignore_permissions=True)

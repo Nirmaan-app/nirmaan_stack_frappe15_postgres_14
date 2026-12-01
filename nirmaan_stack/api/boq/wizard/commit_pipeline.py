@@ -131,7 +131,7 @@ _DISPOSITION_TO_TREAT_AS = {
 # BoQ Review Row fields the node body reads (the get_review_rows source-of-truth set,
 # narrowed to what the mapping needs).
 _REVIEW_ROW_FIELDS = [
-    "name", "row_index", "source_row_number",
+    "name", "row_index", "source_row_number", "merged_into_row",
     # SHARED with the preflight (commit_validation) so resolve_effective gets identical
     # inputs in both paths -- human > parser, NO ai_* (parity invariant; see the constant).
     *RESOLVE_EFFECTIVE_COMMIT_INPUT_FIELDS,
@@ -1009,6 +1009,7 @@ def _build_node_pass1(
     node.code = d.get("sl_no_value")
     node.sort_order = d.get("row_index")
     node.source_row_number = d.get("source_row_number")
+    node.merged_into_row = d.get("merged_into_row") or 0  # spec #1773: carried verbatim
     # description is reqd by the controller; abort-guard an empty one with a placeholder.
     node.description = d.get("description") or d.get("sl_no_value") or "(untitled)"
     node.unit = d.get("unit")

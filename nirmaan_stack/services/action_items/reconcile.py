@@ -33,6 +33,7 @@ from nirmaan_stack.services.action_items.predicates import (
     is_dn_pending,
 )
 from nirmaan_stack.services.ceo_hold import core as ceo_hold
+from nirmaan_stack.services.series_lock import session_lock
 
 # A duplicate dedup_key can surface as EITHER class depending on cache/timing — the
 # in-app pre-check raises UniqueValidationError (<- ValidationError) while the DB unique
@@ -264,16 +265,29 @@ def reconcile_project_action_items(project_name):
 
     Returns ``{"opened", "resolved", "reopened", "scanned"}``. Commits once at the end.
 
+    One reconcile per project at a time (#1651): it holds the project's session lock
+    (`series_lock.session_lock`, ADR 0048), taken between two commits, so it reads every
+    row the previous reconcile of this project committed. ⚠️ Commits the caller's open
+    transaction first. Two workers, or a worker and the nightly sweep, otherwise overlap:
+    the Projects row lock below is taken inside a REPEATABLE READ transaction, whose
+    snapshot is already older than the other reconcile's commit.
+    """
+    with session_lock(f"project_action_items:{project_name}"):
+        return _reconcile(project_name)
+
+
+def _reconcile(project_name):
+    """The reconcile itself, run under the project's session lock.
+
     Steps (plan §4):
-      1. Per-project serialization lock (SELECT ... FOR UPDATE on the Projects row) —
-         serializes a hook-triggered reconcile against the nightly sweep; combined with
-         the savepoint get-or-create this closes the concurrent-insert race.
+      1. Projects row lock (SELECT ... FOR UPDATE) — confirms the project exists and
+         holds off other writers of the row (CEO Hold) until this commit.
       2. Gate on project status — Completed/Halted → resolve ALL open rows + return.
       3. Compute the desired-Open set (three bulk queries + pure predicates).
       4. Reconcile existing rows vs desired (idempotent upsert; savepoint create).
       5. Commit once.
     """
-    # (1) Per-project serialization lock. Lock on `name` (not `status`): the returned
+    # (1) Projects row lock. Lock on `name` (not `status`): the returned
     # name is None ONLY when the project row is absent, so this both confirms existence
     # and takes the row lock — while a project that exists with a NULL/blank status (a
     # valid active project) is NOT mistaken for a missing one.

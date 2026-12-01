@@ -119,6 +119,21 @@ describe("rollupByParent", () => {
     expect(root(result, 0)!.totals["G"]).toBe(45000); // 40*1120 + 2*100
   });
 
+  it("a MERGED row (spec #1773) adds nothing to the Summary, even with a qty and a rate", () => {
+    const cds = [
+      desc("D", "qty_total", "qty_total"),
+      desc("E", "rate_combined", "rate_combined"),
+      desc("G", "amount_total", "amount_total"),
+    ];
+    const rows = [
+      prow({ row_index: 0, effective_parent_index: null, effective_classification: "preamble", description: "P" }),
+      prow({ row_index: 1, effective_parent_index: 0, effective_classification: "line_item", description: "top", qty_total: 2, rate_combined: 100 }),
+      prow({ row_index: 2, effective_parent_index: 0, effective_classification: "line_item", description: "merged", qty_total: 2, rate_combined: 100, merged_into_row: 7 }),
+    ];
+    const result = rollupByParent(rows, cds);
+    expect(root(result, 0)!.totals["G"]).toBe(200); // the top row's 2*100 only
+  });
+
   // ── T4: VRF-like -- FULL per-area + scalar supply/install/total split (maximal) ──
   it("T4 maximal split: all 9 amount columns roll up INDEPENDENTLY, no surface-merge", () => {
     const cds = [
@@ -676,6 +691,21 @@ describe("rollupByParent -- the BCS cost axis (BCS-S5)", () => {
     expect(pct).toBeCloseTo(2.00088, 4);
     expect(pct).not.toBeCloseTo(46, 0); // the mean of the two lines' 90% and 2%
     expect(pct).not.toBeCloseTo(92, 0); // their sum
+  });
+
+  it("a MERGED row's stored cost is dormant: the Summary's cost side skips it (#1773 review)", () => {
+    // Row 13 is merged into row 12 but kept a Qty of its own; its cost was stored before it was
+    // known to be merged.
+    const rows = [
+      ...skewedRows(),
+      prow({ row_index: 3, source_row_number: 13, effective_parent_index: 0, effective_classification: "note", description: "merged", node_type: "Other", qty_total: 1, merged_into_row: 12 }),
+    ];
+    const res = rollupByParent(
+      rows, BCS_CDS, [], [],
+      bcsInput([{ excel_row: 11, combined_rate: 1 }, { excel_row: 13, combined_rate: 500 }]),
+    );
+    expect(res.bcs!.byRowIndex.get(0)!.cost).toBe(1);
+    expect(res.bcs!.grand.cost).toBe(1);
   });
 
   it("B3 THE CONSISTENCY RULE: tendered IS the node's own rolled amount total, to the last unit", () => {

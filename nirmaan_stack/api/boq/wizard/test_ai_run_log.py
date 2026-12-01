@@ -460,6 +460,10 @@ class TestHealthCheck(_RunLogCase):
         self.assertEqual(self._run(name).status, "Failed")
         self.assertEqual(self._flag(), 0)
 
+    def test_the_check_read_writes_so_it_takes_post_only(self):
+        # #1795: it heals (writes and commits); the review screen calls it with useFrappePostCall.
+        self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[ai_assist.get_check_operation], ["POST"])
+
     def test_a_run_start_heals_first_so_a_stuck_sheet_can_be_run_again(self):
         self._make_run(status="Running", started_at=self._ago(minutes=9),
                        last_heartbeat=self._ago(minutes=9))
@@ -843,7 +847,7 @@ class TestWorkerRunLog(_RunLogCase):
         frappe.db.commit()
         svc, result = self._work(name, MagicMock(return_value=[_SUGGESTION]))
         self.assertFalse(svc.called)
-        self.assertEqual(result["status"], "stopped")
+        self.assertEqual(result["status"], "superseded")
         self.assertEqual(self._run(name).status, "Superseded")
 
     def test_a_re_parse_during_the_run_discards_the_answers(self):

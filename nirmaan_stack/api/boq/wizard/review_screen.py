@@ -839,6 +839,32 @@ def _guard_row_at_parser_baseline(boq_name: str, sheet_name: str, row_index: int
         frappe.throw(_BLOCK_THEN_REVERT_MESSAGE, title="Revert to parser first")
 
 
+def _guard_not_merged_rows(boq_name: str, sheet_name: str, row_indexes: list[int],
+                           refused: str = "Its type and parent cannot be changed.") -> None:
+    """Refuse a change to a merged row (spec #1773, #1788), naming its top row; `refused` says what
+    cannot be done (its type and parent, a review remark, or a cell value: owner, #1773).
+
+    A merged row is a Note under its merge's top row, decided by the parse from the client's
+    workbook (`merged_into_row`), so no review edit, restructure or AI accept may change it.
+    Called before any row is written (a draft lock taken earlier in the request rolls back with
+    the throw); sheet_name VERBATIM (#152)."""
+    merged = frappe.get_all(
+        "BoQ Review Row",
+        filters={"boq": boq_name, "sheet_name": sheet_name,
+                 "row_index": ["in", list(row_indexes)], "merged_into_row": [">", 0]},
+        fields=["source_row_number", "merged_into_row"],
+        order_by="row_index asc",
+        limit=1,
+    )
+    if merged:
+        row, top = merged[0].source_row_number, merged[0].merged_into_row
+        frappe.throw(
+            f"Row {row} is merged with row {top} in the client's file, so it stays a Note under "
+            f"row {top}. {refused}",
+            title="Merged row",
+        )
+
+
 # ---------------------------------------------------------------------------
 # Shared row-write helper (save-inside / commit-outside)
 # ---------------------------------------------------------------------------
@@ -1445,6 +1471,8 @@ def get_review_rows(boq_name: str = None, sheet_name: str = None) -> dict:
     all_fields = [
         "name", "boq", "sheet_name",
         "source_row_number", "row_index", "classification", "level",
+        # Spec #1773: the top Excel row a merged row sits below (0 = not merged).
+        "merged_into_row",
         "parent_index", "path", "attached_to_index", "attached_notes",
         "promoted_from_line_item", "preamble_level_override", "preamble_candidate_score",
         "preamble_candidate_signals", "needs_classification_review", "review_reason",
@@ -1676,6 +1704,8 @@ _COMMITTED_NODE_FIELDS = [
     # BCS-6a K2e: the parser's stored rate-only mark (read only), so the pricing editor's note can leave
     # rate-only items out of "a rate but no quantity" (owner ANSWER 16 / 18, 2026-11-27).
     "is_rate_only",
+    # Spec #1773: the top Excel row a merged row sits below (0 = not merged).
+    "merged_into_row",
 ]
 # Per-area child fields (BOQ Node Qty By Area) re-collapsed into the nested *_by_area dicts.
 _COMMITTED_CHILD_FIELDS = [
@@ -1782,6 +1812,11 @@ def _committed_node_to_row(node: dict, children: list, sortorder_by_name: dict) 
         # gate (Slice 3e) keys on the SAME field the server guard uses, and so a price on a
         # non-priceable row is DERIVABLE later (4b) -- node_type + the priced flag.
         "node_type": node.get("node_type"),
+        # Spec #1773: the top Excel row this merged row sits below (0 = not merged). Read with the
+        # node in the batch above rather than through persist.merged_into_row_by_node (one more
+        # unchunked IN query); the rule is the same field, and the client's isMergedRow reads it as
+        # persist does (a set top row = merged). The save gate calls persist.node_merged_into_row.
+        "merged_into_row": node.get("merged_into_row") or 0,
         "effective_parent_index": eff_parent,
         # identity / text (commit_pipeline: sl_no_value->code, row_notes->notes)
         "sl_no_value": node.get("code"),
@@ -2127,6 +2162,14 @@ def save_review_edit(
     except (ValueError, TypeError):
         frappe.throw("row_index must be an integer.", title="Invalid row_index")
 
+    # A merged row takes no review edit at all (spec #1773 amendment 2): its type and parent are the
+    # parse's, and its unit / qty / rate / amount cells are blank because its top row holds them.
+    if field in ("human_classification", "human_parent"):
+        _guard_not_merged_rows(boq_name, sheet_name, [row_index])
+    else:
+        _guard_not_merged_rows(boq_name, sheet_name, [row_index],
+                               refused="Its cells cannot be edited; edit its top row.")
+
     # --- Field-specific validation ---
 
     if field == "human_classification":
@@ -2415,6 +2458,9 @@ def save_review_restructure(
                 title="Invalid child_moves",
             )
         moves[ck] = cv
+
+    # A merged row keeps its type and its parent: neither the row nor a merged child may move.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index, *moves])
 
     # --- Fetch the whole sheet once; build the effective-parent map (reused for both
     #     per-child validation and the batch cycle-guard). Mirrors the single-row
@@ -2952,6 +2998,10 @@ def save_review_remark(
         row_index = int(row_index)
     except (ValueError, TypeError):
         frappe.throw("row_index must be an integer.", title="Invalid row_index")
+
+    # A merged row takes no review remark (owner, spec #1773): it belongs on its top row.
+    _guard_not_merged_rows(boq_name, sheet_name, [row_index],
+                           refused="It takes no remark; put the remark on its top row.")
 
     # Normalize: blank/whitespace-only -> None (clears the remark).
     if isinstance(remark, str):

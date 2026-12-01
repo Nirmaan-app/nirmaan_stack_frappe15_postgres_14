@@ -27,19 +27,37 @@ WHY REFUSE AT ALL, rather than importing an empty batch: a batch with nothing ne
 staging record nobody will ever action, sitting in the list looking like work. The message names the
 earlier batch so the reader can go and look at the real one instead.
 
-WHY THIS IS NOT THE SAFETY NET. The real guarantee that one transfer cannot settle the same record
-twice is the DB unique constraint on `Outflow Row Match (transfer_id, target_doctype, target_name)`.
-This module is ERGONOMICS -- a clear message and saved work. That is precisely what makes it safe
-for the caller to narrow its duplicate lookup by period first: a missed duplicate here costs a
-confusing row, not double-paid money.
+WHY THIS IS NOT THE SAFETY NET. A line this check misses is stored a second time, and the database
+is what then stops its money being written twice. There are two guarantees, one for each way a line
+is settled:
 
-⚠️ NOTE THE TWO KEYS ARE DIFFERENT, AND THAT IS DELIBERATE. `Outflow Row Match`'s constraint is on
-`transfer_id` alone (with the target); THIS module's identity STARTS at `(transfer_id, amount, date)`
--- see `row_identity`. They answer different questions: the constraint asks "has this transfer
-already been used to settle this record?", which is about money and must stay as tight as possible,
-while the identity asks "have we seen this line of this statement before?", which is about work and
-may be more discriminating. Do not "align" them -- widening the constraint to a triple would let the
-same transfer settle the same record twice under a corrected amount.
+* LINKED to a record that exists: the unique index on `Outflow Row Match (transfer_id,
+  target_doctype, target_name)`, over Settled rows. One transfer cannot settle the same record twice.
+* CREATED as a new Expense: that index cannot fire, because every Create has a new `target_name`.
+  The one-Expense index (`ofm_match_import_created_expense_unique`,
+  `import_created_expense.IMPORT_CREATED_EXPENSE_KEY`) holds one created Expense per Txn Id, and on a
+  `WIDE_IDENTITY_SOURCES` source one per line identity: this module's own `row_identity`, hashed by
+  `identity_key` and stored on the match row as `line_identity`. So a copy of a line staged again in a second batch takes no second
+  created Expense.
+
+This module is ERGONOMICS -- a clear message and saved work. That is what makes it safe for the
+caller to narrow its duplicate lookup by period first: a missed duplicate here costs a confusing
+row, not double-paid money.
+
+⚠️ THE DATABASE STOPS NOTHING ELSE. A missed copy can still be Linked to a DIFFERENT record than
+the first copy was, or Created where the first copy was Linked: outside Cashbook a Link holds no
+one-Expense key, because one bank transfer may pay several existing records. What stands there is
+`expenses._guard_money_not_recorded`, which asks whether the line's money is already recorded, and
+a person may confirm past its answer.
+
+⚠️ NOTE THE LINK KEY IS DIFFERENT, AND THAT IS DELIBERATE. The Link constraint is on `transfer_id`
+alone (with the target); THIS module's identity STARTS at `(transfer_id, amount, date)` -- see
+`row_identity`. They answer different questions: the constraint asks "has this transfer already been
+used to settle this record?", which is about money and must stay as tight as possible, while the
+identity asks "have we seen this line of this statement before?", which is about work and may be
+more discriminating. Do not "align" them -- widening the constraint to a triple would let the same
+transfer settle the same record twice under a corrected amount. The one-Expense index does read this
+identity for a bank passbook, because there the Txn Id alone calls two different lines one.
 
 ⚠️ THE IDENTITY IS SOURCE-AWARE FROM SLICE B3, AND THE ASYMMETRY IS MEASURED, NOT A PREFERENCE. A
 bank passbook repeats a transaction id in ways a payout export structurally cannot, so `ICICI` keys
@@ -68,6 +86,8 @@ prevent.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -84,6 +104,7 @@ __all__ = [
     "dates_agree",
     "find_prior_sighting",
     "find_prior_sightings",
+    "identity_key",
     "identity_wide_fields",
     "index_prior_sightings",
     "match_repeat",
@@ -107,6 +128,12 @@ DUPLICATE_WARN_RATIO = 0.90
 #: binding the name here would be a cycle. `test_duplicates.TestSourceVocabulary` pins every member
 #: against `parser.SUPPORTED_SOURCES` instead, so a rename that reaches only one file fails loudly
 #: rather than silently reverting a source to the triple.
+#:
+#: ⚠️ THE ONE-EXPENSE INDEX KEYS A MEMBER ON ITS LINE'S IDENTITY, NOT ITS TXN ID
+#: (`import_created_expense.IMPORT_CREATED_EXPENSE_KEY`, over `Outflow Row Match.line_identity`), and the
+#: database keeps the index it was built with. A new member needs a patch that fills `line_identity` on its
+#: match rows and rebuilds the index (`v3_0.outflow_match_one_expense_per_passbook_line` is the model);
+#: `test_icici_one_expense_per_line` fails until one has run.
 WIDE_IDENTITY_SOURCES = frozenset({"ICICI Bank Statement"})
 
 #: `(transfer_id, amount, date)` for a payout export, plus `(direction, remarks)` for a bank
@@ -188,6 +215,36 @@ def row_identity(
     if source in WIDE_IDENTITY_SOURCES:
         return (transfer_id, amount, added_on_date, direction, remarks)
     return (transfer_id, amount, added_on_date)
+
+
+def identity_key(identity: RowIdentity) -> str:
+    """`identity` as one text of fixed length: equal identities give the same key, different ones a
+    different key. For a database key over an identity; the one-Expense index holds a bank passbook
+    line by it (`import_created_expense.line_identity_of`).
+
+    A SHA-256, in hex, of the identity's fields as a JSON list. A digest, not the fields themselves:
+    `remarks` is a Text column and the narration alone can outgrow a 140-character Data field, and a
+    digest is 64 characters whatever the bank printed. A JSON list, so that no text in one field can
+    read as the start of the next.
+
+    The amount is written without its scale: `4250`, `4250.0` and `4250.00` are one amount to `==`,
+    and a Currency column read back gives the second where the sheet wrote the first. A date that
+    could not be read is written blank.
+
+    ⚠️ A STORED KEY IS NEVER RECOMPUTED, SO THIS TEXT MAY NOT CHANGE BY ITSELF. A match row keeps the
+    key it was written with. After a change here a line's new key would differ from the stored key
+    of the same line, and the database would let that line take a second created Expense. A change
+    needs a patch that rewrites every stored key. `test_duplicates` pins one key for this reason.
+    """
+    transfer_id, amount, added_on_date, *wide_fields = identity
+    fields = [
+        transfer_id,
+        format(amount.normalize(), "f") if amount else "0",
+        added_on_date.isoformat() if added_on_date else "",
+        *wide_fields,
+    ]
+    text = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def identity_wide_fields(identity: RowIdentity) -> tuple:

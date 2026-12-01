@@ -30,7 +30,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useFrappeGetCall, useFrappeGetDoc, useFrappePostCall, FrappeContext, type FrappeConfig } from "frappe-react-sdk";
 import { useUserData } from "@/hooks/useUserData";
-import { isNirmaanAdmin } from "@/constants/roles";
+import { isNirmaanAdmin, isDeveloperProfile } from "@/constants/roles";
 import type { RateMasterItem } from "@/pages/pricing/rate-master/rateMasterTypes";
 import { BoqPresence } from "./BoqPresence";
 import { AlertTriangle, ArrowDownToLine, ArrowLeft, Calculator, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, ChevronUp, ClipboardList, Filter, IndianRupee, Loader2, Lock, Maximize2, Minimize2, Pin, PinOff, Redo2, RefreshCw, Save, Search, ShieldCheck, ShieldOff, Sigma, SlidersHorizontal, Snowflake, Sparkles, TableProperties, Undo2, Unlock, X } from "lucide-react";
@@ -214,6 +214,7 @@ import { RateHelperPanel, type HelperView, type SavedHelperEdit, type SavedHelpe
 import { buildHelperList, makePreviouslyPricedHelper, type MatchRunData } from "./rate-helper/rateHelperRegistry";
 import type { MatchDetail, PreviousMatch } from "./rate-helper/rateHelperTypes";
 import { canOpenBoqHub, canSeeBcsCost } from "./boqAccess";
+import { dropMergedRowEntries, withoutDormantValues } from "./mergedRows";
 // TB-1: the tendering page's two floating tools (the BoQ summary, the Calculator look-up)
 import { BOQ_SUMMARY_WINDOW_TITLE, BoqSummaryWindow } from "./BoqSummaryWindow";
 import { CALCULATOR_WINDOW_TITLE, CalculatorWindow } from "./CalculatorWindow";
@@ -237,6 +238,8 @@ import {
   matchPhaseOf,
   matchSlot,
   suggestSlot,
+  suggestButtonReason,
+  suggestModalOpensFor,
   suggestViewOf,
 } from "./rate-helper/suggestOperation";
 // Calculator slice 2: the rate-master data plumbing (config targets, the per-category config
@@ -1009,7 +1012,7 @@ const SheetPricingPage = () => {
   // `role` read + everything marked "G3b" when the override is removed (owner commitment: once
   // classification engines cover all disciplines).
   const { user_id: currentUser, role } = useUserData();
-  const showCategoryOverrideControl = isNirmaanAdmin(role, currentUser);
+  const showCategoryOverrideControl = isNirmaanAdmin(role, currentUser) || isDeveloperProfile(role);
   const { call: acquirePricingLock } = useFrappePostCall(
     "nirmaan_stack.api.boq.wizard.pricing.acquire_pricing_lock",
   );
@@ -1344,6 +1347,14 @@ const SheetPricingPage = () => {
   });
   const suggestView = useMemo(() => suggestViewOf(suggestOp.view), [suggestOp.view]);
   const suggestRunning = suggestView.running;
+  // #1654 story 18: a suggest (or its match) this tab picked up after a reload shows its modal again, once per operation.
+  const suggestModalOpenedForRef = useRef<string | null>(null);
+  useEffect(() => {
+    const opId = suggestModalOpensFor(suggestOp.view, matchOp.view, suggestModalOpenedForRef.current);
+    if (opId === null) return;
+    suggestModalOpenedForRef.current = opId;
+    setSuggestModalOpen(true);
+  }, [suggestOp.view, matchOp.view]);
   const shownMatchPhase = matchNotStarted !== undefined
     ? { state: "failed" as const, done: 0, total: 0, elapsedS: 0, leftS: null, reason: matchNotStarted }
     : matchPhase;
@@ -1933,7 +1944,8 @@ const SheetPricingPage = () => {
   const rows = useMemo(
     () => {
       const prior = rowsSourceSigRef.current === rowsSourceSig ? prevRowsRef.current : [];
-      return mergeRowsPreservingIdentity(prior, rawRows);
+      // A merged row's remark and colours are dormant (#1773 review): the editor shows neither.
+      return mergeRowsPreservingIdentity(prior, rawRows.map(withoutDormantValues));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [rawRows, rowsSourceSig],
@@ -1942,6 +1954,13 @@ const SheetPricingPage = () => {
     prevRowsRef.current = rows;
     rowsSourceSigRef.current = rowsSourceSig;
   }, [rows, rowsSourceSig]);
+  // The categories the editor SHOWS and filters by: a merged row's category is dormant (#1773
+  // review). The blank count and the category gate keep their own reads (merged rows already
+  // never need a category there).
+  const shownCategoriesByExcelRow = useMemo(
+    () => dropMergedRowEntries(activeCategoriesByExcelRow, rows),
+    [activeCategoriesByExcelRow, rows],
+  );
   const columnDescriptors = activeMessage?.column_descriptors ?? [];
   const columnFormulas = activeMessage?.column_formulas ?? []; // F3: per-column amount formulas
   const dismissals = activeMessage?.dismissals ?? []; // 4b-ACKNOWLEDGE: current dismissals
@@ -2429,8 +2448,9 @@ const SheetPricingPage = () => {
     const m = new Map<number, BcsRowRate>();
     if (!bcsRatesLoad.isUsable) return m;
     for (const r of bcsRatesData?.message?.rows ?? []) m.set(r.excel_row, r);
-    return m;
-  }, [bcsRatesData, bcsRatesLoad]);
+    // A merged row's stored cost is dormant (#1773 review): its box shows blank and nothing counts it.
+    return dropMergedRowEntries(m, rows);
+  }, [bcsRatesData, bcsRatesLoad, rows]);
   // ── BCS-S5: the Summary panel's cost axis ─────────────────────────────────────
   // The SAME four inputs the grid's cost block reads, handed to the rollup so the panel can show
   // BCS Total Amount / Tendered Total Amount / % Margin per BoQ SECTION.
@@ -3056,6 +3076,8 @@ const SheetPricingPage = () => {
                 ? "Every eligible row needs a category first"
                 : null;
   const suggestRatesDisabled = suggestRatesReason !== null;
+  // The button alone also waits for this sheet's suggest in flight; the row ticks (which re-render the grid) do not.
+  const suggestButtonBlockedReason = suggestButtonReason(suggestOp.view, suggestRatesReason);
 
   // RM-3/EA-2: the N-category configs + master (SWR) feed the RM-2 interpreter CLIENT-SIDE (the single
   // compute source). The helper resolves a config PER row category from configsByCategory.
@@ -3583,7 +3605,7 @@ const SheetPricingPage = () => {
     const ids = new Set<string>();
     let anyBlank = false;
     for (const r of rows) {
-      const cat = activeCategoriesByExcelRow.get(r.source_row_number);
+      const cat = shownCategoriesByExcelRow.get(r.source_row_number);
       if (isMasterSetBlank(r, cat)) { anyBlank = true; continue; }
       const id = cat?.effective_category_id ?? "";
       if (id) ids.add(id);
@@ -3592,7 +3614,7 @@ const SheetPricingPage = () => {
       .map((id) => ({ id, label: labelFor(id, categoryLabelById) }))
       .sort((a, b) => a.label.localeCompare(b.label));
     return anyBlank ? [{ id: BLANKS_FILTER_ID, label: BLANKS_FILTER_LABEL }, ...out] : out;
-  }, [rows, activeCategoriesByExcelRow, categoryLabelById]);
+  }, [rows, shownCategoriesByExcelRow, categoryLabelById]);
 
   // U1 -- the Category axis. "(Blanks)" is NOT a new blank test: it is the SHARED isMasterSetBlank
   // predicate (the same one behind the server gate, the amber cell fill, the Check-Category filter
@@ -3601,7 +3623,7 @@ const SheetPricingPage = () => {
   // "blank") belongs to no bucket and is excluded while the filter is active, by construction.
   const passesCategoryFilter = (r: PricedRow) => {
     if (categoryFilter.size === 0) return true;
-    const cat = activeCategoriesByExcelRow.get(r.source_row_number);
+    const cat = shownCategoriesByExcelRow.get(r.source_row_number);
     if (isMasterSetBlank(r, cat)) return categoryFilter.has(BLANKS_FILTER_ID);
     const id = cat?.effective_category_id ?? "";
     return id !== "" && categoryFilter.has(id);
@@ -3615,7 +3637,7 @@ const SheetPricingPage = () => {
     // rows the old isNeedsReviewCategory missed). VIEW-ONLY -- never touches counts / Summary / feed.
     // WBC-S8: reads the DISPLAYED version's map, the SAME one the grid's amber fill now reads --
     // the filter and the fill must never disagree about which version they are describing.
-    (!showNeedsReview || isMasterSetBlank(r, activeCategoriesByExcelRow.get(r.source_row_number))) &&
+    (!showNeedsReview || isMasterSetBlank(r, shownCategoriesByExcelRow.get(r.source_row_number))) &&
     // BCS-S13: the % Margin range is ONE MORE TERM of this predicate, which is the whole point of
     // where it lives -- it ANDs with the others for free ("unpriced AND margin under 10%"), it
     // rides the same single `treeDisplayRows` pass, it composes with collapse, and search inherits
@@ -3682,7 +3704,7 @@ const SheetPricingPage = () => {
       // BCS-S13: the matched set is replaced wholesale on each Apply, so identity IS the change
       // signal -- exactly like `activeCategoriesByExcelRow` above.
       marginRangeSet,
-      activeCategoriesByExcelRow,
+      shownCategoriesByExcelRow,
       columnDescriptors,
       collapsed,
       byRowIndex,
@@ -4682,10 +4704,10 @@ const SheetPricingPage = () => {
               size="sm"
               variant="outline"
               className="gap-1.5"
-              disabled={suggestRatesDisabled}
+              disabled={suggestButtonBlockedReason !== null}
               onClick={openSuggestConfirm}
               title={
-                suggestRatesReason ??
+                suggestButtonBlockedReason ??
                 (selectedCount > 0
                   ? `Suggest rates for ${selectedCount} selected row${selectedCount === 1 ? "" : "s"}`
                   : "Suggest rates for the whole sheet")
@@ -5676,7 +5698,7 @@ const SheetPricingPage = () => {
             // WBC-S8: the DISPLAY map -- the version being VIEWED, not always the current one.
             // This prop is the Category column, and feeding it the live map was the reported
             // defect: an older version rendered the CURRENT version's verdicts against its rows.
-            categoriesByExcelRow={activeCategoriesByExcelRow}
+            categoriesByExcelRow={shownCategoriesByExcelRow}
             // CL-6: sheet-has-run gate (= at least one category record exists) -- makes eligible
             // BLANK cells clickable + drives the amber "needs a category" fill. Same size>0 truth
             // that gates the Check-Category filter button below. Reads the DISPLAYED version, so

@@ -46,7 +46,7 @@ export interface ChequeRow {
     /** The typed name for an Others bank, else the bank. */
     bank_label: string;
     /** The Cheque/Payment Date: the paper date, then the day the bank paid it (#1520). */
-    cheque_date: string;
+    cheque_date: string | null;
     /** The day it became Issued; blank while Approval Pending. */
     issue_date?: string | null;
     bank_line?: string | null;

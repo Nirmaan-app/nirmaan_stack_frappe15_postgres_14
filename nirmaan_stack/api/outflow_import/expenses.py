@@ -95,6 +95,7 @@ from nirmaan_stack.services.outflow_import.import_comment import (
 )
 from nirmaan_stack.services.outflow_import.import_created_expense import (
     import_created_expense_holding,
+    import_created_expense_key,
     is_import_created_expense_refusal,
 )
 from nirmaan_stack.services.outflow_import.ledgers import (
@@ -114,6 +115,7 @@ from nirmaan_stack.services.outflow_import.partial_settle import (
 # ADR-0020 (Task 3): the row's status is now DERIVED from its `Outflow Row Match` legs, never
 # written directly by `record_settlement`. See `refresh_row_allocation`.
 from nirmaan_stack.services.outflow_import.row_settlement import (
+    line_source,
     link_statement_file_to_target,
     record_settlement,
     refresh_batch_rollup,
@@ -225,13 +227,14 @@ class TxnIdTickedTwiceError(frappe.ValidationError):
     line holds the Txn Id; the sentence names that Txn Id and the record the person picked. Nothing was written."""
 
 
-def already_imported_sentence(transfer_id: str | None) -> str | None:
-    """"Already imported in batch <batch> as <ledger> <name>." for the Expense the import created for this
-    Txn Id, or `None` when none holds it.
+def already_imported_sentence(key: str | None) -> str | None:
+    """"Already imported in batch <batch> as <ledger> <name>." for the Expense that holds this key of the
+    one-Expense index, or `None` when none holds it. `key` is the refused line's Txn Id, or its line identity on
+    a bank passbook (`import_created_expense.import_created_expense_key`).
 
     ⚠️ CALL IT AFTER A FULL ROLLBACK of the refused write: inside that transaction's snapshot the other
     Expense is invisible."""
-    holder = import_created_expense_holding(transfer_id) if transfer_id else None
+    holder = import_created_expense_holding(key) if key else None
     if not holder:
         return None
     return SKIP_REASON_ALREADY_IMPORTED_AS.format(
@@ -1167,7 +1170,7 @@ def create_expense(
         refresh_row_allocation(staged.name, actor, result)
     except Exception as exc:
         if is_import_created_expense_refusal(exc):
-            _refuse_as_already_imported(staged.transfer_id, exc)
+            _refuse_as_already_imported(staged, doc, exc)
         frappe.db.rollback(save_point=savepoint)
         raise
     frappe.db.release_savepoint(savepoint)
@@ -1178,16 +1181,21 @@ def create_expense(
     return _summary(row, result, doc["import_batch"], statuses)
 
 
-def _refuse_as_already_imported(transfer_id: str, exc: Exception) -> None:
+def _refuse_as_already_imported(staged, doc, exc: Exception) -> None:
     """The one-Expense-per-Txn-Id index refused this Create (spec #1585 C): say "Already imported" and name
-    the Expense, never the database error (user story P9).
+    the Expense, never the database error (user story P9). On a bank passbook the index holds the line's
+    identity, so the Expense named is the one this bank payment already has -- created from another batch's copy
+    of the line, or by a Create of this line that got in first -- never one of a different line that shares its
+    Txn Id.
 
     ⚠️ A FULL ROLLBACK, NOT THE SAVEPOINT'S. The Expense holding the Txn Id was committed after this request's
     snapshot -- that is how every guard before the write missed it -- so it can only be read in a new
     transaction. Nothing of this request is kept: nothing was committed before the write. When nothing holds
     the Txn Id by the time it is read (the holder was Unreconciled meanwhile), the original error stands."""
     frappe.db.rollback()
-    sentence = already_imported_sentence(transfer_id)
+    sentence = already_imported_sentence(
+        import_created_expense_key(line_source(staged.name, doc), staged.name, staged.transfer_id)
+    )
     if not sentence:
         raise exc
     frappe.throw(sentence, title="Already imported", exc=AlreadyImportedError)

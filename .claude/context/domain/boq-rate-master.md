@@ -184,6 +184,14 @@ waiting") - a READ-TIME fallback in `get_boq_match_settings`, never a patch, log
 fields; the two switches, the models and the prices are never defaulted (a blank model still refuses). A model string
 in `services/boq_rate_match/` is a defect. (The older `model` field, its `claude-sonnet-4-6` fallback and
 `_DEFAULT_MODEL` serve Suggest / classification and are deliberately left alone, G8.)
+
+**NO RATE TOOL OFFERS OR TARGETS A MERGED ROW (spec #1773, ticket #1777).** A merged row is priced on its top row, so
+`extraction._rate_editable_excel_rows` (the Suggest population and the match-card set) and `pool.rate_editable` (the
+historical pool) subtract it by #1774's rule, `persist.merged_into_row_by_node`, never by a check of their own. A
+selected-row Suggest run naming one is refused in `_guard_only_rows` before the population check, naming each merged
+row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). On data with no merged
+rows the population and the pool are unchanged.
+
 **THERE IS NO COST CAP IN THE PRODUCT (owner 2026-11-02 23:23, amending R-H2AD: "that $5 limit was just for our
 purpose...a guideline...it should not be a part of the code or setting").** $5 a BoQ is a design guideline the slices
 measure and report; it is never a setting, a constant or a refusal (DEV2-B3 removed B1's `match_cost_cap_usd`, the
@@ -334,7 +342,15 @@ database the last migrate finished on; a restore recreates the database, so the 
 is None only when the mark holds the live oid (any read error refuses). `pool_autobuild.before_migrate` (the
 `hooks.before_migrate` entry) writes a "migrating" mark at the start of EVERY migrate, which also refuses: a migrate
 on a database that already holds a matching mark (no restore) closes the gate too, and a FAILED migrate leaves it
-closed (no build, the 06:00 one included, until a migrate succeeds; the pool then goes stale with no alarm). A build
+closed (no build, the 06:00 one included, until a migrate succeeds; the pool then goes stale). THE POOL ALARM
+(#1794, `pool_alarm.check_pool_alarms`, run by the 5-minute healer after the check, each guarded on its own; never on a
+dev site) writes ONE Error Log row, no notification, per episode: a "migrating" mark whose `at` is over 60 minutes old
+("Match pool: a migrate has held the pool gate closed since <at>"), and a pool file whose mtime is over
+`POOL_MAX_AGE_SEC` (1 day) old ("Match pool: the pool file is more than 1 day old (built <mtime>)"). The 1-day line is
+the owner's (2026-11-28), kept knowing that the 06:00 build is the only refresh: a morning whose build lands later than
+the day before's gets a row while it runs. The episode is
+the title itself (the mark's `at`, the file's mtime): a row with that title already present means no new row, so it
+writes nothing but that row. A build
 already running when a migrate starts is not stopped. The 5-minute check, `daily_pool_rebuild` (returns
 False) and the job body `pool.rebuild_pool` (`pool_job.rebuild`: builds nothing, takes no lock; it asks again once it holds
 the build lock, after a wait of up to `REBUILD_WAIT_SEC`) refuse until then; by hand

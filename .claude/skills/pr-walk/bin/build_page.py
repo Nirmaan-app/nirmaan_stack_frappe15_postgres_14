@@ -150,7 +150,8 @@ button{{font:inherit;color:inherit}}
 @media (max-width:900px){{.nav{{position:static;grid-auto-flow:column;grid-auto-columns:minmax(200px,1fr);overflow-x:auto;padding-bottom:4px}}}}
 .navi{{text-align:left;border:1px solid var(--rule);background:var(--surface);border-radius:10px;padding:10px 12px;cursor:pointer;display:grid;gap:6px}}
 .navi[aria-current="true"]{{box-shadow:inset 0 0 0 1px var(--ink);border-color:var(--ink)}}
-.navi b{{font-weight:600;font-size:15px}} .navi span.n{{font-size:12.5px;color:var(--ink-3)}}
+.navi b{{font-weight:600;font-size:15px;overflow-wrap:anywhere}} .navi span.n{{font-size:12.5px;color:var(--ink-3);overflow-wrap:anywhere}}
+@media (min-width:901px){{.nav{{grid-template-columns:minmax(0,1fr)}} .navi{{grid-template-columns:minmax(0,1fr);min-width:0;width:100%}}}}
 .stage{{display:grid;gap:12px;min-width:0}}
 .claim{{background:var(--paper-2);border-radius:8px;padding:12px 16px;font-size:14.5px}}
 .bar{{display:flex;flex-wrap:wrap;gap:8px;align-items:center}}

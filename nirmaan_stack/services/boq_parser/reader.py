@@ -15,10 +15,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, Mapping, NamedTuple
 
 import openpyxl
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
+
+from nirmaan_stack.services.boq_parser.config import MERGE_PRICE_ROLES, OWN_FIGURE_ROLES
 
 # ------------------------------------------------------------------
 # Bug 17: numeric-to-display-string helper for text-role columns
@@ -77,6 +79,96 @@ def _format_numeric_as_displayed(value: Any, number_format: str | None) -> Any:
 BUG_18_MERGE_PROPAGATION_BLANK_ENABLED: bool = True
 
 # ------------------------------------------------------------------
+# Merged rows (spec #1773): vertical merges over unit / qty / rate / amount columns
+# ------------------------------------------------------------------
+# When True, each covered cell (`covered_rows`) of a data row reports None instead of the top cell's
+# copied value -- in the workbook it is empty, so nothing the client wrote is lost, and the top's
+# figure is never counted twice -- and a merged row gets its top row as RawRow.merged_into_row.
+# Header rows (above first_data_row) and one-row (horizontal) ranges keep today's copying, which
+# multi-area detection reads.
+# Set False for regression isolation only.
+MERGED_ROW_BLANK_ENABLED: bool = True
+
+
+def first_data_row(header_row: int | None, skip_top_rows_after_header) -> int:
+    """The first data row (GLOSSARY): header_row + 1, advanced past the excluded rows that immediately follow the
+    header. An excluded row further down the sheet does not count."""
+    skip = {header_row, *skip_top_rows_after_header}
+    row = (header_row or 0) + 1
+    while row in skip:
+        row += 1
+    return row
+
+
+class CoveredRow(NamedTuple):
+    """A data row with covered cells (`covered_rows`)."""
+    merged_into: int | None   # the row it is priced on when it is a merged row; None when its own qty or rate frees it
+    top: int                  # the nearest top of the merges over its covered cells; its old stored cells hold the
+                              # same copied values as this row's
+    columns: frozenset[str]   # its covered unit / qty / rate / amount columns, which read blank
+
+
+def covered_rows(merged_ranges, merge_roles: Mapping[str, str], data_start: int,
+                 has_figure: Callable[[int, str], bool]) -> dict[int, CoveredRow]:
+    """THE merged-row test (spec #1773); both the parse (`iter_rows`) and the merged-rows job call it.
+    `merge_roles` is {column letter: role} of the sheet's MERGE_ROLE_ROLES columns; `has_figure(row, column)` says
+    whether the sheet's own cell holds a figure (`cell_has_figure`).
+
+    A cell is covered when a vertical merge over its column runs down from the data (the merge's top at or below
+    `data_start`, the first data row; the cell below that top). A row with a covered cell is a merged row of the
+    nearest of those merges' tops (the innermost merge: a Rate merge E3:E5 inside a group Unit merge C2:C5 ties rows
+    4-5 to row 3, not row 2), or of the row that top is itself merged into, unless no covered cell of it is in a
+    rate or amount column (MERGE_PRICE_ROLES) and it holds a figure in a qty or rate column (OWN_FIGURE_ROLES) that
+    no merge covers: that row is priced on its own (owner decision Q1, 2026-11-28). Either way its covered cells hold
+    no value of its own."""
+    covered: dict[int, dict[str, int]] = {}
+    for rng in merged_ranges:
+        if rng.min_row < data_start:
+            continue
+        for c in range(rng.min_col, rng.max_col + 1):
+            col = get_column_letter(c)
+            if col not in merge_roles:
+                continue
+            for r in range(rng.min_row + 1, rng.max_row + 1):
+                covered.setdefault(r, {})[col] = rng.min_row
+    rows: dict[int, CoveredRow] = {}
+    for row in sorted(covered):   # upward first: a row's top is always above it
+        tops = covered[row]
+        top = max(tops.values())
+        freed = (
+            not any(merge_roles[col] in MERGE_PRICE_ROLES for col in tops)
+            and any(role in OWN_FIGURE_ROLES and col not in tops and has_figure(row, col)
+                    for col, role in merge_roles.items())
+        )
+        above = rows.get(top)
+        priced_on = above.merged_into if above and above.merged_into else top
+        rows[row] = CoveredRow(merged_into=None if freed else priced_on, top=top, columns=frozenset(tops))
+    return rows
+
+
+def cell_has_figure(ws) -> Callable[[int, str], bool]:
+    """`covered_rows`' `has_figure` over a worksheet read for its cached values (as the parse reads it): the cell holds
+    a non-zero number or numeric text. "RO" (rate only), a dash, a 0 or other text is no figure. A cell inside a
+    one-row merge across columns reads its merge's value, as the parse copies it sideways."""
+    sideways = {(r, c): (rng.min_row, rng.min_col)
+                for rng in ws.merged_cells.ranges if rng.min_row == rng.max_row
+                for r in (rng.min_row,) for c in range(rng.min_col + 1, rng.max_col + 1)}
+
+    def has_figure(row: int, col: str) -> bool:
+        value = ws.cell(*sideways.get((row, column_index_from_string(col)),
+                                      (row, column_index_from_string(col)))).value
+        if isinstance(value, bool) or value is None:
+            return False
+        if isinstance(value, (int, float)):
+            return value != 0
+        try:
+            return float(str(value).strip().replace(",", "")) != 0
+        except ValueError:
+            return False
+    return has_figure
+
+
+# ------------------------------------------------------------------
 # Data structures
 # ------------------------------------------------------------------
 
@@ -96,6 +188,8 @@ class CellInfo:
 class RawRow:
     row_number: int                          # 1-indexed
     cells: dict[str, CellInfo] = field(default_factory=dict)
+    # Excel row of the top of the vertical merge this row sits below (a merged row), else None.
+    merged_into_row: int | None = None
 
     def get_cell(self, col_letter: str) -> CellInfo | None:
         return self.cells.get(col_letter.upper())
@@ -223,6 +317,8 @@ class BoqReader:
         start_row: int = 1,
         end_row: int | None = None,
         text_role_columns: set[str] | None = None,
+        merge_roles: Mapping[str, str] | None = None,
+        data_start: int = 1,
     ) -> Iterator[RawRow]:
         """
         Yield one RawRow per row, lazy.
@@ -239,6 +335,11 @@ class BoqReader:
         which numeric values are formatted as the author saw them on screen, using
         the cell's number_format. Pass None (default) for unchanged behavior.
         See _format_numeric_as_displayed() for the conversion rules (Bug 17).
+
+        merge_roles: optional {column letter: role} of the unit / qty / rate / amount columns. Each
+        covered row (`covered_rows`, from data_start, the first data row, on) reports its covered
+        cells in those columns as None, and a merged row gets its top as merged_into_row (see
+        MERGED_ROW_BLANK_ENABLED). Pass None (default) for unchanged behavior.
         """
         ws_val = self._wb_values[sheet_name]
         ws_fml = self._wb_formulas[sheet_name]
@@ -247,8 +348,8 @@ class BoqReader:
         # Build a per-invocation lookup for covered cells (inside a merge but
         # not the origin).  Key: (row, col) integer tuple.
         # Value: (range_str, origin_value, origin_formula_text, origin_is_formula,
-        #         origin_number_format)
-        covered_lookup: dict[tuple[int, int], tuple[str, Any, str | None, bool, str | None]] = {}
+        #         origin_number_format, origin_row)
+        covered_lookup: dict[tuple[int, int], tuple[str, Any, str | None, bool, str | None, int]] = {}
         for rng in ws_val.merged_cells.ranges:
             origin_row, origin_col = rng.min_row, rng.min_col
             origin_cell_val = ws_val.cell(origin_row, origin_col)
@@ -271,7 +372,11 @@ class BoqReader:
                         origin_formula_text,
                         origin_is_formula,
                         origin_number_format,
+                        origin_row,
                     )
+
+        covered_by_row = (covered_rows(ws_val.merged_cells.ranges, merge_roles, data_start, cell_has_figure(ws_val))
+                          if MERGED_ROW_BLANK_ENABLED and merge_roles is not None else {})
 
         if end_row is None:
             # Use content-based last-row detection so empty sheets yield nothing
@@ -285,6 +390,7 @@ class BoqReader:
         for row_cells in ws_val.iter_rows(min_row=start_row, max_row=end_row):
             row_num = row_cells[0].row
             cells: dict[str, CellInfo] = {}
+            covered_row = covered_by_row.get(row_num)
 
             for cell_val in row_cells:
                 col_letter = get_column_letter(cell_val.column)
@@ -294,7 +400,8 @@ class BoqReader:
                 covered = covered_lookup.get(coord)
                 if covered is not None:
                     # Covered cell: propagate value, formula, and range from origin.
-                    range_str, origin_value, origin_formula_text, origin_is_formula, origin_number_format = covered
+                    (range_str, origin_value, origin_formula_text, origin_is_formula,
+                     origin_number_format, origin_row) = covered
                     computed_value = origin_value
                     formula_text = origin_formula_text
                     is_formula = origin_is_formula
@@ -335,6 +442,13 @@ class BoqReader:
                 ):
                     computed_value = None
 
+                # Merged rows (spec #1773): a covered unit / qty / rate / amount cell of a data row is
+                # empty in the workbook, so it reports None.
+                if covered_row is not None and col_letter in covered_row.columns:
+                    computed_value = None
+                    formula_text = None
+                    is_formula = False
+
                 # Formatting — always the covered cell's own, never inherited from origin.
                 font_bold = bool(cell_val.font and cell_val.font.bold)
                 fill_rgb = _extract_fill_rgb(cell_val)
@@ -351,7 +465,8 @@ class BoqReader:
                     indent=indent,
                 )
 
-            yield RawRow(row_number=row_num, cells=cells)
+            yield RawRow(row_number=row_num, cells=cells,
+                         merged_into_row=covered_row.merged_into if covered_row is not None else None)
 
     def detect_header_row(
         self, sheet_name: str, scan_top_n: int = 15

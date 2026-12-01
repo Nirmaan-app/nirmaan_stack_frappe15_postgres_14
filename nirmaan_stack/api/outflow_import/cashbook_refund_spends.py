@@ -8,9 +8,10 @@ decides with the answer. Owner decision 1: "has an Expense" is the only test, wh
 counts an Expense the spend's line was Linked to by hand (ADR-0015 Amendment A).
 
 A spend's Expense is, in this order:
-  1. the one its wallet Txn Id is held by: a Settled Expense match row the import created, or any Settled Expense
-     match row of a Cashbook line, a Link included (`import_created_expense.IMPORT_CREATED_EXPENSE_PREDICATE`, the
-     one-Expense-per-Txn-Id index's own rows, so there is at most one);
+  1. the one its wallet Txn Id is held by: a Settled Expense match row of a Cashbook line, created by the import
+     or Linked by a person (the Cashbook rows of `import_created_expense.IMPORT_CREATED_EXPENSE_PREDICATE`, which
+     the one-Expense index keys on the Txn Id, so there is at most one; another source's row is no wallet spend,
+     and a bank passbook's may share its Txn Id with another line's);
   2. else an Expense whose `payment_ref` is the Txn Id, above zero (one keyed in by hand, as the "already booked"
      check finds it), the first created.
 """
@@ -25,6 +26,7 @@ from nirmaan_stack.services.outflow_import.cashbook_refund_expense import SpendE
 from nirmaan_stack.services.outflow_import.cashbook_refunds import refunded_spend_id
 from nirmaan_stack.services.outflow_import.import_created_expense import IMPORT_CREATED_EXPENSE_PREDICATE
 from nirmaan_stack.services.outflow_import.ledgers import EXPENSE_DOCTYPES, PROJECT_EXPENSE_DOCTYPE
+from nirmaan_stack.services.outflow_import.sources import CASHBOOK_SOURCE
 
 
 def refunds_spend_ids(transfer_ids: Iterable[str]) -> list[str]:
@@ -41,8 +43,8 @@ def spend_expenses(spend_ids: Iterable[str]) -> dict[str, SpendExpense]:
         row.transfer_id: (row.target_doctype, row.target_name)
         for row in frappe.db.sql(
             f"""SELECT transfer_id, target_doctype, target_name FROM "tabOutflow Row Match"
-                WHERE transfer_id IN %(ids)s AND {IMPORT_CREATED_EXPENSE_PREDICATE}""",
-            {"ids": ids},
+                WHERE transfer_id IN %(ids)s AND source = %(source)s AND {IMPORT_CREATED_EXPENSE_PREDICATE}""",
+            {"ids": ids, "source": CASHBOOK_SOURCE},
             as_dict=True,
         )
     }

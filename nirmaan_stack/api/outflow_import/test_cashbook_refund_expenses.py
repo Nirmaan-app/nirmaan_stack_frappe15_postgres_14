@@ -159,6 +159,49 @@ class TestTheSpendsExpenseIsReadAsItIsNow(RefundExpenseCase):
         self.assertEqual((found.doctype, found.name, found.expense_type), (spend.doctype, spend.name, retyped))
 
 
+class TestOnlyACashbookLineHoldsAWalletSpend(FrappeTestCase):
+    """Raw rows inside this test's transaction, rolled back: an Expense, and the Settled match row that created it."""
+
+    def tearDown(self):
+        frappe.db.rollback()
+        super().tearDown()
+
+    def _created_expense(self, source: str, transfer_id: str) -> str:
+        """A Non Project Expense a line of `source` with this Txn Id created; its `payment_ref` is not the Txn Id."""
+        name = f"TEST-SPEND-{frappe.generate_hash(length=10)}"
+        frappe.db.sql(
+            """INSERT INTO "tabNon Project Expenses"
+               (name, creation, modified, modified_by, owner, docstatus, idx, amount, status, description, type)
+               VALUES (%s, NOW(), NOW(), 'Administrator', 'Administrator', 0, 0, 640, 'Paid', 'Made-up spend', %s)""",
+            (name, frappe.db.get_value("Expense Type", {"non_project": 1, "project": 0}, "name")),
+        )
+        frappe.db.sql(
+            """INSERT INTO "tabOutflow Row Match"
+               (name, import_row, transfer_id, line_identity, target_doctype, target_name, match_kind,
+                created_by_import, source, creation, modified)
+               VALUES (%s, %s, %s, %s, 'Non Project Expenses', %s, 'Settled', 1, %s, NOW(), NOW())""",
+            (
+                frappe.generate_hash(length=12),
+                f"TESTLINE-{frappe.generate_hash(length=10)}",
+                transfer_id,
+                f"TESTIDENTITY-{frappe.generate_hash(length=10)}",
+                name,
+                source,
+            ),
+        )
+        return name
+
+    def test_an_expense_a_bank_line_created_under_the_same_id_is_not_the_spends(self):
+        wallet_spend, bank_only = (f"TESTSPEND-{frappe.generate_hash(length=10)}" for _ in range(2))
+        spends_expense = self._created_expense("Cashbook", wallet_spend)
+        for _twin_line in range(2):  # a bank passbook may print one Txn Id on two lines, each with its Expense
+            self._created_expense("ICICI Bank Statement", bank_only)
+
+        found = spend_expenses([wallet_spend, bank_only])
+
+        self.assertEqual({spend: expense.name for spend, expense in found.items()}, {wallet_spend: spends_expense})
+
+
 class TestARefundNeedsNoBill(RefundExpenseCase):
     def test_it_is_not_in_the_cashbook_invoice_queue_nor_the_bill_check_pill(self):
         self._stage_and_run()

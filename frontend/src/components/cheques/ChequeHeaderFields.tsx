@@ -33,6 +33,8 @@ interface ChequeHeaderFieldsProps<T extends ChequeHeaderInput, V extends FieldVa
      * cheque (#1516), the bank is shown fixed, not chosen.
      */
     banks?: readonly ChequeBank[];
+    /** False for a Security Deposit, whose Cheque/Payment Date may stay blank (`rules.header_problem`). */
+    chequeDateRequired?: boolean;
     /** Further boxes in the same grid, after the amount (the deposit's issue date). */
     children?: ReactNode;
 }
@@ -51,6 +53,7 @@ export const ChequeHeaderFields = <T extends ChequeHeaderInput, V extends FieldV
     locked,
     saving,
     banks = ALL_BANKS,
+    chequeDateRequired = true,
     children,
 }: ChequeHeaderFieldsProps<T, V>) => {
     const header = asHeaderForm(form);
@@ -178,7 +181,7 @@ export const ChequeHeaderFields = <T extends ChequeHeaderInput, V extends FieldV
                     name="cheque_date"
                     render={({ field }) => (
                         <FormItem>
-                            <FormLabel>{CHEQUE_PAYMENT_DATE_LABEL}<Required />{fromPhoto("cheque_date") && <FromPhotoTag />}</FormLabel>
+                            <FormLabel>{CHEQUE_PAYMENT_DATE_LABEL}{chequeDateRequired && <Required />}{fromPhoto("cheque_date") && <FromPhotoTag />}</FormLabel>
                             <FormControl>
                                 <Input
                                     type="date"

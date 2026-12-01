@@ -36,9 +36,10 @@ def get_cheque_approval(payment_id: str, stage: str = "lead") -> dict | None:
     """The approval dialog's view of the cheque `payment_id` is on, at `stage` ("lead" or "ceo").
 
     Returns `{cheque, cheque_no, bank, status, amount, vendor, vendor_name, status_after_l1, problem,
-    lines: [{payment, record, project, project_name, amount, status}]}`, or None when the payment is on
-    no Payment cheque. `payment` is None on a "No payment yet" line; `problem` is None when the cheque
-    can be approved at `stage`.
+    lines: [{payment, record, project, project_name, amount, status, tds_from_cheque}]}`, or None when the
+    payment is on no Payment cheque. `payment` is None on a "No payment yet" line; `problem` is None when the
+    cheque can be approved at `stage`. `tds_from_cheque` is `{requested, tds, rate}` for a Work Order payment
+    whose approval withholds what its cheque left off the request (ADR-0035 Amendment D), else None.
     """
     frappe.has_permission("Project Payments", "read", doc=payment_id, throw=True)
     return decide.describe(payment_id, stage=_STAGES.get(stage, decide.STAGE_L1))

@@ -49,11 +49,13 @@ import { ProjectInvoiceSummaryCard } from "./components/ProjectInvoiceSummaryCar
 import { ProjectInvoice } from "@/types/NirmaanStack/ProjectInvoice";
 import { ProjectInflows } from "@/types/NirmaanStack/ProjectInflows";
 import { LinkedInflowEntry } from "./config/projectInvoices.config";
+import { groupInflowsByInvoice, LINKED_INFLOWS_FILTERS } from "@/utils/projectInvoices/groupInflowsByInvoice";
 import { Projects } from "@/types/NirmaanStack/Projects";
 import { useDialogStore } from "@/zustand/useDialogStore"; // For managing edit dialog state
 import { Customers } from "@/types/NirmaanStack/Customers";
 import { NirmaanUsers } from "@/types/NirmaanStack/NirmaanUsers";
 import { useHasLoadedOnce } from "@/hooks/useHasLoadedOnce";
+import { isAdminProfile, isDeveloperProfile } from "@/constants/roles";
 
 interface AllProjectInvoicesProps {
   projectId?: string;
@@ -102,7 +104,7 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
   // =================================================================================
   const { role } = useUserData();
   // PMO opens this sheet view-only (owner, 2026-10-28), so it is no longer counted as Admin here.
-  const isAdmin = role === "Nirmaan Admin Profile";
+  const isAdmin = isAdminProfile(role) || isDeveloperProfile(role);
   const isAccountant = role === "Nirmaan Accountant Profile" || role === "Nirmaan Accountant Lead Profile";
   // Edit available to Admin + Accountant; Delete remains Admin-only.
   // `disableActions` (Reports sheet) strips both regardless of role.
@@ -317,24 +319,15 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
     aggregatesConfig: PROJECT_INVOICE_AGGREGATES_CONFIG,
   });
 
-  // --- Side-fetch: inflows posted against each visible invoice ---
-  // One invoice can be paid in multiple inflow chunks. We fetch all
-  // `Project Inflows` whose `invoice` Link points at one of the visible
-  // invoices, then group them by invoice id and stash in the ref.
-  const visibleInvoiceIds = useMemo(
-    () => (projectInvoicesData ?? []).map((inv) => inv.name),
-    [projectInvoicesData]
-  );
-  const { data: inflowsForVisibleInvoices } = useFrappeGetDocList<ProjectInflows>(
+  // --- Side-fetch: inflows posted against invoices ---
+  // One invoice can be paid in multiple inflow chunks. We fetch every
+  // `Project Inflows` row whose `invoice` Link is set (not only the visible
+  // page's): Export writes every invoice and reads this map, so a page-scoped
+  // fetch wrote "--" for each invoice past page 1. Grouped and stashed in the ref.
+  const { data: linkedInflows } = useFrappeGetDocList<ProjectInflows>(
     "Project Inflows",
     {
-      filters: [
-        [
-          "invoice",
-          "in",
-          visibleInvoiceIds.length ? visibleInvoiceIds : ["__none__"],
-        ],
-      ],
+      filters: LINKED_INFLOWS_FILTERS,
       fields: [
         "name",
         "invoice",
@@ -343,30 +336,15 @@ export const AllProjectInvoices: React.FC<AllProjectInvoicesProps> = ({
         "payment_date",
         "inflow_attachment",
       ],
-      limit: 100000,
+      limit: 0,
     },
-    visibleInvoiceIds.length
-      ? `InflowsForInvoices_${visibleInvoiceIds.join(",")}`
-      : null
+    "ProjectInvoicesSheetLinkedInflows"
   );
 
   useEffect(() => {
-    const grouped = new Map<string, LinkedInflowEntry[]>();
-    (inflowsForVisibleInvoices ?? []).forEach((inf) => {
-      if (!inf.invoice) return;
-      const arr = grouped.get(inf.invoice) ?? [];
-      arr.push({
-        name: inf.name,
-        utr: inf.utr,
-        inflow_attachment: inf.inflow_attachment,
-        amount: typeof inf.amount === "number" ? inf.amount : Number(inf.amount) || undefined,
-        payment_date: inf.payment_date,
-      });
-      grouped.set(inf.invoice, arr);
-    });
-    inflowsByInvoiceRef.current = grouped;
+    inflowsByInvoiceRef.current = groupInflowsByInvoice(linkedInflows);
     setMapVersion((v) => v + 1);
-  }, [inflowsForVisibleInvoices]);
+  }, [linkedInflows]);
 
   // --- Dynamic Facet Values ---
   // project / customer / owner facets migrated to the self-fetching facet interface

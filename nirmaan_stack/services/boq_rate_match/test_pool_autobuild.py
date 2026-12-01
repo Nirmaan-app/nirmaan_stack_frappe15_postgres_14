@@ -228,6 +228,13 @@ class TestAutobuild(FrappeTestCase):
 class TestHealerCarriesTheCheck(FrappeTestCase):
     """tasks/match_run_healer.heal_stale_match_runs (the registered 5-minute job) runs the check on the scheduler's call."""
 
+    def setUp(self):
+        # the pool alarm (#1794) runs after the check on the same call; its own tests are in test_pool_alarm
+        from nirmaan_stack.services.boq_rate_match import pool_alarm
+        alarm = patch.object(pool_alarm, "check_pool_alarms", return_value=[])
+        alarm.start()
+        self.addCleanup(alarm.stop)
+
     def test_the_schedulers_call_runs_the_check_once(self):
         from nirmaan_stack.tasks import match_run_healer as H
         with patch.object(AB, "autobuild_pool", return_value={"queued": False, "why": None}) as ab, \

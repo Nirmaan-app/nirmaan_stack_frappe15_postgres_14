@@ -81,7 +81,7 @@ FLAG_FIELDS = [
     "ai_suggestion_status", "ai_suggested_classification", "ai_classification_confidence",
     "ai_suggested_parent", "ai_suggested_is_root",
     "unit", "qty_total", "qty_by_area",
-    "is_excluded", "revision_carry_status",
+    "is_excluded", "revision_carry_status", "merged_into_row",
     "edit_log", "ai_flags_ok", "ai_flags_ok_at",
 ]
 
@@ -253,6 +253,10 @@ def row_flags(row: Any, check_status: str) -> dict:
     if check_status == ai_run_log.CHECK_NOT_RUN:
         return out
     if _get(row, "is_excluded") or _get(row, "revision_carry_status") == COPIED:
+        return out
+    # A merged row's type and parent are set by its merge (#1788): nothing to check, so no flag of any reason
+    # (owner, 2026-11-28; spec #1773 review). Its own unit and qty would otherwise open Check type for good.
+    if (_get(row, "merged_into_row") or 0) > 0:
         return out
 
     parsed_type = _get(row, "classification")

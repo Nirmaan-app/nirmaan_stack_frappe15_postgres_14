@@ -3149,6 +3149,17 @@
     "tabBoQ Sheet"
    ]
   },
+  "nirmaan_stack.services.boq_rate_match.test_pool_alarm": {
+   "seconds": 2.4,
+   "series": [],
+   "writes": [],
+   "reads": [
+    "tabAssignment Rule",
+    "tabBlock Module",
+    "tabServer Script",
+    "tabWorkflow"
+   ]
+  },
   "nirmaan_stack.services.boq_rate_match.test_pool_autobuild": {
    "seconds": 17.8,
    "series": [],

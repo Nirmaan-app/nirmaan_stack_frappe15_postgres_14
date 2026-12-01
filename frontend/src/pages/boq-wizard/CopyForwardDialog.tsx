@@ -8,7 +8,7 @@
  * (get_copy_forward_plan), renders the per-row outcome table + bulk overwrite/keep, collects the
  * user's decisions, and POSTs apply_copy_forward; on success it hands the summary up via
  * onApplied + closes. The SERVER re-derives every outcome + target column (the client cannot force
- * a wrong write); the three hard-skips (non_match / no_rate_column / non_priceable) are shown but
+ * a wrong write); the hard skips (non_match / no_rate_column / merged_row / non_priceable) are shown but
  * never selectable. Default selection: clean rows + conflicts pre-ticked, conflicts default KEEP
  * (a plain confirm copies the clean ones and touches no existing rate).
  *
@@ -188,7 +188,11 @@ export function summarizeCopyForward(
   const kept = summary?.conflicts_kept ?? 0;
   const s = summary?.skipped;
   const skipped =
-    (s?.non_match ?? 0) + (s?.no_rate_column ?? 0) + (s?.non_priceable ?? 0) + (s?.invalid ?? 0);
+    (s?.non_match ?? 0) +
+    (s?.no_rate_column ?? 0) +
+    (s?.merged_row ?? 0) +
+    (s?.non_priceable ?? 0) +
+    (s?.invalid ?? 0);
 
   const landed: string[] = [];
   if (rates > 0) landed.push(countPhrase(rates, "rate", "rates"));

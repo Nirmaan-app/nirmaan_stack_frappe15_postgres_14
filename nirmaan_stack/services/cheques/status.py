@@ -73,6 +73,7 @@ from nirmaan_stack.services.cheques.decide import (
     write_po_terms,
 )
 from nirmaan_stack.services.cheques.lines import cheques_naming
+from nirmaan_stack.services.cheques.payment_mode import wo_cheque_amounts
 from nirmaan_stack.services.cheques.payment_rules import CLEARING_FLAG
 from nirmaan_stack.services.cheques.rules import (
     CANCELLED,
@@ -341,8 +342,17 @@ def _lock_bank_line(doc, name: str):
 
 def _payments_total_problem(line, payments: list[str]) -> str | None:
     """Since the line pays `payments`, their total must be within ₹5 of it, so the line ends Settled, never
-    part allocated."""
-    total = sum(flt(frappe.db.get_value(PAYMENT_DOCTYPE, p, "amount")) for p in payments)
+    part allocated.
+
+    A Work Order cheque payment counts at its cheque line (`payment_mode.wo_cheque_amounts`), what approval
+    leaves it (ADR-0035 Amendment D): still waiting, it is the request (₹30,000), and the bring-forward's
+    approval withholds what the cheque left off (₹600) before it is paid at ₹29,400. A PO payment counts at
+    its own amount, which approval never changes."""
+    cheque_lines = wo_cheque_amounts(payments)
+    total = sum(
+        cheque_lines[p] if p in cheque_lines else flt(frappe.db.get_value(PAYMENT_DOCTYPE, p, "amount"))
+        for p in payments
+    )
     if amounts_match(total, line.amount):
         return None
     return f"its payments add up to {rupees(total)}, but line {line.name} is for {rupees(line.amount)}"

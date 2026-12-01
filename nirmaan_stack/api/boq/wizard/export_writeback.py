@@ -8,6 +8,9 @@ original .xlsx with the user's pricing + annotations stamped IN, and returns its
 for download. It NEVER touches the original on S3 (copy-on-write) and NEVER writes
 amounts, formulas, or structure -- the tendering document is client-owned (governing
 principle 0): we write RATES only (and the user's own color/remark annotations).
+Every merge of the client's file stays (ADR-0052, #1789): a merged item's rate lands in its
+merge's top cell, and a rate stored on a merged row or aimed at a cell a merge covers is left
+out and counted (export_merges.leave_out_merged).
 
 What it stamps, per ticked sheet, onto a fresh copy:
   - RATES (BoQ Cell Pricing, is_current + is_filled): the rate value INTO its
@@ -24,25 +27,24 @@ What it stamps, per ticked sheet, onto a fresh copy:
     the rates-only + formula-skip rule). Applied AFTER the user-color pass, so on a stamped
     rate cell that also carries a user color tag the system teal WINS (the one place a system
     fill beats a user fill -- the aid must be exhaustive over written cells).
-  - REMARKS (BoQ Cell Remark, per-row): a NEW TRAILING COLUMN at the first genuinely-empty
+  - REMARKS (BoQ Cell Remark, per-row): a NEW TRAILING COLUMN at the first free
     column at/after the TRUE data edge (the rightmost MAPPED column from the committed
     column_role_map -- NOT openpyxl max_column, which is inflated by empty styled cells). The
     placement SCANS rightward past any pre-existing content (a stray annotation or a trailing
     column the mapping did not cover -- e.g. an estimator note sitting one column past the
-    mapped edge) so the write-back NEVER overwrites real data yet never dead-ends the export.
+    mapped edge) and any column a merge covers from the header row down (#1786), so the
+    write-back NEVER overwrites real data or writes into a merge, yet never dead-ends the export.
 
 After stamping + saving the copy, a POST-SAVE FIDELITY ASSERTION re-opens the saved file
-and verifies the amount-formula count, merged-range count, worksheet count, and
-defined-name count are unchanged vs the pre-stamp copy -- a mismatch FAILS the export
-(reject-mutates-nothing; nothing is handed to a client and last_exported_at is not stamped).
+and verifies the amount-formula count, worksheet count, defined-name count
+and the merged-range count are unchanged vs the pre-stamp copy -- a
+mismatch FAILS the export (nothing is handed to a client and last_exported_at is not stamped).
 
 Grid-only general-specs sheets (treat_as == "master_preamble") carry no rates/nodes; they
 pass through UNTOUCHED but still count as exported (their last_exported_at is stamped).
 
-Return shape (base64-in-JSON, NOT frappe.local.response.filecontent): the file-only
-download idiom cannot carry the skipped-formula report alongside the bytes, so one JSON
-response carries BOTH -- 5b decodes content_base64 -> Blob -> browser download and surfaces
-skipped_formula_columns.
+Return shape (base64-in-JSON, NOT frappe.local.response.filecontent): the file-only idiom
+cannot carry the skipped-value reports alongside the bytes, so one JSON response carries both.
 
 Public API:
   export_priced_workbook(boq_name, sheet_names) -> dict   [whitelisted POST]
@@ -61,6 +63,10 @@ import openpyxl
 from openpyxl.styles import PatternFill
 from openpyxl.utils import column_index_from_string, get_column_letter
 
+from nirmaan_stack.api.boq.wizard.export_merges import (
+    column_is_free,
+    leave_out_merged_values,
+)
 from nirmaan_stack.api.boq.wizard.sheet_preview import _fetch_boq_file_to_tempfile
 
 _PRICING = "BoQ Cell Pricing"
@@ -153,15 +159,6 @@ def _rightmost_mapped_col_index(column_role_map: dict) -> int:
     return max(idxs) if idxs else 0
 
 
-def _col_is_empty(ws, col_idx: int) -> bool:
-    """True iff every cell in column col_idx is empty across the sheet (no value, no
-    formula). A formula cell has its formula string as .value, so it is caught too."""
-    for r in range(1, (ws.max_row or 0) + 1):
-        if ws.cell(row=r, column=col_idx).value not in (None, ""):
-            return False
-    return True
-
-
 def _stamp_rates(ws, pricing_rows: list[dict]) -> tuple[list[dict], list[tuple]]:
     """Stamp each filled rate into its (col_letter, excel_row) cell -- RATES ONLY.
     PER-CELL FORMULA SKIP: a cell whose data_type == 'f' is LEFT UNTOUCHED and recorded as
@@ -213,11 +210,12 @@ def _apply_colors(ws, color_rows: list[dict]) -> int:
 
 
 def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, header_row) -> str:
-    """Append the remark column at the first genuinely-empty column at/after the TRUE data
+    """Append the remark column at the first free column at/after the TRUE data
     edge and write the header + each remark at its excel_row. SAFE PLACEMENT: scan rightward
     past any column that carries real data (a stray annotation or a trailing column the mapping
-    did not cover) so the write-back never overwrites existing data AND never dead-ends the
-    export. Returns the column letter actually used."""
+    did not cover) or a merge from the header row down (`export_merges.column_is_free`), so the
+    write-back never overwrites existing data AND never dead-ends the export. Returns the column
+    letter used."""
     rightmost = _rightmost_mapped_col_index(column_role_map)
     if rightmost <= 0:
         frappe.throw(
@@ -226,9 +224,10 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
             title="Remark column undefined",
         )
     target_idx = rightmost + 1
-    while not _col_is_empty(ws, target_idx):
-        # A pre-existing cell in this column (e.g. an estimator note one past the mapped edge)
-        # -- step right rather than clobber it. Bounded by Excel's column ceiling.
+    hrow = int(header_row) if (header_row and int(header_row) >= 1) else 1
+    while not column_is_free(ws, target_idx, hrow):
+        # A pre-existing cell or a merge in this column (e.g. an estimator note one past the
+        # mapped edge) -- step right rather than clobber it. Bounded by Excel's column ceiling.
         target_idx += 1
         if target_idx > _MAX_EXCEL_COLS:
             frappe.throw(
@@ -236,9 +235,8 @@ def _write_remark_column(ws, remark_rows: list[dict], column_role_map: dict, hea
                 f"(scanned past the {_MAX_EXCEL_COLS}-column limit).",
                 title="Remark column: no space",
             )
-    target_letter = get_column_letter(target_idx)  # first empty column at/after the data edge
-    hrow = header_row if (header_row and int(header_row) >= 1) else 1
-    ws.cell(row=int(hrow), column=target_idx).value = _REMARK_HEADER
+    target_letter = get_column_letter(target_idx)  # first free column at/after the data edge
+    ws.cell(row=hrow, column=target_idx).value = _REMARK_HEADER
     for r in remark_rows:
         text = r.get("remark")
         if text in (None, ""):
@@ -346,6 +344,7 @@ def _generate_priced_workbook(
     exported: list[str] = []
     skipped_by_sheet: dict[str, list[str]] = {}
     remark_cols: dict[str, str] = {}
+    merged_skipped_by_sheet: dict[str, int] = {}
 
     for sn in sheet_names:
         plan = plans[sn]
@@ -377,6 +376,9 @@ def _generate_priced_workbook(
             order_by="excel_row asc",
         )
 
+        pricing, colors, remarks, merged_skipped = leave_out_merged_values(ws, pricing, colors, remarks, plan.name)
+        if merged_skipped:
+            merged_skipped_by_sheet[sn] = merged_skipped
         skipped, written = _stamp_rates(ws, pricing)
         _apply_colors(ws, colors)
         # System priced-cell highlight LAST so it WINS over any user color on a stamped rate
@@ -425,6 +427,7 @@ def _generate_priced_workbook(
         "content_base64": base64.b64encode(data).decode("ascii"),
         "exported_sheets": exported,
         "skipped_formula_columns": skipped_by_sheet,
+        "merged_row_values_skipped": merged_skipped_by_sheet,
         "remark_columns": remark_cols,
         "last_exported_at": now,
     }
@@ -442,7 +445,10 @@ def export_priced_workbook(boq_name: str = None, sheet_names: Any = None) -> dic
     forever-reference).
 
     Returns {filename, content_type, content_base64, exported_sheets,
-    skipped_formula_columns, remark_columns, last_exported_at}. 5b decodes content_base64 ->
+    skipped_formula_columns, merged_row_values_skipped ({sheet: count of rates, remarks and colours
+    left out because they are stored on a merged row, and of rates aimed at a covered cell of a
+    merge}), remark_columns,
+    last_exported_at}. 5b decodes content_base64 ->
     Blob -> browser download and surfaces skipped_formula_columns.
     URL: /api/method/nirmaan_stack.api.boq.wizard.export_writeback.export_priced_workbook
     """

@@ -40,7 +40,7 @@ from nirmaan_stack.api.boq.wizard.parse_run import _LIST_JSON_FIELDS
 # get_column_letter guarantees ^[A-Z]+$ keys -- the parser's SheetConfig validator (run live via
 # get_stale_sheets on every hub load) rejects any non-A-Z column_role_map key.
 from openpyxl.utils import column_index_from_string, get_column_letter
-from nirmaan_stack.services.role_profiles import PROCUREMENT_PROFILES
+from nirmaan_stack.services.role_profiles import ADMIN_PROFILE, DEVELOPER_PROFILE, PROCUREMENT_PROFILES
 from nirmaan_stack.integrations.controllers.boqs import assert_can_add_boq
 from nirmaan_stack.services import background_ops
 from nirmaan_stack.services.series_lock import SeriesBusy, boq_series, series_lock
@@ -55,7 +55,8 @@ from nirmaan_stack.services.series_lock import SeriesBusy, boq_series, series_lo
 # ---------------------------------------------------------------------------
 
 _WIZARD_ROLE_PROFILES = frozenset({
-    "Nirmaan Admin Profile",
+    ADMIN_PROFILE,
+    DEVELOPER_PROFILE,
     "Nirmaan PMO Executive Profile",
     *PROCUREMENT_PROFILES,
     "Nirmaan Estimates Executive Profile",
@@ -110,6 +111,7 @@ _CLONE_TIMEOUT_SEC = 1200
 _TEMPLATE_ROW_READ_FIELDS = [
     "row_index",
     "source_row_number",
+    "merged_into_row",
     "classification",
     "parent_index",
     "attached_to_index",
@@ -130,8 +132,8 @@ def _copy_template_row(tr: dict, new_boq: str, sheet_name: str) -> dict:
     """Build a NEW BoQ Review Row field-dict from a pre-flattened BoQ Template Row (A1-D2/D3).
 
     - classification / parent_index / attached_to_index / level / path / source_row_number /
-      sl_no_value / description / unit / make_model / is_rate_only / attached_notes are copied
-      VERBATIM -- the template row is already the effective, structure-only baseline.
+      merged_into_row / sl_no_value / description / unit / make_model / is_rate_only /
+      attached_notes are copied VERBATIM -- the template row is already the effective, structure-only baseline.
     - parent_index keeps the -1 "no parent/root" sentinel; attached_to_index keeps the 0
       "not attached" sentinel (NEVER conflate the two -- 0 is a valid row_index).
     - qty/rate/amount are BLANK (left unset -> None).
@@ -151,6 +153,7 @@ def _copy_template_row(tr: dict, new_boq: str, sheet_name: str) -> dict:
         "level": tr.get("level"),
         "path": tr.get("path") or "",
         "source_row_number": tr.get("source_row_number"),
+        "merged_into_row": tr.get("merged_into_row") or 0,  # the merged-row mark (spec #1773)
         "sl_no_value": tr.get("sl_no_value"),
         "description": tr.get("description"),
         "unit": tr.get("unit"),

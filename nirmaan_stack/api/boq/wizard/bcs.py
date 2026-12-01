@@ -92,6 +92,7 @@ from nirmaan_stack.api.boq.wizard.pricing import (
     _coerce_int,
     _committed_descriptors,
     _current_sheet_name,
+    _guard_not_merged_row,
     _guard_sheet_not_locked,
     _resolve_committed_cell,
 )
@@ -544,6 +545,7 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
     docstring's independence section, owner-confirmed 2026-08-02:
       1. the committed cell must exist  (_resolve_committed_cell)
       2. the sheet must not be deliberately locked  (_guard_sheet_not_locked)
+      2b. the row must not be a merged row  (_guard_not_merged_row, #1781)
       3. BCS must be set up on this sheet  (_guard_bcs_ready -- BCS CELLS ONLY)
       4. the single-editor pricing lock   (acquire_or_refresh; a fresh lock held by
          another user REJECTS with the BOQ_PRICING_LOCKED marker and writes nothing)
@@ -581,6 +583,9 @@ def save_row_bcs_rates(boq_name=None, sheet_name=None, excel_row=None,
     node = _resolve_committed_cell(boq_name, sheet_name, excel_row, committed_version)
     # 2. deliberate per-sheet read-only lock -- wins precedence, as in save_cell_price.
     _guard_sheet_not_locked(boq_name, sheet_name, committed_version)
+    # 2b. merged row (#1781) -- its cost belongs to its merge's top row. The one gate this path
+    #     shares with save_cell_price besides the lock: a rule about the row, not about rates.
+    _guard_not_merged_row(node["name"], "Enter its BCS cost")
     # 3. BCS readiness -- guards BCS CELLS ONLY (owner-locked; never the client rate gate).
     _guard_bcs_ready(boq_name, sheet_name, committed_version)
     # 4. single-editor lock, AFTER the guards and BEFORE the write.

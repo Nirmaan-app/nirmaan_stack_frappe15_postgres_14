@@ -10,6 +10,7 @@
   "import_batch",
   "transfer_id",
   "source",
+  "line_identity",
   "target_section",
   "target_doctype",
   "target_name",
@@ -185,11 +186,18 @@
    "fieldtype": "Data",
    "label": "Source",
    "read_only": 1
+  },
+  {
+   "description": "SNAPSHOT at insert, never recomputed. Set only on a line of a bank passbook (duplicates.WIDE_IDENTITY_SOURCES), blank on every other source: a SHA-256 of the settled line's identity as the upload reads it (duplicates.row_identity: Txn Id, amount, date, direction, remarks). Two staged copies of one bank line carry the same value; two different lines that share a Txn Id do not. The one-Expense index keys such a line on it, and on the Txn Id while it is blank.",
+   "fieldname": "line_identity",
+   "fieldtype": "Data",
+   "label": "Line Identity",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-18 23:04:27.103682",
+ "modified": "2026-11-28 15:11:57.347246",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Outflow Row Match",

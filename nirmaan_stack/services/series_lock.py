@@ -15,6 +15,7 @@ after it makes the next statement start a fresh snapshot, which holds everything
 lock taken inside the transaction does not work: the snapshot is already taken (ADR 0048, 0 of 10). The holder
 commits before it unlocks, so the next holder sees its rows; a failure rolls back first, so the unlock runs on a
 usable transaction. A worker that dies drops its connection, and Postgres drops its session locks with it.
+`session_lock` is the same lock for any key: the action-item reconcile holds one per project (#1651).
 
 With N workers, up to N-1 operations that create BoQs wait here, each holding a worker. A web request waits at most
 its `wait_s` (an upload holds the lock for its whole run), then is refused. Each wait that is granted is recorded in
@@ -40,7 +41,6 @@ class SeriesBusy(Exception):
     """The series lock was not granted within the caller's `wait_s`."""
 
 
-@contextmanager
 def series_lock(series: str, wait_s: int | None = None):
     """Hold `series`'s lock for the `with` block, inside a transaction that started after it was granted. Commits on
     a clean exit and rolls back on an exception, both before unlocking.
@@ -49,11 +49,23 @@ def series_lock(series: str, wait_s: int | None = None):
     for its whole run, longer than a request may wait). None waits without limit (a worker).
 
     ⚠️ Commits the caller's open transaction first."""
-    key = f"naming_series:{series}"
+    return session_lock(f"naming_series:{series}", wait_s, record_wait=True)
+
+
+@contextmanager
+def session_lock(key: str, wait_s: int | None = None, record_wait: bool = False):
+    """`series_lock` for any `key`: one holder of `key` at a time, each in a transaction that started after it was
+    granted, so it reads every row the previous holder committed. The project action-item reconcile holds
+    `project_action_items:<project>` (#1651).
+
+    `record_wait`: record a granted wait in `recent_waits()`. Only the series locks do, so other keys never push
+    the series waits out of its last 500.
+
+    ⚠️ Commits the caller's open transaction first."""
     held = False
     frappe.db.commit()
     try:
-        _lock(key, wait_s)
+        _lock(key, wait_s, record_wait)
         held = True
         frappe.db.commit()
         yield
@@ -69,7 +81,7 @@ def series_lock(series: str, wait_s: int | None = None):
                 frappe.logger("series_lock").exception(f"unlock of {key} failed")
 
 
-def _lock(key: str, wait_s: int | None) -> None:
+def _lock(key: str, wait_s: int | None, record_wait: bool) -> None:
     if frappe.db.sql("SELECT pg_try_advisory_lock(hashtext(%s))", (key,))[0][0]:
         return
     started = time.monotonic()
@@ -81,6 +93,8 @@ def _lock(key: str, wait_s: int | None) -> None:
         frappe.db.sql("SELECT pg_advisory_lock(hashtext(%s))", (key,))
     except frappe.QueryTimeoutError as e:
         raise SeriesBusy(key) from e
+    if not record_wait:
+        return
     wait = {"key": key, "wait_s": round(time.monotonic() - started, 3), "at": time.time()}
     try:  # best-effort: the lock is held now, and a cache failure must not leave it held
         frappe.cache().lpush(WAITS_KEY, json.dumps(wait))

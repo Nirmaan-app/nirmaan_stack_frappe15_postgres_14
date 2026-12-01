@@ -24,7 +24,7 @@ from nirmaan_stack.services.boq_parser.classifier import (
     classify_row,
     populate_preamble_candidate_scores,
 )
-from nirmaan_stack.services.boq_parser.config import MappingConfig, SheetConfig
+from nirmaan_stack.services.boq_parser.config import MERGE_ROLE_ROLES, MappingConfig, SheetConfig
 from nirmaan_stack.services.boq_parser.hierarchy import (
     ResolvedRow,
     _apply_priced_preamble_with_children_review_flag_post_pass,
@@ -32,7 +32,7 @@ from nirmaan_stack.services.boq_parser.hierarchy import (
     resolve_hierarchy,
 )
 from nirmaan_stack.services.boq_parser.multi_area_detection import MultiAreaPattern, detect_multi_area_pattern
-from nirmaan_stack.services.boq_parser.reader import BoqReader
+from nirmaan_stack.services.boq_parser.reader import BoqReader, first_data_row
 
 # Column roles whose values are text visible to the user — numeric cell values
 # in these columns should be formatted as the author saw them on screen (Bug 17).
@@ -245,8 +245,21 @@ def parse_boq(file_path: str, config: MappingConfig) -> ParsedBoq:
             if cols:
                 text_role_columns = cols
 
+        # Merged rows (spec #1773): the unit / qty / rate / amount columns, for data rows only
+        # (from the first data row on), so header-row merges keep propagating for area detection.
+        merge_roles = {
+            col: cr.role for col, cr in sheet_config.column_role_map.items()
+            if cr.role in MERGE_ROLE_ROLES
+        }
+        data_start = first_data_row(header_row, sheet_config.skip_top_rows_after_header)
+
         raw_rows = [
-            rr for rr in reader.iter_rows(sheet_name, text_role_columns=text_role_columns)
+            rr for rr in reader.iter_rows(
+                sheet_name,
+                text_role_columns=text_role_columns,
+                merge_roles=merge_roles,
+                data_start=data_start,
+            )
             if rr.row_number not in skip_rows
             and (header_row is None or rr.row_number >= header_row)
         ]

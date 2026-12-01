@@ -85,7 +85,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   Transfer, its bill kept as the record's proof, and Unreconcile hidden where Move accepts the line (#1762), by
   `BIN/walk_move_to_transfer.py`; Move of a card spend to a Won project, still in Pending Invoices Upload -> Credit
   Card with its holder (#1761), by `BIN/walk_card_move.py`; Move of an expense created from a bank or Cashfree line
-  (#1760), by `BIN/walk_bank_move.py`; a Porter line's Move wording and the delivery's details in its dialog, from the
+  (#1760), by `BIN/walk_bank_move.py`; a hand Create on ICICI lines that share one Tran. Id (two different lines each
+  take an expense, one bank line staged twice takes one), by `BIN/walk_icici_one_expense.py`; a Porter line's Move
+  wording and the delivery's details in its dialog, from the
   line and from the expense's edit dialog (#1759), by `BIN/walk_porter_move.py`; the Move's phrase box, its pre-fill
   rules, and the project alias it saves that the next Cashbook import places (#1758), by
   `BIN/walk_cashbook_phrase.py`.
@@ -112,6 +114,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   fake provider that answers 429 above K in flight never halt (#1718; `BIN/fake_ai_provider.py`). The N-worker check,
   `BIN/walk_background_operations.py --workers N`.
 - [Projects](./projects.md): the project list and a project's page.
+- [Software Developer profile](./software_developer.md): a developer and an Admin see the same sidebar, dashboard
+  and Reminders panel, Users badge and Rename Email, Payment Pending Approval, the Expenses review queue, Pending
+  Invoice Approvals and Projects list, each against the env DB (ADR-0055). Walked by
+  `BIN/walk_software_developer.py`.
 - [Vendors](./vendors.md): a vendor's Work Orders tab and its PDF, the Work Order lists' Project and Vendor ⓘ links,
   and Edit Vendor's MSME ID and certificate (#1731), walked by `BIN/walk_vendor_work_orders.py` and
   `BIN/walk_vendor_msme.py`; its Payments sub-tabs and its Cheques tab, read-only for PMO (#1732), walked by
@@ -155,3 +161,15 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   `--part marker-patch` runs the #1649 patch on the env and walks the Cashbook pill before and after it).
   `BIN/walk_cashbook_bill_approval.py` walks #1755: the import's bills Approved on arrival, a person's upload alone
   on Pending Invoice Approvals -> Cashbook, and an import bill Mismatched and Auto-approved on All Invoices.
+- [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
+  shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
+  blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber
+  and opens no picker, so it never needs a category (#1780); and no BCS cost, remark, colour, Looks OK or
+  document-vs-formula input on one, by any path (#1781); on the review screen it is a Note under its top row
+  with no expand caret, and the top row's `Change row type` confirm names the merged rows that stay (#1788); a
+  remark, colour, BCS cost or category stored on one before it was known to be merged shows nowhere (#1773 review).
+  Walked by `BIN/walk_boq_merged_rows.py`; the carries onto merged rows (#1783), applied, by
+  `BIN/walk_boq_merged_rows_carry.py`; the spec's other user stories (counts, Summary, suggestions, freeze, the
+  per-row saves' refusals, rate cut and fill, the revision's own marks) by `BIN/walk_boq_merged_rows_spec.py`; the
+  marking job on old BoQs, their locks and both priced downloads (owner's OK: they fetch from the bucket) by
+  `BIN/walk_boq_merged_rows_job.py`.

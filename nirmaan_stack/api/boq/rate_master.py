@@ -15,6 +15,8 @@ shadowing; user-facing strings are passed plain.)
 import json
 import re
 
+from rq.timeouts import JobTimeoutException
+
 import frappe
 
 ITEM_DOCTYPE = "BoQ Rate Master Item"
@@ -332,6 +334,7 @@ from nirmaan_stack.services.boq_rate_master import csv_exporter  # noqa: E402  (
 from nirmaan_stack.services.boq_suggest_store import store as suggest_store  # noqa: E402  (SRS-1: the Suggest run store)
 from nirmaan_stack.services.boq_suggest_store import rates as suggest_rates  # noqa: E402  (SRS-2: the stored rows' rates)
 from nirmaan_stack.api.boq.wizard import pricing  # noqa: E402  (D8 gate reuse; import UP api->api)
+from nirmaan_stack.services.boq_category import persist  # noqa: E402  (the merged-row rule, spec #1773)
 
 RUN_DOCTYPE = "BoQ Rate Suggestion Run"
 EVENT_DOCTYPE = "BoQ Rate Suggestion Event"
@@ -565,6 +568,17 @@ def _guard_only_rows(boq, sheet_name, cv, only, resume_run_id):
     # SLICE SR-1 (owner 2026-11-16 10:34 / 2026-11-17 13:09): NO "nothing to carry forward" refusal any more. A FIRST
     # run may be a selected-row run -- it reads only the selected rows and carries nothing (_selected_carry_source).
 
+    # A MERGED ROW (spec #1773) is refused in its own words, before the population check: its rate
+    # lives on its top row, so "reload and re-tick" would not help -- the tick itself is wrong.
+    merged = _merged_tops(boq, sheet_name, cv, only)
+    if merged:
+        frappe.throw(
+            " ".join(f"Row {row} is merged with row {top} in the client's file. Price it on row {top}."
+                     for row, top in sorted(merged.items()))
+            + " Untick the merged rows and try again.",
+            title="Merged rows",
+        )
+
     population = _population_rows(boq, sheet_name)
     unknown = sorted(set(only) - population)
     if unknown:
@@ -575,6 +589,23 @@ def _guard_only_rows(boq, sheet_name, cv, only, resume_run_id):
             "The sheet may have been re-classified since you picked them -- reload and try again.",
             title="Rows not eligible",
         )
+
+
+def _merged_tops(boq, sheet_name, cv, rows):
+    """{excel_row: its top row} for the merged rows among `rows` of the committed sheet at version `cv`, by the
+    merged-row rule (persist.merged_into_row_by_node)."""
+    sheet_doc = frappe.db.get_value(
+        _BOQ_SHEET, {"boq": boq, "sheet_name": sheet_name, "commit_version": cv, "is_current": 1}, "name"
+    )
+    if not sheet_doc:
+        return {}
+    row_by_node = dict(frappe.get_all(
+        "BOQ Nodes",
+        filters={"boq": boq, "sheet": sheet_doc, "is_current": 1, "source_row_number": ["in", list(rows)]},
+        fields=["name", "source_row_number"],
+        as_list=True,
+    ))
+    return {row_by_node[name]: top for name, top in persist.merged_into_row_by_node(row_by_node).items()}
 
 
 # ── Run skeleton ────────────────────────────────────────────────────────────────────
@@ -982,7 +1013,8 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
     extraction, WRITE the Suggestion Run doc (prior active -> active=0) at terminal SUCCESS, commit,
     queue the match after a COMPLETE run, and return the run's outcome as the operation's result.
     On an unexpected failure the run is marked failed (its checkpoints kept) and the work raises
-    with that reason, so the operation ends failed in those words. The per-sheet marker is released
+    with that reason, so the operation ends failed in those words; past its RQ time limit it ends in the
+    operation's own time-limit words instead (#1795), its checkpoints kept the same way. The per-sheet marker is released
     either way, but only while it still names this operation: a duplicate ending late frees nothing."""
     # A FRESH run's run_id is this operation's id. Read from the operation itself, never from the
     # per-sheet marker, which a later start may have claimed since.
@@ -1146,7 +1178,7 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             match = _start_match_after_suggest(boq, sheet_name, run_id, scope, resume_run_id)
             if match is not None:
                 payload["match"] = match
-    except Exception:
+    except Exception as exc:
         # Roll back FIRST: after a database error the transaction is aborted, and the Error Log write, the
         # failed mark below would fail with it (#1657). The rollback discards only
         # the uncommitted work since the last checkpoint; every checkpoint was committed as it was taken, so
@@ -1156,11 +1188,17 @@ def _suggest_worker(boq=None, sheet_name=None, resume_run_id=None, only_rows=Non
             frappe.db.rollback()
         except Exception:  # noqa: BLE001
             pass
-        frappe.log_error(title="BoQ suggest worker failed", message=frappe.get_traceback())
+        timed_out = isinstance(exc, JobTimeoutException)
+        traceback = None if timed_out else frappe.get_traceback()
         halt_reason = "The suggestion run stopped unexpectedly. Anything already extracted was kept."
         if run_name:
             _mark_run_failed(run_name, halt_reason)
+        if timed_out:
             frappe.db.commit()
+            # #1795: the operation ends in its own time-limit words (background_ops), as classify and parse do.
+            raise
+        frappe.log_error(title="BoQ suggest worker failed", message=traceback)
+        frappe.db.commit()
         # The operation ends failed in the run's own words (background_ops.run reads a ValidationError's text).
         raise frappe.ValidationError(halt_reason) from None
     finally:
@@ -1416,7 +1454,7 @@ _MANUAL_SOURCE_SHEET = "Manual entry"
 
 def _require_rate_admin():
     """Admin gate for the RM-4a editors -- BEFORE any resolution/write. Reuses the wizard's
-    pricing._is_nirmaan_admin (Administrator OR Nirmaan Admin Profile); never a re-minted copy."""
+    pricing._is_nirmaan_admin (Administrator, the Admin profile or the developer profile); never a re-minted copy."""
     user = frappe.session.user
     if not pricing._is_nirmaan_admin(user):
         frappe.throw(

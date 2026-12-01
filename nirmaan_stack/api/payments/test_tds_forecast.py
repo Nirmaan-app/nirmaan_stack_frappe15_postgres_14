@@ -17,12 +17,14 @@ import json
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from nirmaan_stack.api.payments.project_payments import create_payment_request_for_service
 from nirmaan_stack.api.payments.tds_forecast import forecast_payments_tds, forecast_work_order_tds
 from nirmaan_stack.api.payments.work_order_tds import get_work_order_tds
 from nirmaan_stack.services import payment_tds
+from nirmaan_stack.services.tds_forecast import cheque_figures
 from nirmaan_stack.services.test_tds_borne_by import MISC, MISC_AND_ELECTRICAL, BorneByFixture
 
 PAYMENT = "Project Payments"
@@ -299,3 +301,29 @@ class TestTheApproveDialogsForecast(ProcurementFixture):
                 self._ask({"name": pay})
         finally:
             frappe.set_user("Administrator")
+
+
+class TestWhatApprovingAWorkOrderChequeRecords(FrappeTestCase):
+    """`tds_forecast.cheque_figures` (ADR-0035 Amendment D): one figure for approval, the approve dialogs and the
+    Work Order page. Writes nothing; it needs the site only for its rupee rounding."""
+
+    def test_a_cheque_less_than_the_request_is_vendor_tds_of_the_gap(self):
+        self.assertEqual(
+            cheque_figures(30000, 29400, 1.0),
+            {"rate": 2.0, "tds": 600.0, "vendor_gets": 29400.0, "borne_by": "Vendor"},
+        )
+
+    def test_a_cheque_for_the_whole_request_is_company_tds_at_the_rate(self):
+        # Misc / Transport, a request that chose Company, or no rate at the request (Q2).
+        self.assertEqual(
+            cheque_figures(30000, 30000, 2.0),
+            {"rate": 2.0, "tds": 600.0, "vendor_gets": 30000.0, "borne_by": "Company"},
+        )
+
+    def test_a_one_rupee_short_whole_cheque_is_still_company_tds(self):
+        self.assertEqual(cheque_figures(30000, 29999, 2.0)["borne_by"], "Company")
+        self.assertEqual(cheque_figures(30000, 29999, 2.0)["tds"], 600.0)
+
+    def test_a_whole_cheque_with_no_vendor_rate_records_nothing(self):
+        self.assertIsNone(cheque_figures(30000, 30000, None))
+
