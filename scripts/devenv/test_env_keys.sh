@@ -50,13 +50,13 @@ if [ -n "${AUTH_PLANTED:-}" ] && [[ "${PGOPTIONS:-}" != *"search_path=pg_catalog
   esac
 fi
 case "$q" in
-  *pg_extension*)   # every schema, extension, function, ... the DB holds: a real clone's, plus $AUTH_OBJECTS
+  *pg_extension*)   # the user-made objects the DB holds: a real clone's, plus $AUTH_OBJECTS ("kind<TAB>name<TAB>needle":
+    # Postgres shows it only to a query whose text holds the needle, i.e. that reads its catalog the way that finds it)
     python3 -c '
 import json, sys
-real = [["schema", s] for s in ("pg_toast", "pg_catalog", "information_schema", "public", "pg_temp_3", "pg_toast_temp_3")]
-real += [["extension", "plpgsql"], ["function", "public.find_item_references(text)"]]
+real = [["schema", "pg_temp_3"], ["schema", "pg_toast_temp_3"], ["function", "public.find_item_references(text)"]]
 extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
-print(json.dumps(real + extra))' "${AUTH_OBJECTS:-}" ;;
+print(json.dumps(real + [[k, n] for k, n, needle in extra if needle in sys.argv[2]]))' "${AUTH_OBJECTS:-}" "$q" ;;
   *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
     python3 -c '
 import json, sys
@@ -137,10 +137,22 @@ has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re
 
 # Objects that can change what the app's own SQL reads (an operator "=" on varchar, a function, a cast, a schema the
 # app's search path sees first, ...): only those a real clone holds are allowed.
-for obj in "operator	public.=(character varying,character varying)" "function	public.hunt_eq(character varying,character varying)" \
-           "schema	t_keytest" "cast	character varying -> text" "type	public.mytext" "extension	pgcrypto" \
-           "collation	public.c2" "conversion	public.conv1" "language	plperlu" "access method	am1"; do
+# Each is "kind<TAB>name<TAB>needle" (see the stub). A user-made object is found by its OID (>= 16384, the first one
+# Postgres gives a user object), whatever schema it sits in, pg_catalog and information_schema included.
+for obj in "operator	public.=(character varying,character varying)	pg_operator" \
+           "function	public.hunt_eq(character varying,character varying)	pg_proc" \
+           "schema	t_keytest	pg_namespace" "cast	character varying -> text	pg_cast" "type	public.mytext	pg_type" \
+           "extension	pgcrypto	pg_extension" "collation	public.c2	pg_collation" "conversion	public.conv1	pg_conversion" \
+           "language	plperlu	pg_language" "access method	am1	pg_am" \
+           "function	pg_catalog.hunt_veq(character varying, character varying)	p.oid >= 16384" \
+           "operator	pg_catalog.=(character varying,character varying)	o.oid >= 16384" \
+           "function	information_schema.hunt_t()	p.oid >= 16384" \
+           "trigger	public.tabSingles.hunt_tr	pg_trigger" "rule	public.tabSingles.hunt_r	pg_rewrite" \
+           "event trigger	hunt_evt	pg_event_trigger" "policy	public.__Auth.hunt_p	pg_policy" \
+           "operator class	public.hunt_opc	pg_opclass" "operator family	public.hunt_opf	pg_opfamily" \
+           "text search configuration	public.hunt_ts	pg_ts_config"; do
   fresh "User	password"; AUTH_OBJECTS="$obj" devenv reset "$TASK"
+  obj="${obj%	*}"
   not_rc 0 "reset, ${obj%%	*} ${obj#*	}: refused"; has "${obj#*	}" "reset, ${obj%%	*}: named"
   lacks "re-cloned" "reset, ${obj%%	*}: no migrate"; dropped "reset, ${obj%%	*}: the clone is dropped"
 done

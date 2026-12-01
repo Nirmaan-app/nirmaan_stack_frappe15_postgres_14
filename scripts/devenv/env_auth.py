@@ -65,32 +65,48 @@ THE_TABLE = ["public", "r"]
 
 # What the app's own SQL means depends on more than __Auth: an operator "=" on (varchar, varchar) in public, say,
 # matches the app's lookups exactly and can hand it another row as the Gemini key. So every object that can change how
-# a query resolves is listed, and only those a clone of the dev data is known to hold are allowed: the system schemas,
-# plpgsql, and the five functions production keeps in public. Anything else (an operator, a cast, a type, a collation,
-# a conversion, a language, an access method, a schema the app's search path could see) refuses the clone.
+# a query resolves, or that runs code later (a trigger, a rule, an event trigger, a policy), is listed. Postgres gives
+# every object a user makes an OID of 16384 or more (FirstNormalObjectId), in whatever schema it sits, pg_catalog and
+# information_schema included, so that is how they are found. Only those a clone of the dev data is known to hold are
+# allowed: the five functions production keeps in public, a backend's temp schemas, and views (their _RETURN rules)
+# and the row types of tables and views. Anything else refuses the clone.
 OBJECTS = """SELECT json_agg(json_build_array(k, n)) FROM (
-  SELECT 'schema', nspname::text FROM pg_namespace
-  UNION ALL SELECT 'extension', extname::text FROM pg_extension
+  SELECT 'schema', nspname::text FROM pg_namespace WHERE oid >= 16384
+  UNION ALL SELECT 'extension', extname::text FROM pg_extension WHERE oid >= 16384
   UNION ALL SELECT 'function', n.nspname || '.' || p.proname || '(' || oidvectortypes(p.proargtypes) || ')'
-    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE p.oid >= 16384
   UNION ALL SELECT 'operator', n.nspname || '.' || o.oprname || '(' || format_type(o.oprleft, NULL) || ','
       || format_type(o.oprright, NULL) || ')'
-    FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace WHERE n.nspname <> 'pg_catalog'
+    FROM pg_operator o JOIN pg_namespace n ON n.oid = o.oprnamespace WHERE o.oid >= 16384
   UNION ALL SELECT 'cast', format_type(castsource, NULL) || ' -> ' || format_type(casttarget, NULL)
     FROM pg_cast WHERE oid >= 16384
   UNION ALL SELECT 'type', n.nspname || '.' || t.typname FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND t.typtype <> 'c' AND t.typcategory <> 'A'
+    WHERE t.oid >= 16384
+      AND NOT EXISTS (SELECT 1 FROM pg_class r WHERE r.oid = t.typrelid AND r.relkind <> 'c')
+      AND NOT EXISTS (SELECT 1 FROM pg_type e JOIN pg_class r ON r.oid = e.typrelid
+                      WHERE e.oid = t.typelem AND e.typarray = t.oid AND r.relkind <> 'c')
   UNION ALL SELECT 'collation', n.nspname || '.' || c.collname FROM pg_collation c
     JOIN pg_namespace n ON n.oid = c.collnamespace WHERE c.oid >= 16384
   UNION ALL SELECT 'conversion', n.nspname || '.' || c.conname FROM pg_conversion c
     JOIN pg_namespace n ON n.oid = c.connamespace WHERE c.oid >= 16384
-  UNION ALL SELECT 'language', lanname::text FROM pg_language WHERE oid >= 16384 AND lanname <> 'plpgsql'
+  UNION ALL SELECT 'language', lanname::text FROM pg_language WHERE oid >= 16384
   UNION ALL SELECT 'access method', amname::text FROM pg_am WHERE oid >= 16384
+  UNION ALL SELECT 'operator class', opcname::text FROM pg_opclass WHERE oid >= 16384
+  UNION ALL SELECT 'operator family', opfname::text FROM pg_opfamily WHERE oid >= 16384
+  UNION ALL SELECT 'text search configuration', cfgname::text FROM pg_ts_config WHERE oid >= 16384
+  UNION ALL SELECT 'text search dictionary', dictname::text FROM pg_ts_dict WHERE oid >= 16384
+  UNION ALL SELECT 'text search parser', prsname::text FROM pg_ts_parser WHERE oid >= 16384
+  UNION ALL SELECT 'text search template', tmplname::text FROM pg_ts_template WHERE oid >= 16384
+  UNION ALL SELECT 'foreign data wrapper', fdwname::text FROM pg_foreign_data_wrapper WHERE oid >= 16384
+  UNION ALL SELECT 'foreign server', srvname::text FROM pg_foreign_server WHERE oid >= 16384
+  UNION ALL SELECT 'trigger', tgrelid::regclass::text || '.' || tgname FROM pg_trigger WHERE NOT tgisinternal
+  UNION ALL SELECT 'rule', ev_class::regclass::text || '.' || rulename FROM pg_rewrite
+    WHERE oid >= 16384 AND rulename <> '_RETURN'
+  UNION ALL SELECT 'event trigger', evtname::text FROM pg_event_trigger
+  UNION ALL SELECT 'policy', polrelid::regclass::text || '.' || polname FROM pg_policy
 ) x(k, n)"""
 ALLOWED_OBJECTS = frozenset(
-    [("schema", s) for s in ("pg_catalog", "information_schema", "pg_toast", "public")]
-    + [("extension", "plpgsql")]
-    + [
+    [
         ("function", f"public.{f}")
         for f in (
             "change_category_name(text, text)",
