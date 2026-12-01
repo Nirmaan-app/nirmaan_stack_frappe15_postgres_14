@@ -30,6 +30,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 
 V59 = "rate_master_hvac_all_v59.json"
 V60 = "rate_master_hvac_all_v60.json"
@@ -193,6 +194,7 @@ class TestVrf4AssetV60(FrappeTestCase):
         self.assertTrue(os.path.exists(_asset_path(V59)))
 
     def test_07_live_catalogue_is_v60(self):
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         row = frappe.db.sql('select config from "tabBoQ Rate Category Config" where active=1 and discipline=%s and category_id=%s', ("HVAC", CATEGORY))
         self.assertTrue(row)
         live = json.loads(row[0][0]) if isinstance(row[0][0], str) else row[0][0]
