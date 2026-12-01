@@ -29,8 +29,8 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
+from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 
 V60 = "rate_master_hvac_all_v60.json"
 V61 = "rate_master_hvac_all_v61.json"

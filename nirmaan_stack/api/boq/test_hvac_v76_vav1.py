@@ -22,9 +22,9 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
-from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 
 PREV = "rate_master_hvac_all_v75.json"   # the previous asset
 CUR = "rate_master_hvac_all_v76.json"    # this asset

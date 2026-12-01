@@ -84,10 +84,10 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq import rate_master
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import (cladding_cost, config_validation, csv_exporter, csv_importer,
                                                       extraction, freeze, loader)
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81, asset_as_v81
-from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 
 # The UTF-8 BOM the CSV writer prepends so Excel renders non-ASCII correctly.
 BOM = "\ufeff"
