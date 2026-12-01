@@ -189,8 +189,10 @@ in `services/boq_rate_match/` is a defect. (The older `model` field, its `claude
 `extraction._rate_editable_excel_rows` (the Suggest population and the match-card set) and `pool.rate_editable` (the
 historical pool) subtract it by #1774's rule, `persist.merged_into_row_by_node`, never by a check of their own. A
 selected-row Suggest run naming one is refused in `_guard_only_rows` before the population check, naming each merged
-row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). On data with no merged
-rows the population and the pool are unchanged.
+row and its top row ("Row 8 is merged with row 7 in the client's file. Price it on row 7."). A row a Suggest run stored
+before the merged-rows job marked it is not priced by the store's rates job: its `rates_status` reads "not priced: a
+merged row (merged with row N in the client's file)". On data with no merged rows the population and the pool are
+unchanged.
 
 **THERE IS NO COST CAP IN THE PRODUCT (owner 2026-11-02 23:23, amending R-H2AD: "that $5 limit was just for our
 purpose...a guideline...it should not be a part of the code or setting").** $5 a BoQ is a design guideline the slices
