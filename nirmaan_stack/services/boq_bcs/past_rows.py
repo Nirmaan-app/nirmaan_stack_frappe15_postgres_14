@@ -8,13 +8,18 @@ set, the check BCS-3 / BCS-5 reuse), each match gains three keys:
   sheet's CURRENT committed version (`BoQ Sheet.commit_version` where is_current = 1), i.e. what that past BoQ holds today (the
   same record filter `bcs.get_sheet_bcs_rates` uses for its grid). No record -> all three None (the pop-up shows "-"); a stored
   0 stays 0. Shown whether or not the past sheet's BCS switch is on ("as stored on that past BoQ").
+A past row that is now a merged row (spec #1773, the one rule `persist.merged_into_row_by_node` over its current committed
+node) gets all three None: a BCS record on it is dormant, and a match run stored before the merged-rows marking job still
+names it. Its past rate in the stored run is left as stored.
 For anyone else the three keys are ABSENT from the response (not None, not hidden on screen): nothing is read.
 
 READ ONLY: no write, no commit, no new table, no model call. The stored match results are never changed (only the response
-dicts). One query per batch of up to `_CHUNK` past rows (a sheet's whole match list in one or a few round trips), never one
-per row.
+dicts). Per batch of up to `_CHUNK` past rows, one query for the BCS records and one for the merged-row rule over their nodes
+(a sheet's whole match list in one or a few round trips), never one per row.
 """
 import frappe
+
+from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
 
 BCS_KEYS = ("bcs_supply", "bcs_install", "bcs_combined")
 _CHUNK = 500
@@ -29,20 +34,26 @@ def _past_row_key(m):
 
 def past_row_bcs(keys):
     """{(boq, sheet_name, excel_row): (supply_rate, install_rate, combined_rate)} for every key that has a current BCS record on
-    its sheet's current committed version. Keys without one are simply absent. Read only."""
+    its sheet's current committed version and is not a merged row there. Other keys are simply absent. Read only."""
     keys = sorted(set(keys))
     out = {}
     for i in range(0, len(keys), _CHUNK):
         chunk = keys[i:i + _CHUNK]
         cond = " or ".join(["(r.boq = %s and r.sheet_name = %s and r.excel_row = %s)"] * len(chunk))
         vals = [v for k in chunk for v in k]
-        for b, sn, er, sup, ins, comb in frappe.db.sql(f'''select r.boq, r.sheet_name, r.excel_row,
+        key_by_node = {}
+        for b, sn, er, node, sup, ins, comb in frappe.db.sql(f'''select r.boq, r.sheet_name, r.excel_row, n.name,
                     r.supply_rate, r.install_rate, r.combined_rate
                 from "tabBoQ Row BCS Rate" r
                 join "tabBoQ Sheet" s on s.boq = r.boq and s.sheet_name = r.sheet_name and s.is_current = 1
                     and r.committed_version = s.commit_version
+                left join "tabBOQ Nodes" n on n.sheet = s.name and n.is_current = 1 and n.source_row_number = r.excel_row
                 where r.is_current = 1 and ({cond})''', vals):
             out[(b, sn, int(er))] = (sup, ins, comb)
+            if node:
+                key_by_node[node] = (b, sn, int(er))
+        for node in merged_into_row_by_node(key_by_node):
+            out.pop(key_by_node[node], None)
     return out
 
 
