@@ -867,3 +867,19 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
   one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
   error. (#1794, owner 2026-11-28.)
+
+## Releases
+
+- **Release check** — the read-only verdict, PASS or FAIL, on whether a site has taken the code it runs: every patch
+  in the app's patch list has run there, and every data field has its column. It lists each gap it finds and changes
+  nothing. Run on production after a merge, by hand; not a step of the deploy. *Avoid*: migrate check, health check
+  (that one asks whether the site is up). (#1808, owner 2026-12-02.)
+
+- **Unrun patch** — a patch-list entry with no run recorded for it on the site, so the next migrate would run it. An
+  entry is matched exactly as written, its trailing `#v2`-style tag included: changing the tag makes a new entry, which
+  is unrun until a migrate runs it. A run recorded as skipped (it failed and was passed over) does not count as run.
+  *Avoid*: missing patch, pending migration.
+
+- **Data field** — a doctype field that holds a value in its doctype's own table, so it has a column there. Layout
+  fields (section, column and tab breaks, headings, HTML), child-table fields and every field of a Single doctype are
+  not data fields. *Avoid*: column field, real field.
