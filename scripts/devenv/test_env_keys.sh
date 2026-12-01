@@ -42,10 +42,16 @@ cat > "$T/bin/psql" <<'EOF'
 q="$*"; case " $* " in *" -c "*|*" -Atc "*) ;; *) q="$q $(cat)" ;; esac   # the SQL is on stdin only without -c
 printf '%s\n' "psql $q" >> "$STUB_LOG"
 case "$q" in
-  *pg_namespace*__Auth*)
-    [ -z "${AUTH_SHADOW:-}" ] || python3 -c 'import json,sys; print(json.dumps(sys.argv[1].split()))' "$AUTH_SHADOW" ;;
+  *pg_namespace*__Auth*)   # every relation named __Auth: [schema, relkind]; public's kind is $AUTH_KIND (default r)
+    python3 -c '
+import json, sys
+kind, shadows = sys.argv[1], sys.argv[2].split()
+if "relkind" in sys.argv[3]:
+    print(json.dumps([["public", kind]] + [[s, "r"] for s in shadows]))
+else:
+    print(json.dumps(shadows) if shadows else "")' "${AUTH_KIND:-r}" "${AUTH_SHADOW:-}" "$q" ;;
   *__Auth*)
-    [ "${AUTH_RC:-0}" = 0 ] || { echo "ERROR: relation \"__Auth\" does not exist" >&2; exit "$AUTH_RC"; }
+    [ "${AUTH_RC:-0}" = 0 ] || { echo "ERROR: invalid input syntax for type numeric: \"$SECRET\"" >&2; exit "$AUTH_RC"; }
     case "$q" in *'public."__Auth"'*) ;; *) [ -z "${AUTH_SHADOW:-}" ] || { echo; exit 0; } ;; esac
     with=; case "$q" in *password*) with=1 ;; esac
     python3 -c '
@@ -114,8 +120,18 @@ fresh "User	password"; AUTH_SHADOW="t_keytest" devenv reset "$TASK"
 not_rc 0 "reset, an __Auth outside public with allowed rows in public: refused"
 has '"t_keytest"' "reset, an __Auth outside public: names its schema"; lacks "re-cloned" "reset, an __Auth outside public: no migrate"
 
+# A view (or any relation but a plain table) can show the check one set of rows and the app's role another.
+for kind in v m f p; do
+  fresh "User	password"; AUTH_KIND=$kind devenv reset "$TASK"
+  not_rc 0 "reset, public.__Auth of relkind $kind: refused"; has "kind $kind" "reset, relkind $kind: names the kind"
+  lacks "re-cloned" "reset, relkind $kind: no migrate"; dropped "reset, relkind $kind: the clone is dropped"
+  ! grep -q 'jsonb_build_array(doctype' "$STUB_LOG" && pass "reset, relkind $kind: its rows are never read" \
+    || fail "reset, relkind $kind: its rows were read"
+done
+
 fresh; AUTH_RC=1 devenv reset "$TASK"
 not_rc 0 "reset, __Auth unreadable: refused"; lacks "re-cloned" "reset, __Auth unreadable: stops before the migrate"
+lacks "$SECRET" "reset, __Auth unreadable: psql's error text (which can quote a value) is not printed"
 dropped "reset, __Auth unreadable: the clone is dropped"
 
 fresh "$GK"; rm -rf "$B/sites" "$B/env"; devenv create "$TASK" 0

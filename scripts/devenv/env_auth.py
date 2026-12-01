@@ -7,7 +7,8 @@ __Auth holds every Password field's value. An env DB is cloned from the template
 makes without the AI provider keys (TPL_NO_AI_KEYS_SQL in devenv.sh). A template built by an older devenv.sh kept
 them (#1806), so the clone is checked against an allowed list: the Password fields known to hold no AI provider key.
 Any other pair is refused, the AI settings doctypes' keys and a field no one has listed yet alike. A DB whose __Auth
-cannot be read is refused too. Only the doctype and fieldname columns are read: a value never reaches this script.
+cannot be read, or whose only __Auth is not the plain table public."__Auth" (RELATIONS below), is refused too. Only
+the doctype and fieldname columns are read, and psql's error text is never shown: a value never reaches the screen.
 Runs inside the container (psql on PATH, PGHOST/PGUSER/PGPASSWORD set by devenv.sh). Standard library only.
 """
 
@@ -49,52 +50,61 @@ ALLOWED = frozenset(
     }
 )
 
-# The app reads public."__Auth" (its role has no schema of its own), so that is the table read here, by its full name.
-# An __Auth in any other schema is refused: it is not where the app reads, and an unqualified name could find it first.
-PAIRS = 'SELECT json_agg(DISTINCT jsonb_build_array(doctype, fieldname)) FROM public."__Auth"'
-ELSEWHERE = (
-    "SELECT json_agg(DISTINCT n.nspname::text) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
-    "WHERE lower(c.relname) = lower('__Auth') AND n.nspname <> 'public'"
+# The app reads public."__Auth" (its role has no schema of its own). The one relation by that name (any case) a DB may
+# hold is a plain table (relkind r) in public: every role then reads the same rows. Any other (a view, which can show
+# this superuser one set of rows and the app's role another; a table in another schema, which an unqualified name
+# could find first) refuses the clone. The rows are read only from that table, by its full name.
+RELATIONS = (
+    "SELECT json_agg(json_build_array(n.nspname::text, c.relkind::text)) FROM pg_class c "
+    "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE lower(c.relname) = lower('__Auth')"
 )
+PAIRS = 'SELECT json_agg(DISTINCT jsonb_build_array(doctype, fieldname)) FROM public."__Auth"'
+THE_TABLE = ["public", "r"]
 
 
 def refused(pairs: list[list[str]]) -> list[tuple[str, str]]:
     return sorted({(d, f) for d, f in pairs if (d, f) not in ALLOWED})
 
 
+def is_pairs(value: list) -> bool:
+    return all(isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r) for r in value)
+
+
 def ask(db: str, query: str) -> list:
-    """The query's one JSON value as a list ([] for NULL); ValueError when psql fails or gives anything else."""
+    """The query's one JSON value, a list of string pairs ([] for NULL). ValueError when psql fails or gives anything
+    else. psql's error text is never passed on: it can quote a stored value."""
     got = subprocess.run(
         ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", query], capture_output=True, text=True
     )
     if got.returncode != 0:
-        raise ValueError(got.stderr.strip())
+        raise ValueError(f"psql exited {got.returncode} (its message is not shown: it can quote a stored value)")
     text = got.stdout.strip()
-    value = json.loads(text) if text else []
-    if not isinstance(value, list):
-        raise ValueError("psql gave something other than a list")
+    try:
+        value = json.loads(text) if text else []
+    except ValueError:
+        raise ValueError("psql gave something other than JSON") from None
+    if not isinstance(value, list) or not is_pairs(value):
+        raise ValueError("psql gave something other than a list of pairs")
     return value
 
 
 def main(db: str) -> int:
     try:
-        rows = ask(db, PAIRS)
-        if not all(isinstance(r, list) and len(r) == 2 and all(isinstance(x, str) for x in r) for r in rows):
-            raise ValueError("psql gave something other than (doctype, field) pairs")
-        schemas = ask(db, ELSEWHERE)
-        if not all(isinstance(x, str) for x in schemas):
-            raise ValueError("psql gave something other than schema names")
+        relations = ask(db, RELATIONS)
+        rows = ask(db, PAIRS) if THE_TABLE in relations else []
     except ValueError as e:
-        print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key:", file=sys.stderr)
-        print(f"  {str(e)[:500]}", file=sys.stderr)
+        print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key: {e}", file=sys.stderr)
         return 1
+    others = sorted(tuple(r) for r in relations if r != THE_TABLE)
     bad = refused(rows)
-    if not bad and not schemas:
+    if relations == [THE_TABLE] and not bad:
         print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key)")
         return 0
-    if schemas:
-        names = ", ".join(json.dumps(x) for x in sorted(schemas))
-        print(f"{db} holds an __Auth table outside the public schema, in: {names}", file=sys.stderr)
+    if THE_TABLE not in relations:
+        print(f'{db} has no plain table public."__Auth", so its rows are not read', file=sys.stderr)
+    for schema, kind in others:
+        print(f"{db} holds a relation named __Auth that is not the plain table public.\"__Auth\": schema "
+              f"{json.dumps(schema)}, kind {kind}", file=sys.stderr)
     if bad:
         print(f"{db}'s __Auth holds secrets outside the allowed list (scripts/devenv/env_auth.py):", file=sys.stderr)
         for doctype, field in bad:
