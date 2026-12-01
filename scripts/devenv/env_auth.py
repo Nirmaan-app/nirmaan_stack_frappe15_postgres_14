@@ -101,7 +101,8 @@ OBJECTS = """SELECT json_agg(json_build_array(k, n)) FROM (
   UNION ALL SELECT 'foreign server', srvname::text FROM pg_foreign_server WHERE oid >= 16384
   UNION ALL SELECT 'trigger', tgrelid::regclass::text || '.' || tgname FROM pg_trigger WHERE NOT tgisinternal
   UNION ALL SELECT 'rule', ev_class::regclass::text || '.' || rulename FROM pg_rewrite
-    WHERE oid >= 16384 AND rulename <> '_RETURN'
+    WHERE oid >= 16384 AND NOT (rulename = '_RETURN' AND ev_type = '1'
+      AND EXISTS (SELECT 1 FROM pg_class r WHERE r.oid = ev_class AND r.relkind IN ('v', 'm')))
   UNION ALL SELECT 'event trigger', evtname::text FROM pg_event_trigger
   UNION ALL SELECT 'policy', polrelid::regclass::text || '.' || polname FROM pg_policy
 ) x(k, n)"""
@@ -117,6 +118,35 @@ ALLOWED_OBJECTS = frozenset(
         )
     ]
 )
+# A system object keeps its OID (below 16384) when changed in place: CREATE OR REPLACE on a built-in SQL function, or a
+# superuser's UPDATE of a catalog row. So the system rows of every catalog that maps a name to code are fingerprinted
+# and must equal those of a fresh copy of template0 (which no one connects to), made and dropped by the check.
+SYSTEM = """SELECT json_agg(json_build_array(c, h) ORDER BY c) FROM (
+  SELECT c, md5(string_agg(r, E'\\n' ORDER BY o)) AS h FROM (
+    SELECT 'pg_proc' c, oid o, t::text r FROM pg_proc t WHERE oid < 16384
+    UNION ALL SELECT 'pg_operator', oid, t::text FROM pg_operator t WHERE oid < 16384
+    UNION ALL SELECT 'pg_cast', oid, t::text FROM pg_cast t WHERE oid < 16384
+    UNION ALL SELECT 'pg_type', oid, t::text FROM pg_type t WHERE oid < 16384
+    UNION ALL SELECT 'pg_aggregate', aggfnoid::oid, t::text FROM pg_aggregate t WHERE aggfnoid::oid < 16384
+    UNION ALL SELECT 'pg_amop', oid, t::text FROM pg_amop t WHERE oid < 16384
+    UNION ALL SELECT 'pg_amproc', oid, t::text FROM pg_amproc t WHERE oid < 16384
+    UNION ALL SELECT 'pg_opclass', oid, t::text FROM pg_opclass t WHERE oid < 16384
+    UNION ALL SELECT 'pg_opfamily', oid, t::text FROM pg_opfamily t WHERE oid < 16384
+    UNION ALL SELECT 'pg_am', oid, t::text FROM pg_am t WHERE oid < 16384
+    UNION ALL SELECT 'pg_language', oid, t::text FROM pg_language t WHERE oid < 16384
+    UNION ALL SELECT 'pg_namespace', oid, t::text FROM pg_namespace t WHERE oid < 16384
+    UNION ALL SELECT 'pg_rewrite', oid, t::text FROM pg_rewrite t WHERE oid < 16384
+    UNION ALL SELECT 'pg_trigger', oid, t::text FROM pg_trigger t WHERE oid < 16384
+    UNION ALL SELECT 'pg_collation', oid, t::text FROM pg_collation t WHERE oid < 16384
+    UNION ALL SELECT 'pg_conversion', oid, t::text FROM pg_conversion t WHERE oid < 16384
+    UNION ALL SELECT 'pg_extension', oid, t::text FROM pg_extension t WHERE oid < 16384
+    UNION ALL SELECT 'pg_ts_config', oid, t::text FROM pg_ts_config t WHERE oid < 16384
+    UNION ALL SELECT 'pg_ts_dict', oid, t::text FROM pg_ts_dict t WHERE oid < 16384
+    UNION ALL SELECT 'pg_ts_parser', oid, t::text FROM pg_ts_parser t WHERE oid < 16384
+    UNION ALL SELECT 'pg_ts_template', oid, t::text FROM pg_ts_template t WHERE oid < 16384
+  ) x GROUP BY c
+) y"""
+DB_NAME = re.compile(r"[a-z0-9_]{1,50}")
 TEMP_SCHEMA = re.compile(r"pg_(toast_)?temp_[0-9]+")  # a backend's own, empty in a clone; never searched for functions
 
 
@@ -144,15 +174,7 @@ def ask(db: str, query: str) -> list:
     # The search path is pg_catalog alone, set at connect: a function or operator the DB holds in public (one taking
     # the exact argument types wins over a built-in) can neither answer for the built-ins these queries call nor run
     # as this superuser. Every table is named with its schema.
-    got = subprocess.run(
-        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", query],
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PGOPTIONS": "-c search_path=pg_catalog"},
-    )
-    if got.returncode != 0:
-        raise ValueError(f"psql exited {got.returncode} (its message is not shown: it can quote a stored value)")
-    text = got.stdout.strip()
+    text = psql(db, query)
     try:
         value = json.loads(text) if text else []
     except ValueError:
@@ -162,8 +184,37 @@ def ask(db: str, query: str) -> list:
     return value
 
 
-def main(db: str) -> int:
+def psql(db: str, sql: str) -> str:
+    got = subprocess.run(
+        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-qAt", "-d", db, "-c", sql],
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PGOPTIONS": "-c search_path=pg_catalog"},
+    )
+    if got.returncode != 0:
+        raise ValueError(f"psql exited {got.returncode} (its message is not shown: it can quote a stored value)")
+    return got.stdout.strip()
+
+
+def changed_system_rows(db: str) -> list[str]:
+    """The catalogs whose system rows differ from those of a fresh copy of template0."""
+    ref = f"{db}_sys0"
+    psql("postgres", f'DROP DATABASE IF EXISTS "{ref}"')
     try:
+        psql("postgres", f'CREATE DATABASE "{ref}" TEMPLATE template0')
+        want = dict(map(tuple, ask(ref, SYSTEM)))
+    finally:
+        psql("postgres", f'DROP DATABASE IF EXISTS "{ref}"')
+    got = dict(map(tuple, ask(db, SYSTEM)))
+    return sorted(c for c in set(want) | set(got) if want.get(c) != got.get(c))
+
+
+def main(db: str) -> int:
+    if not DB_NAME.fullmatch(db):
+        print(f"not an env DB name: {json.dumps(db)}", file=sys.stderr)
+        return 1
+    try:
+        system = changed_system_rows(db)
         objects = ask(db, OBJECTS)
         relations = ask(db, RELATIONS)
         rows = ask(db, PAIRS) if THE_TABLE in relations else []
@@ -173,9 +224,12 @@ def main(db: str) -> int:
     strange = unknown_objects(objects)
     others = sorted(tuple(r) for r in relations if r != THE_TABLE)
     bad = refused(rows)
-    if relations == [THE_TABLE] and not bad and not strange:
+    if relations == [THE_TABLE] and not bad and not strange and not system:
         print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key), and no object changes how it reads")
         return 0
+    if system:
+        print(f"{db}'s system catalogs differ from template0's in: {', '.join(system)}; a built-in changed in place "
+              "can change what the app's queries read", file=sys.stderr)
     if strange:
         print(f"{db} holds objects a clone of the dev data does not (ALLOWED_OBJECTS in env_auth.py); any of them can "
               "change what the app's queries read:", file=sys.stderr)

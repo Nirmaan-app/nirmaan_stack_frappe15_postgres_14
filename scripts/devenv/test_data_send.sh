@@ -79,6 +79,15 @@ stopped "an executable bit"; has "devenv.sh" "a changed executable bit is named"
 level_box; mv "$BOXCO/scripts/devenv/devenv.sh" "$BOXH/devenv.sh"; ln -s "$BOXH/devenv.sh" "$BOXCO/scripts/devenv/devenv.sh"; send
 stopped "a symlink to the same bytes"; has "devenv.sh" "the symlink is named"
 
+# ---- the same symlink on both sides, leading out of scripts/devenv to different files: no symlink is allowed at all
+mkdir -p "$LAP/scripts/shared"; echo "print('laptop')" > "$LAP/scripts/shared/x.py"
+ln -s ../shared/x.py "$LAP/scripts/devenv/x.py"
+level_box; mkdir -p "$BOXCO/scripts/shared"; echo "print('stale')" > "$BOXCO/scripts/shared/x.py"; send
+not_rc 0 "the same outward symlink on both sides: send fails"; has "symlink" "the stop says a symlink is not allowed"
+has "x.py" "the symlink is named"; lacks "no bench at" "the same outward symlink: the box's restore never ran"
+! grep -q incoming "$STUB_LOG" && pass "the same outward symlink: nothing copied" || fail "the same outward symlink: copied"
+rm "$LAP/scripts/devenv/x.py"
+
 # ---- a folder only on the box (empty)
 level_box; mkdir "$BOXCO/scripts/devenv/sub"; send
 stopped "an empty folder only on the box"; has "sub" "the folder is named"

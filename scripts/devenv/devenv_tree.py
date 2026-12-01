@@ -8,7 +8,8 @@ own copy of this file is never used). Two folders are the same only when every e
 file's bytes and executable bit, each symlink's target, any other kind of entry by its kind. Two exceptions, each
 written by a program on its own and read by none of the tools: a real `__pycache__` folder (Python reads a .pyc there
 only while it matches its source), and a regular file named `.DS_Store` (macOS Finder's).
-Paths are JSON strings, so a name holding a tab or a newline cannot pass for two entries.
+A folder holding any symlink is refused outright (`list` exits 3, naming it): the same link text can lead to different
+files in two copies, and scripts/devenv holds none. Paths are JSON strings, so a name holding a tab or a newline cannot pass for two entries.
 Standard library only: it runs on the laptop and on the box.
 """
 
@@ -90,7 +91,13 @@ def main(argv: list[str]) -> int:
         if not os.path.isdir(argv[1]):
             print(f"no folder {argv[1]}", file=sys.stderr)
             return 2
-        print("\n".join(entries(argv[1])))
+        listed = entries(argv[1])
+        links = [json.loads(line.split("\t")[1]) for line in listed if line.startswith("link\t")]
+        if links:
+            print(f"a symlink is not allowed in {argv[1]} (two copies could lead to different files): "
+                  f"{', '.join(links)}", file=sys.stderr)
+            return 3
+        print("\n".join(listed))
         return 0
     if len(argv) == 3 and argv[0] == "diff":
         try:

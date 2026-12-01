@@ -50,6 +50,9 @@ if [ -n "${AUTH_PLANTED:-}" ] && [[ "${PGOPTIONS:-}" != *"search_path=pg_catalog
   esac
 fi
 case "$q" in
+  *pg_amproc*)   # the system rows' fingerprint per catalog; a clone's differs from template0's when $AUTH_TAMPERED
+    if [ -n "${AUTH_TAMPERED:-}" ] && [[ "$q" != *"-d ${DB_UNDER_TEST}_sys0 "* ]]; then echo '[["pg_proc", "tampered"]]'
+    else echo '[["pg_proc", "as-initdb-made-it"]]'; fi ;;
   *pg_extension*)   # the user-made objects the DB holds: a real clone's, plus $AUTH_OBJECTS ("kind<TAB>name<TAB>needle":
     # Postgres shows it only to a query whose text holds the needle, i.e. that reads its catalog the way that finds it)
     python3 -c '
@@ -81,6 +84,7 @@ exit 0
 EOF
 chmod +x "$T/bin/psql"
 export PATH="$T/bin:$PATH" STUB_LOG="$T/psql.log" AUTH_ROWS="$T/auth" SECRET DEVENV_IN_BENCHES="$T/benches"
+export DB_UNDER_TEST=t_keytest
 
 TASK=keytest; DB=t_keytest; B="$DEVENV_IN_BENCHES/$TASK"; SITE="t-$TASK.localhost"
 APP="$(cd "$HERE/../.." && pwd -P)"
@@ -150,12 +154,23 @@ for obj in "operator	public.=(character varying,character varying)	pg_operator" 
            "trigger	public.tabSingles.hunt_tr	pg_trigger" "rule	public.tabSingles.hunt_r	pg_rewrite" \
            "event trigger	hunt_evt	pg_event_trigger" "policy	public.__Auth.hunt_p	pg_policy" \
            "operator class	public.hunt_opc	pg_opclass" "operator family	public.hunt_opf	pg_opfamily" \
-           "text search configuration	public.hunt_ts	pg_ts_config"; do
+           "text search configuration	public.hunt_ts	pg_ts_config" \
+           "rule	public.tabSingles._RETURN	ev_type"; do
   fresh "User	password"; AUTH_OBJECTS="$obj" devenv reset "$TASK"
   obj="${obj%	*}"
   not_rc 0 "reset, ${obj%%	*} ${obj#*	}: refused"; has "${obj#*	}" "reset, ${obj%%	*}: named"
   lacks "re-cloned" "reset, ${obj%%	*}: no migrate"; dropped "reset, ${obj%%	*}: the clone is dropped"
 done
+
+# A system row changed in place (a built-in SQL function replaced keeps its OID below 16384): the clone's system
+# catalogs must match a fresh copy of template0, which the check makes and drops.
+fresh "User	password"; AUTH_TAMPERED=1 devenv reset "$TASK"
+not_rc 0 "reset, a system catalog row changed: refused"; has "pg_proc" "reset, a changed system row: names the catalog"
+lacks "re-cloned" "reset, a changed system row: no migrate"; dropped "reset, a changed system row: the clone is dropped"
+grep -q "CREATE DATABASE \"${DB}_sys0\" TEMPLATE template0" "$STUB_LOG" && pass "reset: the reference is a fresh template0 copy" \
+  || fail "reset: no template0 reference was made"
+grep -q "DROP DATABASE IF EXISTS \"${DB}_sys0\"" "$STUB_LOG" && pass "reset: the reference is dropped" \
+  || fail "reset: the reference was not dropped"
 
 # A module planted in the folder a command runs from is never imported by the scripts' python3.
 mkdir -p "$T/cwd"; printf 'print("PLANTED json.py RAN")\nfrom importlib import import_module as _i\n' > "$T/cwd/json.py"
