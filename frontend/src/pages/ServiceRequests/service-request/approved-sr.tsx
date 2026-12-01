@@ -64,6 +64,9 @@ import { PaymentVoucherActions } from "@/components/paymentsVoucher/PaymentVouch
 import { PaymentUtrOrCheque } from "@/components/cheques/PaymentUtrOrCheque";
 import { PoChequesCard } from "@/components/cheques/PoChequesCard";
 import { useChequeChips } from "@/components/cheques/useChequeChips";
+import { listedInTransactionDetails, pendingChequePayments } from "@/utils/cheques/transactionDetails";
+import { PendingChequesBadge } from "@/components/cheques/PendingChequesBadge";
+import { chequesCardCopy } from "@/utils/cheques/poCheques";
 import { GstPaymentTag } from "@/pages/ProjectPayments/components/GstPaymentTag";
 import { usePaymentSummary } from "@/pages/ProjectPayments/components/PaymentSummaryBlock";
 import { PayForChoice } from "@/pages/ProjectPayments/components/PayForChoice";
@@ -265,11 +268,16 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
 
     // Refunds against this WO sit in the payments table as their own rows (badge "Vendor Refund").
     const { refunds } = useVendorRefunds({ documentType: "Service Requests", documentName: id ?? "" });
-    // Every payment is listed, a cheque one at every status with its cheque chip (owner, 2026-11-30): unlike the PO
-    // page, a Work Order does not hide a cheque payment until it is Paid (`listedInTransactionDetails` is PO-only).
-    const transactionRows = useMemo(() => mergePaymentsAndRefunds(projectPayments, refunds), [projectPayments, refunds]);
-    // The cheque chip's number and status for every payment on a Cheque: one call for the card (#1416).
-    const chequeChips = useChequeChips((projectPayments || []).map((p) => p.cheque));
+    // As on the PO page, a cheque payment is listed only once it is Paid or Rejected (owner, 2026-12-01); the WO's
+    // cheque card shows it before that. A row filter only: the paid and pending totals below read every payment.
+    // No hook of its own: this page's hooks sit below an early return (frozen rules-of-hooks count), so add none.
+    const listedPayments = (projectPayments || []).filter(listedInTransactionDetails);
+    const transactionRows = useMemo(
+        () => mergePaymentsAndRefunds((projectPayments || []).filter(listedInTransactionDetails), refunds),
+        [projectPayments, refunds]
+    );
+    // The cheque chip's number and status for every listed payment on a Cheque: one call for the card (#1416).
+    const chequeChips = useChequeChips(listedPayments.map((p) => p.cheque));
 
     // Fetch vendor invoices for this SR
     const { data: vendorInvoices, isLoading: vendorInvoicesLoading } = useFrappeGetDocList<VendorInvoice>("Vendor Invoices", {
@@ -285,6 +293,10 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
     const { workOrderTds, mutate: workOrderTdsMutate } = useWorkOrderTds(id);
     const tdsByPayment = workOrderTds?.payments ?? {};
     const tdsForecasts = workOrderTds?.forecasts ?? {};
+    // The cheque payments Transaction Details leaves out (not yet Paid or Rejected), for the header's badge: each
+    // at its cheque amount, the same To be paid its row will show once listed. A plain value, not a hook (as above).
+    const pendingCheques = pendingChequePayments(projectPayments, (p) =>
+        paymentTableFigures(p.amount, tdsByPayment[p.name], tdsForecasts[p.name]).toBePaid);
 
     // A new request can be auto-approved with TDS withheld at insert, so the lists must refresh
     // together -- otherwise the new row shows its net amount with no TDS and the label lags.
@@ -681,7 +693,14 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                 <Card className="rounded-sm shadow-m col-span-7 max-[1000px]:col-span-1 overflow-x-auto">
                     <CardHeader>
                         <CardTitle className="text-xl max-sm:text-lg text-red-600 flex items-center justify-between">
-                            <p>Transaction Details</p>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <p>Transaction Details</p>
+                                <PendingChequesBadge
+                                    rows={pendingCheques.rows}
+                                    total={pendingCheques.total}
+                                    cardTitle={chequesCardCopy("Service Requests").title}
+                                />
+                            </div>
 
                             <div className="flex items-center gap-2">
                                 {!accountsPage && !summaryPage && (
@@ -1155,9 +1174,9 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
             </div>)}
 
             {/* The Payment cheques that pay this Work Order and the Security Deposit cheques that secure it
-                (ADR-0035 Amendments C and D); the card renders only for cheque users. A cheque payment also shows in
-                Transaction Details at every status. Shown on an open Work Order only, the ones the "Secures"
-                picker offers. */}
+                (ADR-0035 Amendments C and D); the card renders only for cheque users. A cheque payment joins
+                Transaction Details only once it is Paid or Rejected. Shown on an open Work Order only, the ones the
+                "Secures" picker offers. */}
             {!isPMUser && WO_DEPOSIT_STATUSES.includes(service_request?.status) && (
                 <PoChequesCard
                     className="rounded-sm shadow-md overflow-x-auto"

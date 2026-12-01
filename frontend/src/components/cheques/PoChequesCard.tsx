@@ -37,6 +37,9 @@ interface PoChequesCardProps {
  * Amendments C and D): its Payment cheques and the Security Deposit cheques that secure it, in the words of
  * `chequesCardCopy`.
  */
+/** The card's element id: Transaction Details' "Cheque Pending" badge scrolls here on click. */
+export const CHEQUES_CARD_ID = "cheques-issued-card";
+
 export const PoChequesCard = ({ record, className }: PoChequesCardProps) => {
     const { role } = useUserData();
     const allowed = CHEQUE_ACCESS_PROFILES.includes(role);
@@ -57,7 +60,7 @@ export const PoChequesCard = ({ record, className }: PoChequesCardProps) => {
     const copy = chequesCardCopy(record.doctype);
 
     return (
-        <Card className={className ?? "rounded-sm shadow-m col-span-6 overflow-x-auto"}>
+        <Card id={CHEQUES_CARD_ID} className={cn("scroll-mt-20", className ?? "rounded-sm shadow-m col-span-6 overflow-x-auto")}>
             <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
                 <div>
                     <CardTitle className="text-lg">{copy.title}</CardTitle>
