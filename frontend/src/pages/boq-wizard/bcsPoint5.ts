@@ -18,6 +18,7 @@
 import { bcsAmountAxes, type BcsRateKind } from "./bcsColumns";
 import type { RollupColumn, RollupNode } from "./pricingRollup";
 import { resolveDescriptorValue } from "./reviewRender";
+import { isMergedRow } from "./mergedRows";
 import type { BcsRowRate, ColumnDescriptor, PricedRow } from "./boqTypes";
 
 /** The new note line, word for word (R-BCS-181). */
@@ -81,6 +82,7 @@ function supplyByQtyRate(rows: readonly PricedRow[], descriptors: readonly Colum
   if (qty.length === 0 || rate.length === 0) return out;
   for (const r of rows) {
     if (r.source_row_number === null || r.source_row_number === undefined) continue;
+    if (isMergedRow(r)) continue; // #1773: a merged row's figures are dormant and show blank
     const q = qty.reduce((s, d) => s + num(resolveDescriptorValue(r, d)), 0);
     const p = rate.reduce((s, d) => s + num(resolveDescriptorValue(r, d)), 0);
     out.set(r.source_row_number, q * p);

@@ -2575,7 +2575,9 @@ export function computeBcsRowCells(input: {
   // BCS-6a: only a PRICEABLE row (Preamble / Line Item -- `isPriceableType`, the owner-locked priceability axis) has a BoQ
   // amount for the margin. A "Total" / note row ("Other") shows the uploaded file's committed figure on screen, and counting
   // it beside its line items would add the total twice (P3 found 37,84,210 -> 75,68,420 on BOQ-26-00004 'FPS').
-  const leftOut = !isPriceableType(row.node_type) || rowLeftOutOfMargin(row, columnDescriptors, columnFormulas, rowDraftRates);
+  // #1773: a merged row has no BoQ amount either -- a rate it still holds is dormant and its own figures show blank.
+  const leftOut =
+    !isPriceableType(row.node_type) || isMergedRow(row) || rowLeftOutOfMargin(row, columnDescriptors, columnFormulas, rowDraftRates);
   const amountCell = leftOut
     ? ({ kind: "blank", reason: "no_amount" } as BcsComputedCell)
     : bcsTenderedAmountCell(

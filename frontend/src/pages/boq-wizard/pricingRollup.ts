@@ -506,7 +506,8 @@ export function rollupByParent(
       boqByIdx.set(
         r.row_index,
         // BCS-6a: a non-priceable row ("Other": a total / note row) never adds its committed figure (see computeBcsRowCells).
-        !isPriceableType(r.node_type) || rowLeftOutOfMargin(r, columnDescriptors, columnFormulas)
+        // #1773: nor does a merged row -- a rate it still holds is dormant, like its cost above.
+        !isPriceableType(r.node_type) || isMergedRow(r) || rowLeftOutOfMargin(r, columnDescriptors, columnFormulas)
           ? null
           : boqTotalAmount(
               boqFormula,
@@ -605,6 +606,8 @@ export function amountExceptions(
   for (const r of rows) {
     const er = r.source_row_number;
     if (typeof er !== "number") continue;
+    // #1773: a merged row is in no point: its rates, cost and choices are dormant, and it never counts in the margin.
+    if (isMergedRow(r)) continue;
     const priceable = isPriceableLine(r, columnDescriptors);
     // K2c: the 4th point - a Preamble / Line Item row whose rates look wrong, until the user picks a value on one of its cells.
     const picked = amountDescs.some((d) => choiceMap.has(reconChoiceKey(er, d.col)));
