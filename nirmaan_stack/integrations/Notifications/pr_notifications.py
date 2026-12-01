@@ -1,5 +1,6 @@
 import logging
 
+import firebase_admin
 from firebase_admin import messaging
 import frappe
 import time
@@ -151,6 +152,20 @@ def get_allowed_accountants(doc):
     return accountant_users
 
 
+def _firebase_app():
+    """The default Firebase app, started on the first push with the machine's Google login
+    (Application Default Credentials)."""
+    try:
+        return firebase_admin.get_app()
+    except ValueError:
+        pass
+    try:
+        return firebase_admin.initialize_app()
+    except ValueError:
+        # Two threads raced the first push, and the other one started the app.
+        return firebase_admin.get_app()
+
+
 def send_firebase_notification(fcm_token, title, body, click_action_url):
     """Sends a push notification using Firebase Admin SDK.
 
@@ -189,7 +204,7 @@ def send_firebase_notification(fcm_token, title, body, click_action_url):
     )
     try:
         print(f"Sending FCM Notification to {fcm_token} with payload: {message}")
-        response = messaging.send(message)
+        response = messaging.send(message, app=_firebase_app())
         print(f"Successfully sent message: {response}")
         frappe.logger().info(f"Successfully sent message: {response}")
     except Exception as e:
