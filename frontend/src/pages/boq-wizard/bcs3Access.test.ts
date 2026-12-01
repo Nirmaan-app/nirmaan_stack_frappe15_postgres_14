@@ -7,9 +7,10 @@ import path from "path";
 import { describe, expect, it } from "vitest";
 import { canSeeBcsCost, canSeeBoqCommercials } from "./boqAccess";
 import { canDownloadBcsExport } from "./PricedTenderBcsDialog";
+import { DEVELOPER_PROFILE } from "@/constants/roles";
 
 const PROFILES = [
-  "Nirmaan Admin Profile", "Nirmaan Estimates Executive Profile", "Nirmaan PMO Executive Profile", "Nirmaan Billing Executive Profile",
+  "Nirmaan Admin Profile", "Nirmaan Estimates Executive Profile", DEVELOPER_PROFILE, "Nirmaan PMO Executive Profile", "Nirmaan Billing Executive Profile",
   "Nirmaan Procurement Executive Profile", "Nirmaan Procurement Lead Profile", "Nirmaan Project Lead Profile", "Nirmaan Project Manager Profile",
   "Nirmaan Accountant Profile", "Nirmaan HR Executive Profile", "Loading", "Error", "",
 ];
@@ -20,12 +21,15 @@ describe("BCS-3 canSeeBcsCost", () => {
     expect(canSeeBcsCost("Nirmaan Admin Profile", "a@b.c")).toBe(true);
     expect(canSeeBcsCost("Nirmaan Estimates Executive Profile", "a@b.c")).toBe(true);
   });
+  it("(+) the Software Developer sees cost as Admin does (ADR-0055)", () => {
+    expect(canSeeBcsCost(DEVELOPER_PROFILE, "a@b.c")).toBe(true);
+  });
   it("(-) PMO and Billing see the commercials but not the cost; nobody else sees the cost", () => {
     for (const p of ["Nirmaan PMO Executive Profile", "Nirmaan Billing Executive Profile"]) {
       expect(canSeeBoqCommercials(p, "a@b.c"), p).toBe(true);
       expect(canSeeBcsCost(p, "a@b.c"), p).toBe(false);
     }
-    for (const p of PROFILES.slice(4)) expect(canSeeBcsCost(p, "a@b.c"), p).toBe(false);
+    for (const p of PROFILES.slice(5)) expect(canSeeBcsCost(p, "a@b.c"), p).toBe(false);
   });
   it("(+) agrees with canDownloadBcsExport on every profile", () => {
     for (const p of PROFILES) expect(canSeeBcsCost(p, "a@b.c"), p).toBe(canDownloadBcsExport(p, "a@b.c"));

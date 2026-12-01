@@ -152,7 +152,8 @@ export function canSeeBoqCommercials(
  * "Loading" / "Error" fall through to false: withhold until the role is known.
  */
 const BCS_COST_PROFILES: ReadonlySet<string> = new Set([
-  "Nirmaan Admin Profile",
+  ADMIN_PROFILE,
+  DEVELOPER_PROFILE,
   "Nirmaan Estimates Executive Profile",
 ]);
 
