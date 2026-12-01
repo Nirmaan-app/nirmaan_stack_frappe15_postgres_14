@@ -147,27 +147,26 @@ rc_is 2 "a working agent with a final report but a failing check is still waited
 task h1; alive h1; report h1 "DONE (tests in-progress)."
 wait_for h1 --timeout 2
 rc_is 2 "a report saying in-progress, hyphenated, is not final"
-# A final report may name the words in its outcome: "In Progress" is a workflow state, "provisional" a BoQ word, and
-# "login progress" holds "in progress" mid-word. Only the qualifier after DONE makes a report a draft (#1807 review).
-task f1; dod f1 0; report f1 "DONE: the PO list now hides requests In Progress (workflow state)."
-wait_for f1 --timeout 5
-rc_is 0 "a gone agent's DONE report naming the In Progress state in its outcome is final, not crashed"
-same "$OUT" "DONE: the PO list now hides requests In Progress (workflow state)." "and wait prints its Status"
-task f2; alive f2; quiet f2; dod f2 0; report f2 "DONE: BoQ provisional sums are priced; login progress is saved per user."
+# "login progress" holds "in progress" mid-word, so a report naming it is final.
+task f2; alive f2; quiet f2; dod f2 0; report f2 "DONE: login progress is saved per user."
 wait_for f2 --timeout 5
-rc_is 0 "a stalled agent's DONE report naming provisional or login progress in its outcome is final"
+rc_is 0 "a stalled agent's DONE report naming login progress is final"
 task f3; alive f3; report f3 "DONE provisional: the affected tests are still running."
 wait_for f3 --timeout 2
 rc_is 2 "a report whose qualifier before the colon says provisional is not final"
-# The words anywhere else in the report also make it a draft: after the colon, in a later sentence, or inside a
-# parenthetical past a ";", "." or ":" (#1807 review: each of these ended wait early).
+# The words anywhere else in the report, in any case, also make it a draft: after the colon, in a later sentence,
+# inside a parenthetical past a ";", "." or ":", and as the state name "In Progress" or the BoQ's "provisional sums"
+# (#1807 review: each of these ended wait early; the spec exempts no domain name).
 n=0
 for r in "DONE: provisional, the affected tests are still running." "DONE. Still in progress: the review has not run." \
   "DONE (tests green; review in progress)." "DONE (8 of 9 tests pass; provisional until the 9th runs)" \
-  "DONE (v1.2 provisional)" "DONE (review In Progress): the separate review has not run."; do
+  "DONE (v1.2 provisional)" "DONE (review In Progress): the separate review has not run." \
+  "DONE: tests green. Review In Progress." "DONE. In Progress: the browser walk of the PO screen." \
+  "DONE: tests In Progress" "DONE In Progress, tests running" "DONE: all done. Still provisional sums pending." \
+  "DONE: the PO list now hides requests In Progress (workflow state)."; do
   n=$((n + 1)); task "q$n"; alive "q$n"; report "q$n" "$r"
   wait_for "q$n" --timeout 2
-  rc_is 2 "a report saying provisional or in progress outside its first qualifier is not final: $r"
+  rc_is 2 "a report saying provisional or in progress anywhere is not final: $r"
   same "$OUT" "" "and wait prints no Status for it: $r"
 done
 run /bin/bash "$L/scripts/devenv/task.sh" watch
@@ -292,6 +291,11 @@ has "STOP  cannot read the note at $T/unreadable.md" "it says it cannot read the
 : > "$T/empty.md"; tell t1 "$T/empty.md"
 rc_is 1 "tell with an empty note STOPs"
 has "STOP  no note at $T/empty.md (an empty file is none)" "it calls an empty note none"
+mkdir -p "$T/notedir"; echo x > "$T/notedir/a"; : > "$STUB_LOG"
+tell t1 "$T/notedir"
+rc_is 1 "tell with a directory as the note STOPs"
+has "STOP  cannot read the note at $T/notedir" "it says it cannot read the note"
+log_lacks "terminal send" "a note it cannot read, no nudge"
 tell t1
 rc_is 1 "tell with no note file is a usage error"
 has "STOP  usage: task.sh tell <name> <file>" "it prints tell's usage"

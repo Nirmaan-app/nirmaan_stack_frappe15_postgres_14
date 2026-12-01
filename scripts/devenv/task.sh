@@ -273,31 +273,16 @@ row_state() {
 }
 
 # report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
-# saying "provisional" or "in progress" is not final, whatever its first word or wherever it says it (#1807: watcher
-# loops ended on "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word after it).
-# The words are matched whole, in any case and across a wrapped line ("login progress" is not "in progress"). Two
-# domain names that hold them are not the report describing itself, outside the qualifier right after the first
-# word: the BoQ's "provisional sum(s)", and the workflow state "In Progress" written exactly so. "DONE: the PO list
-# hides requests In Progress" is final; "DONE (review In Progress): ...", "DONE: provisional, ...", "DONE (tests
-# green; review in progress)." and "DONE. Still in progress: ..." are not.
+# saying "provisional" or "in progress" is not final, whatever its first word, wherever and in whatever case it says it
+# (#1807: watcher loops ended on "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word
+# after it). The words are matched whole, also across a wrapped line or hyphenated ("login progress" is not
+# "in progress"). No domain name is exempt: a report naming the state In Progress or the BoQ's provisional sums is a
+# draft too, so a final report words them otherwise (spec #1807 allows no exception, and a case rule let
+# "DONE. In Progress: ..." end wait early).
 report_word() {
-  local word text rest qual="" outcome
+  local word text
   text="$(printf '%s\n' "$1" | tr '\n\r\t' '   ')"
-  rest="$(printf '%s\n' "$text" | sed -E 's/^[^[:alnum:]]*[[:alnum:]_]*//; s/^[[:space:]*_]*//')"
-  case "$rest" in
-    '('*) qual="${rest%%)*}" ;;     # a parenthetical runs to its closing ")", past any ":", "." or ";" inside it
-    [[:alnum:]]*)   # no punctuation after the word: a qualifier only when a colon ends it before the outcome begins
-      if printf '%s\n' "$rest" | grep -qE '^[^:.;]*:'; then qual="${rest%%:*}"; fi ;;
-    *) qual="$(printf '%s\n' "$rest" | sed -E 's/[:.;)].*//')" ;;
-  esac
-  outcome="$(printf '%s\n' "$text" \
-    | sed -E 's/(^|[^[:alnum:]])[Pp][Rr][Oo][Vv][Ii][Ss][Ii][Oo][Nn][Aa][Ll][[:space:]]+[Ss][Uu][Mm][Ss]?([^[:alnum:]]|$)/\1#\2/g' \
-    | sed -E 's/(^|[^[:alnum:]])In[[:space:]]+Progress([^[:alnum:]]|$)/\1#\2/g')"   # twice: g skips a back-to-back one
-  outcome="$(printf '%s\n' "$outcome" \
-    | sed -E 's/(^|[^[:alnum:]])[Pp][Rr][Oo][Vv][Ii][Ss][Ii][Oo][Nn][Aa][Ll][[:space:]]+[Ss][Uu][Mm][Ss]?([^[:alnum:]]|$)/\1#\2/g' \
-    | sed -E 's/(^|[^[:alnum:]])In[[:space:]]+Progress([^[:alnum:]]|$)/\1#\2/g')"
-  if printf '%s\n%s\n' "$qual" "$outcome" \
-      | grep -qiE '(^|[^[:alnum:]])(provisional|in[[:space:]-]*progress)([^[:alnum:]]|$)'; then
+  if printf '%s\n' "$text" | grep -qiE '(^|[^[:alnum:]])(provisional|in[[:space:]-]*progress)([^[:alnum:]]|$)'; then
     echo NOT-FINAL; return
   fi
   word="$(printf '%s\n' "$text" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
@@ -833,14 +818,18 @@ case "$CMD" in
     [ -n "$NOTE" ] || die "$TELL_USAGE"
     [ ! -e "$NOTE" ] || [ -r "$NOTE" ] || die "cannot read the note at $NOTE"
     [ -s "$NOTE" ] || die "no note at $NOTE (an empty file is none)"
+    # Read whole on the laptop before anything changes, so a note cat cannot read (a directory, say) leaves no bare
+    # heading in the brief; the "x" keeps the note's trailing newlines.
+    BODY="$(cat -- "$NOTE" 2>/dev/null && echo x)" || die "cannot read the note at $NOTE"
+    BODY="${BODY%x}"
     agent_route || die "box $BOX_NAME has no way to its agents' terminals (box.$BOX_NAME.orca, or box.$BOX_NAME.launch = box, in $DEVBOX_REGISTRY); nothing was changed"
     [ "$AGENT_VIA" = box ] || [ -x "$ORCA" ] || die "no orca CLI at $ORCA, which reaches box $BOX_NAME's terminals; nothing was changed"
     box_reach
     ROOT="$(box_root)"; WT="$ROOT/benches/$NAME/apps/nirmaan_stack"
     # The brief the agent was told to read; one SSH appends the heading and the note, ending it with a newline.
     RC=0
-    { printf '\n## Note from the laptop, %s\n\n' "$(date '+%Y-%m-%d %H:%M')"; cat "$NOTE"
-      [ -z "$(tail -c 1 "$NOTE")" ] || echo; } \
+    { printf '\n## Note from the laptop, %s\n\n%s' "$(date '+%Y-%m-%d %H:%M')" "$BODY"
+      case "$BODY" in *$'\n') ;; *) echo ;; esac; } \
       | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\"" || RC=$?
     case "$RC" in
       0) ok "the note is at the end of $BOX_NAME:~/$DIR/BRIEF.md" ;;
