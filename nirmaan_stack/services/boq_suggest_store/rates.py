@@ -170,10 +170,11 @@ def _json(v):
 
 def sheet_inputs_for(boq, sheet_name, committed_version, records):
     """What the step needs beyond the store, read from the sheet NOW (see the module docstring).
-    -> (page_rows, {excel_row: {"unit", "headings", "resolved_category", "discipline", "description"}}, None) or
-       (None, None, reason) when the sheet's current committed version is not the records'."""
+    -> (page_rows, {excel_row: {"unit", "merged_into_row", "headings", "resolved_category", "discipline", "description"}},
+       None) or (None, None, reason) when the sheet's current committed version is not the records'."""
     from nirmaan_stack.api.boq.wizard.review_screen import get_committed_rows
     from nirmaan_stack.services.boq_category.context_builder import build_sheet_context
+    from nirmaan_stack.services.boq_category.persist import merged_into_row_by_node
     from nirmaan_stack.services.boq_rate_master.extraction import _resolved_categories
     from nirmaan_stack.services.boq_rate_match.pricing_step import PAGE_KEYS
 
@@ -190,12 +191,14 @@ def sheet_inputs_for(boq, sheet_name, committed_version, records):
     resolved = _resolved_categories(boq, sheet_name, cur["commit_version"])
     nodes = [r["boq_node"] for r in records if r.get("boq_node")]
     units = dict(frappe.db.sql('select name, unit from "tabBOQ Nodes" where name in %s', (tuple(nodes),))) if nodes else {}
+    # Spec #1773: a row marked merged since its run (the background marking of older BoQs) takes no rate
+    merged = merged_into_row_by_node(nodes)
     out = {}
     for r in records:
         er = int(r["excel_row"])
         cx = by_row.get(er) or {}
         cat, disc = resolved.get(er, (None, None))
-        out[er] = {"unit": units.get(r.get("boq_node")),
+        out[er] = {"unit": units.get(r.get("boq_node")), "merged_into_row": merged.get(r.get("boq_node")),
                    "headings": [a.get("description") or "" for a in cx.get("ancestors") or []],
                    "resolved_category": cat, "discipline": disc, "description": cx.get("description")}
     return {f"{boq}|{sheet_name}": page}, out, None
@@ -263,13 +266,22 @@ def price_run_record(run_record, *, build_dir=None, timeout=None):
             if why:
                 outcomes = [(r, not_computed(why), {}, {"inputs": {"committed_version": cv}}, None) for r in recs]
             else:
-                step_rows = [step_row(r, inputs) for r in recs]
+                # Spec #1773: a merged row is never priced; it names the top row that carries its figures
+                outcomes = []
+                to_price = []
+                for r in recs:
+                    top = (inputs.get(int(r["excel_row"])) or {}).get("merged_into_row")
+                    if top:
+                        outcomes.append((r, not_computed(f"a merged row (merged with row {top} in the client's file)"),
+                                         {}, {"inputs": {"committed_version": cv, "merged_into_row": top}}, None))
+                    else:
+                        to_price.append(r)
+                step_rows = [step_row(r, inputs) for r in to_price]
                 kw = {"build_dir": build_dir}
                 if timeout:
                     kw["timeout"] = timeout
-                res = pricing_step.price_rows(page_rows, step_rows, **kw)
-                outcomes = []
-                for r, sr in zip(recs, step_rows):
+                res = pricing_step.price_rows(page_rows, step_rows, **kw) if step_rows else {"available": True, "rows": {}}
+                for r, sr in zip(to_price, step_rows):
                     used = {"committed_version": cv, "unit": sr["unit"], "resolved_category": sr["resolved_category"],
                             "discipline": sr["discipline"], "headings": len(sr["headings"])}
                     if not res.get("available"):

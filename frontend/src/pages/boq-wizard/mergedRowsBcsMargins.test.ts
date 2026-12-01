@@ -72,9 +72,10 @@ describe("PR #1803 x #1773: the Summary panel and the BoQ summary", () => {
     expect(res.bcs!.grand.cost).toBe(FIX.expected.summary_cost - ROW60_COST);
   });
 
-  it("(-) the BoQ summary's line, handed the merged row's stored cost, leaves it out of the BoQ amount and of points 1 - 3", () => {
+  it("(-) the BoQ summary's line, handed the merged row's stored cost, leaves it out of the BoQ amount, the BCS cost and points 1 - 3", () => {
     const f = sheetFigures({ rows, descriptors, formulas, recon, bcsOn: true, qtySource, amountSource, rates: bcsRates });
     expect(f.boqAmount).toBe(FIX.expected.summary_amount - ROW60_AMOUNT);
+    expect((f.bcsSupply ?? 0) + (f.typedInstall ?? 0)).toBe(FIX.expected.summary_cost - ROW60_COST);
     expect(f.exceptions!.leftOut).not.toContain(MERGED_ER);
     expect(f.exceptions!.keptDocument).not.toContain(MERGED_ER);
     expect(f.exceptions!.fileRate).not.toContain(MERGED_ER);
