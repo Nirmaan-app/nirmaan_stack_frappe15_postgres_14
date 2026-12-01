@@ -2,7 +2,7 @@
 Amendment D) on its env and on an env of develop, before vs after. The branch has no PR.
 
     python3 .claude/skills/pr-walk/bin/walk_branch_wo_cheque_payments.py <out dir> --after <env> --before <env> \
-        [--password <pw>] [--sides before after] [--only c16] [--dry] [--recheck]
+        [--password <pw>] [--sides before after] [--before-text <file>] [--only c16] [--dry] [--recheck]
     python3 .claude/skills/pr-walk/bin/walk_branch_wo_cheque_payments.py <merged dir> --after <env> --before <env> \
         --merge <first walk dir> <c16 walk dir>
 
@@ -67,6 +67,9 @@ ap.add_argument("--after", required=True, help="the env on the branch")
 ap.add_argument("--before", required=True, help="the env on develop at the branch's base")
 ap.add_argument("--password", default="WalkPw-WoChq")
 ap.add_argument("--sides", nargs="+", default=["before", "after"], choices=["before", "after"])
+ap.add_argument("--before-text", metavar="FILE",
+                help="with --sides after: the develop PO dialog's text from an earlier run's po-dialog-before.txt, "
+                     "for c14's text-and-order comparison (the before side is not walked)")
 ap.add_argument("--dry", action="store_true", help="pick the records and print them; write nothing")
 ap.add_argument("--recheck", action="store_true",
                 help="re-read the DB checks of an earlier run in <out dir> (its walk.json and state.json): c10 by "
@@ -377,12 +380,34 @@ def hover_badge(page) -> str:
     b.scroll_into_view_if_needed()
     b.hover()
     tip(page).wait_for(timeout=10_000)
-    page.wait_for_timeout(400)
+    tip(page).evaluate("e => Promise.all(e.getAnimations({subtree: true}).map(a => a.finished))")
+    page.wait_for_timeout(200)
     lines = []
     for ln in tip(page).inner_text().splitlines():
         if ln.strip() and ln.strip() not in lines:
             lines.append(ln.strip())
     return "\n".join(lines)
+
+
+def hover_want(cid, role, pend, no) -> str:
+    """The hover's line for cheque `no`, from the same pending() read the badge count comes from: its cheque line's
+    amount and its status. With no DB row the check fails (no status is assumed)."""
+    p = next((p for p in pend if p.get("cheque_no") == no), None)
+    w.check(cid, role, f"DB: cheque {no}'s payment is among the record's waiting cheque payments",
+            f"{p.get('status')} {cheque_amount(p)}" if p else f"no row among {len(pend)}", p is not None)
+    return f"Cheque {no} · {rr(cheque_amount(p))} · {p['status']}" if p else f"Cheque {no} · (no DB row)"
+
+
+def txn_shown(page, cid, role) -> bool:
+    """Check Transaction Details rendered (its header), so a row counted as absent is absent, not unrendered."""
+    try:
+        txn_title(page).wait_for(timeout=15_000)
+        ok = True
+    except Exception:
+        ok = False
+    w.check(cid, role, "Transaction Details rendered (its header is on the page)", "header shown" if ok else
+            "no header", ok)
+    return ok
 
 
 def badge_step(page, cid, side, role, user, caption, expect_n, wants=(), click=None) -> str:
@@ -423,6 +448,7 @@ def tooltip_on_screen(page) -> tuple:
 
 
 def no_badge(page, cid, side, role, user, caption, kind="must") -> None:
+    txn_shown(page, cid, role)
     n = badge_count(page)
     w.check(cid, role, f"{side}: no \"Cheque Pending\" badge in the Transaction Details header",
             "no badge" if n is None else f"Cheque Pending {n}", n is None, kind=kind)
@@ -841,16 +867,16 @@ def pe_after(side: str) -> None:
         w.check("c9", PE, f"the cheques card shows cheque {no} right after the request, without a reload", str(shown), shown)
         wstep(page, "c9", side, PE, u, f"No reload: the cheques card lists cheque {no}, Approval Pending.",
                pins=[pin(crow if shown else card, f"cheque {no}" if shown else "cheque missing", "info" if shown else "must")])
+        txn_shown(page, "c9", PE)
         trow = txn_row(page, f"Cheque {no}")
         listed = trow.count() > 0
         w.check("c9", PE, "Transaction Details does NOT list the waiting cheque payment (the PO rule)",
                 trow.first.inner_text().replace("\n", " ")[:160] if listed else "no row", not listed)
         pend = pending(side, "Service Requests", wo)
-        mine = next((p for p in pend if p.get("cheque_no") == no), {})
+        want = hover_want("c9", PE, pend, no)
         badge_step(page, "c9", side, PE, u, f"Transaction Details: no row for the waiting payment; its header shows "
-                   f"\"Cheque Pending {len(pend)}\". Hover: cheque {no} at the request's to-be-paid {rr(net)}, "
-                   f"{mine.get('status', 'Requested')}.", len(pend),
-                   wants=[f"Cheque {no} · {rr(net)} · {mine.get('status', 'Requested')}"])
+                   f"\"Cheque Pending {len(pend)}\". Hover: \"{want}\" (the cheque, {rr(net)} written).", len(pend),
+                   wants=[want])
         if listed:
             wstep(page, "c9", side, PE, u, "The waiting cheque payment is still listed.",
                   pins=[pin(trow, "listed, though not Paid / Rejected", "must")])
@@ -910,8 +936,7 @@ def pe_after(side: str) -> None:
             st["cheques"][slot] = no
             if slot == "C":
                 pend = pending(side, "Service Requests", wo)
-                stat = next((p["status"] for p in pend if p.get("cheque_no") == no), "Requested")
-                st["c7_want"] = f"Cheque {no} · {rr(f['vendor_gets'])} · {stat}"
+                st["c7_want"] = hover_want("c7", PE, pend, no)
                 badge_step(page, "c7", side, PE, u, f"{wo} at the request: its waiting row is hidden; the badge's "
                            f"hover reads cheque {no} at {rr(f['vendor_gets'])} ({rs(f['tds'], False)} TDS at "
                            f"{pct(f['rate'])}% off {rs(AMOUNT, False)}).", len(pend), wants=[st["c7_want"]])
@@ -1171,13 +1196,14 @@ def admin_after(side: str) -> None:
                 p.get("amount") == AMOUNT and t.get("borne_by") == "Company" and t.get("tds_amount") == f["tds"])
         open_wo(page, "c5", side, ADMIN, u, wo)
         nb = st["cheques"]["B"]
+        txn_shown(page, "c5", ADMIN)
         trow = txn_row(page, f"Cheque {nb}")
         w.check("c5", ADMIN, f"the approved ({p.get('status')}) cheque payment is NOT listed in Transaction Details",
                 f"{trow.count()} rows with its chip", trow.count() == 0)
         pend = pending(side, "Service Requests", wo)
         badge_step(page, "c5", side, ADMIN, u, f"Approved, {p.get('status')}: no row in Transaction Details; the "
                    f"badge's hover lists cheque {nb} at the whole {rr(AMOUNT)}.", len(pend),
-                   wants=[f"Cheque {nb} · {rr(AMOUNT)} · {p.get('status')}"])
+                   wants=[hover_want("c5", ADMIN, pend, nb)])
         crow = cheques_card(page).get_by_role("row").filter(has_text=nb)
         bears = page.get_by_role("row").filter(has_text=nb).get_by_role("button", name="Company Bears TDS").count()
         w.check("c5", ADMIN, f"the cheques card lists cheque {nb}", f"{crow.count()} rows", crow.count() > 0)
@@ -1390,8 +1416,16 @@ def admin_c18(side: str) -> None:
         b = badge(page)
         if b.count():
             b.first.scroll_into_view_if_needed()
-        ring0 = shadow(b) if b.count() else ""
         seen0, y0 = in_view(page, card) if card.count() else (False, None)
+        if b.count():
+            look = b.first.evaluate("e => ({tag: e.tagName, text: e.innerText.replace(/\\s+/g, ' ').trim(), "
+                                    "bg: getComputedStyle(e).backgroundColor, color: getComputedStyle(e).color, "
+                                    "pill: getComputedStyle(e.querySelector('span')).borderRadius})")
+            w.check("c18", ADMIN, "the badge is a <button> that looks as before: \"Cheque Pending\" and a round count "
+                    "pill, yellow (bg yellow-50 rgb(254, 252, 232), text yellow-800 rgb(133, 77, 14))", json.dumps(look),
+                    look["tag"] == "BUTTON" and look["text"] == f"Cheque Pending {n}"
+                    and look["bg"] == "rgb(254, 252, 232)" and look["color"] == "rgb(133, 77, 14)"
+                    and look["pill"].startswith("9999"))
         text = badge_step(page, "c18", side, ADMIN, u, f"DB: {n} cheque payment(s) of {wo} not Paid / Rejected, "
                           f"{rr(total)} in all. The badge says {n}; the hover gives the total and each cheque. "
                           "Click the badge.", n, wants=wants, click=b if b.count() else None)
@@ -1413,8 +1447,9 @@ def admin_c18(side: str) -> None:
         b.first.scroll_into_view_if_needed()
         page.wait_for_timeout(600)
         clean = ring_px(ring1) == 0
-        w.check("c18", ADMIN, "after the mouse click the badge has no focus ring (computed box-shadow spread 0px, "
-                "as before the click)", f"before: {ring0} | after: {ring1}", clean and ring_px(ring0) == 0)
+        focused1 = b.first.evaluate("e => e === document.activeElement")
+        w.check("c18", ADMIN, "after the mouse click the badge (focused by the click) has no focus ring (computed "
+                "box-shadow spread 0px)", f"focused: {focused1} | ring: {ring1}", clean)
         wstep(page, "c18", side, ADMIN, u, "Back up to the badge after the click: no focus ring around it.",
               pins=[pin(b, "no ring after a click" if clean else "ring after a click", "info" if clean else "must")])
         # keyboard: from the card's title, Tab to the badge, Enter
@@ -1436,6 +1471,19 @@ def admin_c18(side: str) -> None:
         wstep(page, "c18", side, ADMIN, u, f"After Enter: the cheques card's top is at {y3}px.",
               pins=[pin(card.get_by_text("Cheques issued for this WO").first,
                         "scrolled here" if seen3 else "not in view", "info" if seen3 else "must")])
+        # Space, from the badge still focused after Enter
+        b.first.scroll_into_view_if_needed()
+        page.wait_for_timeout(600)
+        seen4, y4 = in_view(page, card)
+        still = b.first.evaluate("e => e === document.activeElement")
+        page.keyboard.press("Space")
+        page.wait_for_timeout(1500)
+        seen5, y5 = in_view(page, card)
+        w.check("c18", ADMIN, "Space on the focused badge scrolls the cheques card into view",
+                f"focused: {still}; card top {y4}px before, {y5}px after", still and seen5 and not seen4)
+        wstep(page, "c18", side, ADMIN, u, f"Back at the badge (still focused), Space: the cheques card's top is at "
+              f"{y5}px.", pins=[pin(card.get_by_text("Cheques issued for this WO").first,
+                                    "scrolled here" if seen5 else "not in view", "info" if seen5 else "must")])
         # no waiting cheque payment: no badge
         used = {r["wo"] for r in s.values()}
         cands = [r["wo"] for r in st["facts"]["wos"] if r["wo"] not in used][:10]
@@ -1594,7 +1642,10 @@ def acc_after(side: str) -> None:
                f"(cancelled), {ch['B']} ({rs(AMOUNT, False)}, approved, Company). Read statement.", click=dlg.get_by_role("button", name="Read statement", exact=True))
         imp = dlg.get_by_role("button", name=re.compile(r"^Import \d+ transfers?$"))
         imp.wait_for(timeout=60_000)
-        wstep(page, "c10", side, ACC, u, "Check: four transfers read. Import.", click=imp)
+        read_n = int(re.search(r"\d+", imp.inner_text()).group())
+        w.check("c10", ACC, f"the statement's {len(lines)} cheque lines are all read", imp.inner_text(),
+                read_n == len(lines))
+        wstep(page, "c10", side, ACC, u, f"Check: {read_n} transfers read (of {len(lines)}). Import.", click=imp)
         dlg.get_by_text(re.compile(r"transfers? imported")).wait_for(timeout=120_000)
         settle(page, 2000)
         wstep(page, "c10", side, ACC, u, "Imported. Finish later.",
@@ -1606,7 +1657,8 @@ def acc_after(side: str) -> None:
         settle(page, 2000)
         page.get_by_placeholder(re.compile(r"^Search remarks")).fill(tag)
         settle(page, 3000)
-        dbs = db_state(side, s["A"]["wo"], s["E"]["wo"], s["F"]["wo"], cheques=[ch["A"], ch["E"], ch["F"]])
+        dbs = db_state(side, s["A"]["wo"], s["E"]["wo"], s["F"]["wo"], s["B"]["wo"],
+                       cheques=[ch["A"], ch["E"], ch["F"], ch["B"]])
         for slot, cid in (("A", "c10"), ("E", "c10"), ("F", "c11"), ("B", "c5")):
             no = ch[slot]
             row = page.get_by_role("row").filter(has_text=f"Cheque {no}")
@@ -1634,6 +1686,11 @@ def acc_after(side: str) -> None:
                 pe_["status"] == "Paid" and pe_["amount"] == fe["vendor_gets"] and te.get("tds_amount") == fe["tds"]
                 and te.get("borne_by") == "Vendor" and pe_["cheque_status"] == "Cleared"
                 and line_e.get("row_status") != "Mismatched")
+        pb, line_b = of_cheque("B"), st["lines"]["B"]
+        w.check("c5", ACC, f"DB: the Company cheque's line is Settled, its payment Paid at {rs(AMOUNT)}, cheque Cleared",
+                f"line {line_b.get('row_status')}; {pb['status']} {pb['amount']} cheque {pb['cheque_status']}",
+                line_b.get("row_status") == "Settled" and pb["status"] == "Paid" and pb["amount"] == AMOUNT
+                and pb["cheque_status"] == "Cleared")
         line_f = st["lines"]["F"]
         later = (st.get("f_online") or {}).get("name", "")
         note = line_f.get("outcome_note") or ""
@@ -1671,10 +1728,14 @@ def po_part(side: str) -> None:
         (out / f"po-dialog-{side}.txt").write_text(text)
         if side == "after":
             before = state["before"].get("po_text")
+            src = "po-dialog-before.txt"
+            if before is None and a.before_text:
+                src = str(Path(a.before_text).expanduser())
+                before = Path(src).read_text()
             same = text == before
             w.check("c14", PE, "the PO dialog in Cheque mode reads exactly as on develop (text and order)",
                     "the before side was not walked in this run" if before is None else
-                    "identical" if same else "differs: see po-dialog-before.txt / po-dialog-after.txt", same)
+                    f"identical to {src}" if same else f"differs: see {src} / po-dialog-after.txt", same)
         no = cheque_no()
         amount = float(po["amount"])
         fill_cheque(page, dlg, round(amount - 5, 2), no)
@@ -1696,6 +1757,7 @@ def po_part(side: str) -> None:
         acc = page.get_by_text("Payment Details / Refunds").first
         acc.click()
         settle(page, 2500)
+        txn_shown(page, "c14", PE)
         hidden_row = page.get_by_role("row").filter(has_text=f"Cheque {no}")
         n = hidden_row.count()
         cards = page.get_by_role("row").filter(has_text=no)
@@ -1703,10 +1765,10 @@ def po_part(side: str) -> None:
                 f"{n} rows with its chip", n == 0)
         if side == "after":
             pend = pending(side, "Procurement Orders", po["po"])
-            stat = next((p["status"] for p in pend if p.get("cheque_no") == no), "Requested")
+            want = hover_want("c14", PE, pend, no)
             badge_step(page, "c14", side, PE, u, f"The PO's Transaction Details header: \"Cheque Pending "
-                       f"{len(pend)}\" (DB count); the hover lists cheque {no} at its stored {rr(amount)}.",
-                       len(pend), wants=[f"Cheque {no} · {rr(amount)} · {stat}"])
+                       f"{len(pend)}\" (DB count); the hover lists \"{want}\" (the cheque line's amount).",
+                       len(pend), wants=[want])
         else:
             no_badge(page, "c14", side, PE, u, "Before: the PO's Transaction Details header has no badge.")
         wstep(page, "c14", side, PE, u, f"After the request: Transaction Details does not list the waiting cheque "

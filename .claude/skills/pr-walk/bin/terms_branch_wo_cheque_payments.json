@@ -11,7 +11,7 @@
  ["L1", "The first approval of a payment of ₹15,000 to ₹50,000, held by the Admin profile. A request raised by an L1 holder is born Approved."],
  ["Born Approved", "A payment approved the moment it is requested: below ₹15,000, or raised by someone who holds the approval it needs."],
  ["Reconciliation Pending", "An approved cheque payment waiting for the bank to pay the cheque; the cheque is Issued in the Cheque Tracker."],
- ["Cheque Pending", "A yellow badge beside the Transaction Details title on a PO or Work Order page, with the count of its cheque payments not yet Paid or Rejected (the list leaves those out). Hovering is meant to list each cheque; clicking scrolls to the cheques card."],
+ ["Cheque Pending", "A yellow badge beside the Transaction Details title on a PO or Work Order page, with the count of its cheque payments not yet Paid or Rejected (the list leaves those out). Hovering shows their count and total, then each cheque's number, amount and status; clicking it (or Enter / Space) scrolls to the cheques card."],
  ["PO rule", "A cheque payment shows in Transaction Details only once it is Paid or Rejected; until then it shows in the cheques card. Online payments show at every status. Work Orders follow it since 2026-12-01."],
  ["Company Bears TDS", "An Admin's action on an approved Online Work Order payment cut by its TDS: the company takes the tax on itself. Not offered on a cheque payment."],
  ["Bank import", "Bulk Import Transactions › Import statement. An ICICI statement line with a cheque number clears that Payment cheque (payment Paid, cheque Cleared)."],
