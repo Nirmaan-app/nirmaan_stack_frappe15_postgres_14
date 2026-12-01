@@ -27,6 +27,9 @@ file=""; prev=""
 for a in "$@"; do [ "$prev" = "--body-file" ] && file="$a"; prev="$a"; done
 case "$1 $2" in
   "issue view")
+    # a second view sees $STUB/body.later when there is one: someone edited the body meanwhile
+    [ -e "$STUB/viewed" ] && [ -e "$STUB/body.later" ] && cp "$STUB/body.later" "$STUB/body"
+    touch "$STUB/viewed"
     python3 -I -c 'import json,sys; print(json.dumps({"body": open(sys.argv[1], newline="").read()}))' "$STUB/body" ;;
   "issue comment")
     cp "$file" "$STUB/comment"; echo "https://github.com/acme/widgets/issues/$3#issuecomment-4242" ;;
@@ -107,5 +110,57 @@ rc_is 0 "edit fails: the retry command runs"
 printf '## Problem\n\nThe body goes stale.\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
   "$TODAY" "$LINK" > "$STUB/want_body"
 same_file "$STUB/edited" "$STUB/want_body" "edit fails: the retry writes the body with the posted comment's link"
+
+# ---- refusals: a blank or missing decision file, or wrong arguments, say why and ask gh nothing
+fresh refusals
+printf '## Problem\n' > "$STUB/body"
+printf '\n  \n' > "$STUB/blank.md"
+decide 77 "$STUB/blank.md" --yes
+rc_is 2 "blank file: refused"
+has "is blank" "blank file: says why"
+decide 77 "$STUB/nowhere.md" --yes
+rc_is 2 "missing file: refused"
+has "no such file" "missing file: says why"
+decide 77
+rc_is 2 "one argument: refused"
+has "usage:" "one argument: prints the usage"
+decide 77 "$STUB/decision.md" --force
+rc_is 2 "unknown flag: refused"
+absent "$STUB/calls" "refusals: gh was never run"
+
+# ---- a CRLF decision file gives a summary with no stray carriage return
+fresh crlf-decision
+printf '## Problem\n' > "$STUB/body"
+printf 'Drop the re-scan step.\r\n\r\nWhy.\r\n' > "$STUB/decision.md"
+decide 77 "$STUB/decision.md" --yes
+printf '## Problem\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "CRLF decision: the summary line carries no carriage return"
+
+# ---- the heading quoted inside a code fence is not the section; a '* ' list gains a '* ' line
+fresh fenced
+printf '```\n## Decisions (latest wins)\n```\n\n## Decisions (latest wins)\n\n* old one\n' > "$STUB/body"
+decide 77 "$STUB/decision.md" --yes
+printf '```\n## Decisions (latest wins)\n```\n\n## Decisions (latest wins)\n\n* %s: Drop the re-scan step. ([comment](%s))\n* old one\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "fenced heading skipped; the new line joins the section's '* ' list"
+
+# ---- a heading with a trailing space is still the section; prose under it stays above the list
+fresh prose
+printf '## Decisions (latest wins) \n\nNewest first.\n\n- old one\n' > "$STUB/body"
+printf '# Drop the re-scan step.\n\nWhy.\n' > "$STUB/decision.md"
+decide 77 "$STUB/decision.md" --yes
+printf '## Decisions (latest wins) \n\nNewest first.\n\n- %s: Drop the re-scan step. ([comment](%s))\n- old one\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "prose kept above the list; a '#' heading as the summary loses its '#'"
+
+# ---- someone edits the body after the preview: the write builds on their edit, not on the first read
+fresh moved-on
+printf '## Problem\n' > "$STUB/body"
+printf '## Problem\n\nAdded meanwhile.\n' > "$STUB/body.later"
+decide 77 "$STUB/decision.md" --yes
+printf '## Problem\n\nAdded meanwhile.\n\n## Decisions (latest wins)\n\n- %s: Drop the re-scan step. ([comment](%s))\n' \
+  "$TODAY" "$LINK" > "$STUB/want_body"
+same_file "$STUB/edited" "$STUB/want_body" "a body edited meanwhile: the write keeps that edit"
 
 echo "PASS  $N checks"
