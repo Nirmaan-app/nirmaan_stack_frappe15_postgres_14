@@ -25,7 +25,7 @@ cat > "$T/bin/ssh" <<'EOF'
 echo "ssh $*" >> "$STUB_LOG"
 while [ $# -gt 0 ]; do case "$1" in -o) shift 2 ;; -t|-q) shift ;; *) break ;; esac; done
 home="$STUB_BOXES/$1"; shift
-mkdir -p "$home"; cd "$home" && HOME="$home" exec bash -c "$*"
+mkdir -p "$home/${STUB_START:-}"; cd "$home/${STUB_START:-}" && HOME="$home" exec bash -c "$*"   # $STUB_START: a cd at login
 EOF
 cat > "$T/bin/scp" <<'EOF'
 #!/bin/bash
@@ -87,6 +87,13 @@ not_rc 0 "the same outward symlink on both sides: send fails"; has "symlink" "th
 has "x.py" "the symlink is named"; lacks "no bench at" "the same outward symlink: the box's restore never ran"
 ! grep -q incoming "$STUB_LOG" && pass "the same outward symlink: nothing copied" || fail "the same outward symlink: copied"
 rm "$LAP/scripts/devenv/x.py"
+
+# ---- the box shell starts outside home (a cd in its startup file): the copy listed must be the one the restore runs,
+# ~/<checkout>, not <checkout> under wherever the shell starts
+level_box; mkdir -p "$BOXH/work/co/scripts"; cp -R "$LAP/scripts/devenv" "$BOXH/work/co/scripts/devenv"
+echo "# older" >> "$BOXCO/scripts/devenv/data.sh"; STUB_START=work send
+stopped "a level copy where the shell starts, a stale one at ~/co"; has "data.sh" "the stale copy's file is named"
+rm -rf "$BOXH/work"
 
 # ---- a folder only on the box (empty)
 level_box; mkdir "$BOXCO/scripts/devenv/sub"; send

@@ -45,7 +45,8 @@ same_tools() {
   local here box rc=0
   here="$(mktemp -d)"
   python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$here/laptop" || { rm -rf "$here"; die "could not list $SELF_DIR"; }
-  box_ssh "python3 -I - list $(printf '%q' "$BOX_CO/scripts/devenv")" < "$SELF_DIR/devenv_tree.py" > "$here/box" || rc=$?
+  # ~/: the copy listed is the one the restore below runs, wherever the box's login shell starts.
+  box_ssh "python3 -I - list ~/$(printf '%q' "$BOX_CO/scripts/devenv")" <"$SELF_DIR/devenv_tree.py" > "$here/box" || rc=$?
   if [ "$rc" = 0 ]; then
     python3 -I "$SELF_DIR/devenv_tree.py" diff "$here/laptop" "$here/box" > "$here/diff" || rc=$?
   else

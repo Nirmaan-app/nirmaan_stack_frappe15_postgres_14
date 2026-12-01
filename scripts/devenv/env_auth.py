@@ -160,7 +160,10 @@ SYSTEM = """SELECT json_agg(json_build_array(c, h) ORDER BY c) FROM (
 # first save of that form encrypts it into __Auth, after this check. A dev-data clone holds none of them, so each is
 # refused: a Password field's tabSingles row may hold only nothing or asterisks (the AI key fields count as Password
 # fields whatever the DocField rows say), no Password field has a default, and no Property Setter touches a Password
-# field or an AI settings doctype. Only names are read back, never a value.
+# field or an AI settings doctype. Nor may anything the DB holds fill a field at a save: no Password field fetches
+# (fetch_from), no Custom Field sits on an AI settings doctype, and the DB holds no Client Script, no Server Script, no
+# Notification that sets a field and no workflow state that sets one (a dev-data clone holds none of these).
+# Only names are read back, never a value.
 ELSEWHERE = r"""WITH pw AS (
   SELECT parent AS dt, fieldname AS f FROM public."tabDocField" WHERE fieldtype = 'Password'
   UNION SELECT dt, fieldname FROM public."tabCustom Field" WHERE fieldtype = 'Password'
@@ -179,6 +182,18 @@ SELECT json_agg(json_build_array(k, n)) FROM (
     FROM public."tabProperty Setter" p
     WHERE doc_type IN ('BOQ Upload Review AI Settings', 'Document AI Settings')
        OR EXISTS (SELECT 1 FROM pw WHERE pw.dt = p.doc_type AND pw.f = p.field_name)
+  UNION ALL SELECT 'a fetch_from', parent || ' field ' || fieldname FROM public."tabDocField"
+    WHERE fieldtype = 'Password' AND coalesce(fetch_from, '') <> ''
+  UNION ALL SELECT 'a fetch_from', dt || ' field ' || fieldname FROM public."tabCustom Field"
+    WHERE fieldtype = 'Password' AND coalesce(fetch_from, '') <> ''
+  UNION ALL SELECT 'a custom field', dt || ' field ' || fieldname FROM public."tabCustom Field"
+    WHERE dt IN ('BOQ Upload Review AI Settings', 'Document AI Settings')
+  UNION ALL SELECT 'a client script', name FROM public."tabClient Script"
+  UNION ALL SELECT 'a server script', name FROM public."tabServer Script"
+  UNION ALL SELECT 'a notification that sets a field', name FROM public."tabNotification"
+    WHERE coalesce(set_property_after_alert, '') <> ''
+  UNION ALL SELECT 'a workflow state that sets a field', parent FROM public."tabWorkflow Document State"
+    WHERE coalesce(update_field, '') <> ''
 ) x(k, n)"""
 DB_NAME = re.compile(r"[a-z0-9_]{1,50}")
 TEMP_SCHEMA = re.compile(r"pg_(toast_)?temp_[0-9]+")  # a backend's own, empty in a clone; never searched for functions

@@ -175,11 +175,19 @@ done
 
 # A secret held outside __Auth, which the app's first save of the form encrypts into __Auth: a plain value in a
 # Password field's tabSingles row (only empty or asterisks are allowed), a default on a Password field, or a Property
-# Setter on a Password field or on an AI settings doctype. A real clone holds none of them.
+# Setter on a Password field or on an AI settings doctype. Nor may anything in the DB fill a field at a save: a
+# fetch_from on a Password field, a Custom Field on an AI settings doctype, a Client or Server Script, a Notification
+# or a workflow state that sets a field. A real clone holds none of them.
 for el in "a value in tabSingles	Document AI Settings field gemini_api_key	tabSingles" \
           "a value in tabSingles	BOQ Upload Review AI Settings field anthropic_api_key_parked	anthropic_api_key%" \
           "a default	Document AI Settings field gemini_api_key	\"tabCustom Field\"" \
-          "a property setter	Document AI Settings gemini_api_key default	tabProperty Setter"; do
+          "a property setter	Document AI Settings gemini_api_key default	tabProperty Setter" \
+          "a fetch_from	Document AI Settings field gemini_api_key	fetch_from" \
+          "a custom field	Document AI Settings field hunt_src	a custom field" \
+          "a client script	Document AI Settings-Form	tabClient Script" \
+          "a server script	hunt_ss	tabServer Script" \
+          "a notification that sets a field	hunt_n	set_property_after_alert" \
+          "a workflow state that sets a field	hunt_w	update_field"; do
   fresh "User	password"; AUTH_ELSEWHERE="$el" devenv reset "$TASK"
   el="${el%	*}"
   not_rc 0 "reset, ${el%%	*}: refused"; has "${el#*	}" "reset, ${el%%	*}: named"; lacks "$SECRET" "reset, ${el%%	*}: no value"
