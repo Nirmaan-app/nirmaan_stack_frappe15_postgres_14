@@ -32,8 +32,8 @@ def expected_patch_log(patches_text):
         parser.read_string(patches_text)
         entries = [p for section in parser.sections() for p in parser[section]]
     except configparser.MissingSectionHeaderError:
-        entries = [line.strip() for line in patches_text.splitlines()]
-        entries = [p for p in entries if p and not p.startswith("#")]
+        # frappe.get_file_items: the "#" test runs on the unstripped line
+        entries = [p.strip() for p in patches_text.splitlines() if p.strip() and not p.startswith("#")]
     return [p.replace("finally:", "", 1) if p.startswith("finally:") else p for p in entries]
 
 

@@ -26,7 +26,7 @@ else fail "migrated env: exit $CODE, output:"; echo "$OUT"; fi
 #    The fixture lives in the env's own tmp/, which the runner sees as ../tmp from the site folder it runs in.
 FIX_NAME="rc-fixture-$$"
 FIX="$B/tmp/$FIX_NAME"
-trap 'rm -rf "$FIX"' EXIT
+trap 'rm -rf "$FIX" "$B/tmp/same_as_frappe.py"' EXIT   # the runner copies a script it runs into tmp/
 mkdir -p "$FIX/core_mod/doctype/patch_log" "$FIX/core_mod/doctype/rc_single"
 cat >"$FIX/patches.txt" <<'EOF'
 [pre_model_sync]
@@ -60,5 +60,21 @@ else pass "no-column field types, Single doctypes and present columns are not li
 OUT="$(bash "$HERE/release_check.sh" false 2>&1)"; CODE=$?
 [ "$CODE" = 2 ] && [ "$(tail -n 1 <<<"$OUT")" = FAIL ] && pass "a failing runner exits 2 with FAIL" \
   || { fail "failing runner: exit $CODE"; echo "$OUT"; }
+
+# 4. The checker reads the app's patches.txt exactly as Frappe's migrate does.
+cat >"$FIX/same_as_frappe.py" <<'EOF'
+import sys
+sys.path.insert(0, "../apps/nirmaan_stack/scripts")
+import frappe
+from frappe.modules.patch_handler import get_patches_from_app
+from release_check import expected_patch_log
+with open(frappe.get_app_path("nirmaan_stack", "patches.txt"), encoding="utf-8") as fh:
+    ours = expected_patch_log(fh.read())
+theirs = [p.replace("finally:", "") for p in get_patches_from_app("nirmaan_stack")]
+print(f"SAME {len(ours)}" if ours == theirs else f"DIFFERENT ours={len(ours)} frappe={len(theirs)}")
+EOF
+OUT="$("$DEVENV" script "$TASK" "$FIX/same_as_frappe.py" 2>&1)"
+grep -qE '^SAME [1-9]' <<<"$OUT" && pass "patches.txt parsed as Frappe parses it ($(grep -oE '^SAME [0-9]+' <<<"$OUT" | cut -d' ' -f2) entries)" \
+  || { fail "patches.txt parse differs from Frappe's:"; echo "$OUT"; }
 
 echo; [ "$FAILS" = 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }
