@@ -8,10 +8,21 @@
 # `devenv.sh script` run does with the file it runs.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-APP="$(cd "$HERE/.." && pwd)"
+APP="$(cd "$HERE/.." && pwd -P)"
 DEVENV="$APP/scripts/devenv/devenv.sh"
-B="$(cd "$APP/../.." && pwd)"
-TASK="${1:-$(basename "$B")}"
+# The env is found as devenv finds it, not from the path this file was called by: a `devenv up` worktree (under
+# .claude/worktrees/) is not inside its bench, only linked from benches/<task>/apps/nirmaan_stack.
+ROOT="$APP"; while [ "$ROOT" != / ] && [ ! -d "$ROOT/frappe-bench/apps/frappe" ]; do ROOT="$(dirname "$ROOT")"; done
+[ "$ROOT" != / ] || { echo "no frappe-bench/ above $APP: run this from a checkout under frappe_docker/development"; exit 2; }
+TASK="${1:-}"
+if [ -z "$TASK" ]; then
+  for d in "$ROOT"/benches/*/apps/nirmaan_stack; do
+    [ -e "$d" ] && [ "$(cd "$d" && pwd -P)" = "$APP" ] && { TASK="$(basename "$(dirname "$(dirname "$d")")")"; break; }
+  done
+  [ -n "$TASK" ] || { echo "no env for $APP: run devenv.sh up in it, or give a task"; exit 2; }
+fi
+B="$ROOT/benches/$TASK"
+[ -d "$B/sites" ] || { echo "no env named $TASK (no $B/sites)"; exit 2; }
 FAILS=0
 
 pass() { echo "ok   - $1"; }
