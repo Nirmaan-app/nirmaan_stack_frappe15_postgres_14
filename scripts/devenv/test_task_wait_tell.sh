@@ -174,6 +174,22 @@ done
 task s2p; alive s2p; report s2p "DONE: the wait command is built."$'\n\n'"Provisional: the separate review has not run."
 wait_for s2p --timeout 2
 rc_is 2 "a report whose second Status paragraph says provisional is not final"
+# The section ends only at a Markdown heading outside a code fence: a line starting "#1807" (no space) or a
+# "# comment" in a fence is still Status, so a draft word after it is seen (#1807 review, round 5).
+task hr1; alive hr1; report hr1 "DONE: built."$'\n'"#1807 review is provisional."
+wait_for hr1 --timeout 2
+rc_is 2 "a Status line starting with an issue ref (#1807) is read, so its provisional is seen"
+task hr2; alive hr2; report hr2 "DONE: built."$'\n\n'"#1807: the review is still in progress."
+wait_for hr2 --timeout 2
+rc_is 2 "a Status paragraph starting with #1807 saying in progress is not final"
+task fe1; alive fe1; report fe1 "DONE: built."$'\n\n'"\`\`\`"$'\n'"# the probe output"$'\n'"\`\`\`"$'\n\n'"Provisional: the review has not run."
+wait_for fe1 --timeout 2
+rc_is 2 "a '# comment' inside a code fence does not end Status, so a later provisional is seen"
+# BLOCKED alone, its reason in the next paragraph (dod.py accepts it): final, also for a stalled agent.
+task b2; alive b2; quiet b2; dod b2 0; report b2 "BLOCKED"$'\n\n'"The owner must pick the rate source."
+wait_for b2 --timeout 5
+rc_is 0 "a stalled agent's BLOCKED report with its reason in the next paragraph ends wait with exit 0"
+same "$OUT" "BLOCKED The owner must pick the rate source." "wait prints BLOCKED with its reason"
 run /bin/bash "$L/scripts/devenv/task.sh" watch
 case "$OUT" in *$'\n'p1*working*) check 0 "watch shows a provisional DONE report's agent as working, not finished" ;;
   *) check 1 "watch shows a provisional DONE report's agent as working, not finished" ;; esac

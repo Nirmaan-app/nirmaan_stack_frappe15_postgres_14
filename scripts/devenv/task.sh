@@ -180,9 +180,13 @@ for n in "$@"; do
   dod=-; [ ! -f "$wt/scripts/devenv/dod.py" ] || { dod=0; (cd "$wt" && python3 scripts/devenv/dod.py check) >/dev/null 2>&1 && dod=1; }
   idle="$(printf '%s\n' "$idles" | awk -F'\t' -v n="$n" '$1 == n {print $2; exit}')"
   # The row shows the first paragraph under "## Status"; a draft word further down the section (provisional, in
-  # progress) is carried onto it as a note, so report_word sees it (#1807).
-  line="$(awk 'f && /^#/ {exit} f && NF {gsub(/\t/, " "); s = s " " $0; if (!d) p = p (p == "" ? "" : " ") $0; next}
-    f && p != "" {d=1} /^## Status/ {f=1}
+  # progress) is carried onto it as a note, so report_word sees it (#1807). The section ends at the next Markdown
+  # heading ("#" run, then a space or the line's end) outside a code fence: a line such as "#1807 review is in
+  # progress." or a "# comment" in a fence is part of it. A bare BLOCKED paragraph takes the next one as its reason,
+  # as dod.py accepts that layout.
+  line="$(awk '/^(```|~~~)/ {fence = !fence} f && !fence && /^#+([ \t]|$)/ {exit}
+    f && NF {gsub(/\t/, " "); s = s " " $0; if (!d) p = p (p == "" ? "" : " ") $0; next}
+    f && p != "" {q = tolower(p); gsub(/[^a-z0-9]/, "", q); if (q != "blocked") d=1} /^## Status/ {f=1}
     END {w = "(^|[^a-z0-9])(provisional|in[ -]*progress)([^a-z0-9]|$)"
       if (tolower(s) ~ w && tolower(p) !~ w) p = p " (draft: Status says provisional or in progress further down)"
       print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
