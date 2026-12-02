@@ -18,12 +18,17 @@ The committed-node fixture (build_committed_sheet_fixture) is the SHARED hermeti
 sits on top of it. sheet_name carries a trailing space (#152) throughout.
 """
 import json
+import threading
+import traceback
+from contextlib import contextmanager
+from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq.wizard.pricing import (
     _get_sheet_is_locked,
+    acquire_pricing_lock,
     _sheet_formulas_complete,
     get_committed_sheet_grid,
     get_priced_rows,
@@ -589,6 +594,22 @@ class TestGetPricedRows(FrappeTestCase):
             get_priced_rows(boq_name="NOPE-DOES-NOT-EXIST", sheet_name="X")
 
 
+def _request_on_own_connection(site, sites_path, user, request, out):
+    """Run `request` as another web request does: its own connection and transaction, committed at the end."""
+    frappe.init(site=site, sites_path=sites_path)
+    try:
+        frappe.connect()
+        frappe.set_user(user)
+        request()
+        frappe.db.commit()
+    except Exception as exc:
+        out["error"] = f"{exc!r}\n{traceback.format_exc()}"
+        if getattr(frappe.local, "db", None):
+            frappe.db.rollback()
+    finally:
+        frappe.destroy()
+
+
 class TestSingleEditorLock(FrappeTestCase):
     """Single-editor pricing lock (slice A): acquire-on-first-edit, refresh, reject,
     stale takeover, the ATOMIC exactly-one-winner guarantee, and the get_priced_rows
@@ -863,6 +884,77 @@ class TestSingleEditorLock(FrappeTestCase):
         self.assertEqual(self._lock_count(), 1, "exactly one winner -- no duplicate row")
         # The holder is still A (the winner); B never overwrote.
         self.assertEqual(frappe.db.get_value(_LOCK_DT, name, "locked_by"), self.other)
+
+    # -- overlapping requests on two connections (#1652) --------------------
+
+    def test_holders_heartbeat_during_their_save_fails_neither(self):
+        """Production's SerializationFailure at the MINE refresh: the holder's ~30 s heartbeat commits a refresh
+        between the save's lock read and its own refresh. Lock ages: one well inside the expiry, one close to it."""
+        for age in (10, LOCK_STALE_SECONDS - 20):
+            with self.subTest(lock_age_seconds=age):
+                self.setUp()
+                seeded = frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-age)
+                self._seed_lock(self.me, seeded)
+                with self._other_request_after_my_lock_read(
+                    self.me, lambda: acquire_pricing_lock(self.boq, self.sheet, self.cv)
+                ) as heartbeat:
+                    save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                                    committed_version=self.cv, rate=150.0)
+                self.assertNotIn("error", heartbeat, heartbeat.get("error"))
+                lock = self._lock_row()
+                self.assertEqual(lock["locked_by"], self.me)
+                self.assertGreater(frappe.utils.get_datetime(lock["last_edit_at"]), seeded)
+                self.assertEqual(self._lock_count(), 1)
+                cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "excel_row": 34,
+                                     "col_letter": "E", "is_current": 1}, pluck="rate")
+                self.assertEqual(cur, [150.0], "the save's own write landed")
+
+    def test_save_on_my_stale_lock_taken_over_meanwhile_is_not_saved(self):
+        """My lock went stale; another user takes it over between my save's lock read and its refresh. My save
+        must not land: the sheet is theirs now."""
+        stale = frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-(LOCK_STALE_SECONDS + 60))
+        self._seed_lock(self.me, stale)
+        with self._other_request_after_my_lock_read(
+            self.other,
+            lambda: acquire_or_refresh(self.boq, self.sheet, self.cv, self.other, frappe.utils.now_datetime()),
+        ) as takeover, self.assertRaises(Exception):
+            save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                            committed_version=self.cv, rate=150.0)
+        self.assertNotIn("error", takeover, takeover.get("error"))
+        self.assertEqual(self._lock_row()["locked_by"], self.other)
+        self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
+
+    @contextmanager
+    def _other_request_after_my_lock_read(self, user, request):
+        """Inside the block, `request` runs as `user` on its own connection, and commits, right after this
+        connection's first lock read: the moment a save has read the lock and not yet refreshed it.
+        Yields the dict its error lands in."""
+        site, sites_path = frappe.local.site, frappe.local.sites_path
+        out = {}
+        real_read = pricing_lock._read_lock
+        # A web request's transaction is its connection's first, which psycopg2 opens at REPEATABLE READ. This
+        # connection has committed before, and Frappe's later START TRANSACTION runs at the server default
+        # (READ COMMITTED), where the overlap would only wait, so the level is set by hand.
+        frappe.db.commit()
+        frappe.db.sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+
+        def read_then_let_the_other_request_run(boq, sheet_name, version):
+            lock = real_read(boq, sheet_name, version)
+            if "ran" not in out:
+                out["ran"] = True
+                other = threading.Thread(
+                    target=_request_on_own_connection, args=(site, sites_path, user, request, out)
+                )
+                other.start()
+                other.join(60)
+            return lock
+
+        try:
+            with patch.object(pricing_lock, "_read_lock", read_then_let_the_other_request_run):
+                yield out
+        finally:
+            frappe.db.rollback()  # ends an aborted transaction; the next read sees what both requests committed
+        self.assertIn("ran", out, "the other request never ran")
 
     # -- lock_info shapes out of get_priced_rows (PURE READ) ----------------
 
