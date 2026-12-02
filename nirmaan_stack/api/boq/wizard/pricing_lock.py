@@ -25,7 +25,8 @@ LOCK_STALE_SECONDS (~2 min). A holder save OR a periodic client heartbeat
 (acquire_pricing_lock, ~30s) refreshes last_edit_at; a DIFFERENT user may take over a
 STALE lock. Two overlapping requests of the holder (a heartbeat beside a save) both
 succeed: a refresh that loses the row race goes on when the row, as committed, still
-names the holder (#1652, Branch 2's note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
+names the holder, and holds off any release or takeover until it commits (#1652, Branch 2's
+note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
 a crash frees within the TTL.
 
 REALTIME (A2 / ADR-0011): acquire / takeover / release broadcast `boq:lock_changed`
@@ -68,6 +69,10 @@ _LOCK_HELD_MARKER = "BOQ_PRICING_LOCKED"
 _ACQUIRE_SAVEPOINT = "boq_pricing_lock_acquire"
 # Savepoint for the holder's refresh: a lost refresh race aborts only this savepoint (#1652).
 _REFRESH_SAVEPOINT = "boq_pricing_lock_refresh"
+# First key of the transaction advisory lock that orders a release or takeover after a holder's request whose
+# refresh lost the row race (#1652); the second key is the identity. Two-key advisory locks never meet the
+# one-key ones used elsewhere in the app.
+_HOLDER_ADVISORY_NAMESPACE = 1652
 
 
 def _locks_enabled() -> bool:
@@ -121,6 +126,16 @@ def _read_lock(boq: str, sheet_name: str, version) -> dict | None:
         as_dict=True,
     )
     return row or None
+
+
+def _hold_until_commit(name: str) -> None:
+    """Take this identity's transaction advisory lock, held until the calling transaction ends.
+
+    Every request that takes the row from its holder (a release, a takeover) takes it before writing, and so
+    does a holder's request whose own refresh lost the row race. That request holds no row lock after
+    ROLLBACK TO SAVEPOINT, so without this a release and another user's first edit could commit between its
+    `_committed_holder` read and its commit, and its save would land on the other user's lock (#1652)."""
+    frappe.db.sql("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_HOLDER_ADVISORY_NAMESPACE, name))
 
 
 def _committed_holder(name: str) -> str | None:
@@ -233,14 +248,17 @@ def acquire_or_refresh(
             # the row as committed is read on a second connection: only when it still names this user does the
             # request go on, its refresh already done by that other request. Anything else (another holder, or
             # no row after a release) still fails the request, as before. ROLLBACK TO SAVEPOINT keeps the
-            # caller's transaction usable either way.
+            # caller's transaction usable either way. The advisory lock, taken before that read, holds off any
+            # release or takeover until this request commits, as the refresh's row lock would have.
             frappe.db.rollback(save_point=_REFRESH_SAVEPOINT)
+            _hold_until_commit(name)
             if _committed_holder(name) != user:
                 raise
         return "refreshed"
 
     # -- Branch 4: OTHER + STALE -> takeover -------------------------------------------
     if _is_stale(lock, now):
+        _hold_until_commit(name)
         frappe.db.set_value(
             _LOCK, name, {"locked_by": user, "last_edit_at": now}, update_modified=False
         )
@@ -267,13 +285,12 @@ def release(boq: str, sheet_name: str, version, user: str, is_admin: bool = Fals
     lock = _read_lock(boq, sheet_name, version)
     if lock is None:
         return None
-    if lock["locked_by"] == user:
-        frappe.db.delete(_LOCK, {"name": _lock_identity(boq, sheet_name, version)})
-        return "released"
-    if is_admin:
-        frappe.db.delete(_LOCK, {"name": _lock_identity(boq, sheet_name, version)})
-        return "released_by_admin"
-    return None
+    if lock["locked_by"] != user and not is_admin:
+        return None
+    name = _lock_identity(boq, sheet_name, version)
+    _hold_until_commit(name)
+    frappe.db.delete(_LOCK, {"name": name})
+    return "released" if lock["locked_by"] == user else "released_by_admin"
 
 
 def fresh_locks_for_boqs(boq_names, now=None) -> list[dict]:

@@ -959,6 +959,48 @@ class TestSingleEditorLock(FrappeTestCase):
         self.assertEqual(self._lock_row()["locked_by"], self.other)
         self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
 
+    def test_release_and_another_users_first_edit_wait_for_my_save_that_lost_its_refresh(self):
+        """My heartbeat wins the refresh race, so my save goes on after reading that I still hold the lock. A release
+        and another user's first edit that start after that read must wait until my save commits: otherwise my save
+        lands on their lock."""
+        self._seed_lock(self.me, frappe.utils.now_datetime())
+        site, sites_path = frappe.local.site, frappe.local.sites_path
+        other, threads = {}, []
+        real_holder = pricing_lock._committed_holder
+
+        def release_then_other_takes_it():
+            pricing_lock.release(self.boq, self.sheet, self.cv, self.me, is_admin=True)
+            acquire_or_refresh(self.boq, self.sheet, self.cv, self.other, frappe.utils.now_datetime())
+
+        def read_holder_then_start_the_other_request(name):
+            holder = real_holder(name)
+            thread = threading.Thread(target=_request_on_own_connection,
+                                      args=(site, sites_path, self.other, release_then_other_takes_it, other))
+            thread.start()
+            thread.join(3)
+            threads.append(thread)
+            return holder
+
+        try:
+            with patch.object(pricing_lock, "_committed_holder", read_holder_then_start_the_other_request), \
+                    self._other_request_after_my_lock_read(
+                        self.me, lambda: acquire_pricing_lock(self.boq, self.sheet, self.cv)) as heartbeat:
+                save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                                committed_version=self.cv, rate=150.0)
+                waiting_at_my_commit = bool(threads) and threads[0].is_alive()
+                frappe.db.commit()
+        finally:
+            for thread in threads:
+                thread.join(60)
+        self.assertNotIn("error", heartbeat, heartbeat.get("error"))
+        self.assertEqual(len(threads), 1, "my save's refresh never lost the race")
+        self.assertTrue(waiting_at_my_commit, "the release ran before my save committed")
+        self.assertNotIn("error", other, other.get("error"))
+        self.assertEqual(self._lock_row()["locked_by"], self.other, "their first edit came after my save")
+        cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "excel_row": 34,
+                             "col_letter": "E", "is_current": 1}, pluck="rate")
+        self.assertEqual(cur, [150.0], "my save landed while I held the lock")
+
     @contextmanager
     def _other_request_after_my_lock_read(self, user, request):
         """Inside the block, `request` runs as `user` on its own connection, and commits, right after this
