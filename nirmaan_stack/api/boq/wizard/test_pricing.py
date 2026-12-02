@@ -924,6 +924,20 @@ class TestSingleEditorLock(FrappeTestCase):
         self.assertEqual(self._lock_row()["locked_by"], self.other)
         self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
 
+    def test_save_overlapping_a_release_of_my_fresh_lock_lands_as_if_made_just_before_it(self):
+        """The lock is released (my own leave, or an admin's force-release) between my save's lock read and its
+        refresh. The save lands and the sheet stays released, as if the save had come just before the release."""
+        self._seed_lock(self.me, frappe.utils.now_datetime())
+        with self._other_request_after_my_lock_read(
+            self.me, lambda: pricing_lock.release(self.boq, self.sheet, self.cv, self.me)
+        ) as release:
+            save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                            committed_version=self.cv, rate=150.0)
+        self.assertNotIn("error", release, release.get("error"))
+        self.assertIsNone(self._lock_row())
+        cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "is_current": 1}, pluck="rate")
+        self.assertEqual(cur, [150.0])
+
     @contextmanager
     def _other_request_after_my_lock_read(self, user, request):
         """Inside the block, `request` runs as `user` on its own connection, and commits, right after this

@@ -23,7 +23,9 @@ rejecting is the correct routing, not a degraded fallback.
 EXPIRY (A2 / ADR-0011): the lock is STALE when now - last_edit_at exceeds
 LOCK_STALE_SECONDS (~2 min). A holder save OR a periodic client heartbeat
 (acquire_pricing_lock, ~30s) refreshes last_edit_at; a DIFFERENT user may take over a
-STALE lock. A clean leave releases immediately (release_pricing_lock via sendBeacon);
+STALE lock. Two overlapping requests of the holder (a heartbeat beside a save) both
+succeed: the refresh that loses the row race to them is skipped (#1652, Branch 2's
+note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
 a crash frees within the TTL.
 
 REALTIME (A2 / ADR-0011): acquire / takeover / release broadcast `boq:lock_changed`
@@ -40,6 +42,7 @@ from __future__ import annotations
 import hashlib
 
 import frappe
+from psycopg2.errors import SerializationFailure
 from frappe.utils import get_datetime, now_datetime
 
 # Holder-name resolution reused verbatim from the PR editing lock (handles the
@@ -62,6 +65,8 @@ _LOCK_HELD_MARKER = "BOQ_PRICING_LOCKED"
 # savepoint (Postgres aborts the in-flight statement), so the request transaction stays
 # usable for the re-read after we roll back to it.
 _ACQUIRE_SAVEPOINT = "boq_pricing_lock_acquire"
+# Savepoint for the holder's refresh: a lost refresh race aborts only this savepoint (#1652).
+_REFRESH_SAVEPOINT = "boq_pricing_lock_refresh"
 
 
 def _locks_enabled() -> bool:
@@ -201,7 +206,20 @@ def acquire_or_refresh(
 
     # -- Branch 2: MINE -> refresh expiry ----------------------------------------------
     if lock["locked_by"] == user:
-        frappe.db.set_value(_LOCK, name, "last_edit_at", now, update_modified=False)
+        frappe.db.savepoint(_REFRESH_SAVEPOINT)
+        try:
+            frappe.db.set_value(_LOCK, name, "last_edit_at", now, update_modified=False)
+        except SerializationFailure:
+            # Another request changed the lock row after this transaction's snapshot (REPEATABLE READ; that
+            # change is invisible here, as in Branch 1). While the lock this snapshot read is still fresh, no
+            # other user can have taken it over (a takeover needs it stale), so the change was either this
+            # holder's own refresh (the ~30 s heartbeat beside a save: production's #1652 failure) or a release
+            # (the holder leaving, an admin's force-release). Either way the request goes on as if it ran just
+            # before that change: ROLLBACK TO SAVEPOINT keeps the caller's transaction usable. A stale lock may
+            # have been taken over meanwhile, so that conflict still fails the request, as before.
+            frappe.db.rollback(save_point=_REFRESH_SAVEPOINT)
+            if _is_stale(lock, now):
+                raise
         return "refreshed"
 
     # -- Branch 4: OTHER + STALE -> takeover -------------------------------------------
