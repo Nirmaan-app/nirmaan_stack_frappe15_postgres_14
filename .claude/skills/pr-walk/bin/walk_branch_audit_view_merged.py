@@ -73,7 +73,7 @@ def keep() -> None:
 
 w = Walk(out, pr={"number": "feat/audit-view-merged",
                   "title": "Audit View: one merged table, a Report Type column, new invoice columns",
-                  "url": "", "author": "", "head": "c57aff273", "base": "f5a1a3081"},
+                  "url": "", "author": "", "head": "a1dc3a669", "base": "64e696ddb"},
          envs=ENVS, data_note=a.data_note)
 if (out / "walk.json").exists():
     old = json.loads((out / "walk.json").read_text())
