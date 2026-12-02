@@ -41,7 +41,7 @@ class BoQCellReconciliationChoice(Document):
 	    by version, no live invalidation code).
 
 	This controller is intentionally a bare stub (no compute, no cross-doc writes) per the
-	project convention; autoname is the JSON series BRCC-.YY.-.#####.
+	project convention; autoname is `hash` (#1652; rows made before it keep BRCC- names).
 	"""
 
 	pass

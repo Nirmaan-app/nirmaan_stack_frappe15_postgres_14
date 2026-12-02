@@ -25,7 +25,7 @@ class BoQCellRemark(Document):
 	record with is_current=1 per (boq, sheet_name, excel_row, committed_version).
 
 	This controller is intentionally a bare stub (no compute, no cross-doc writes) per
-	the project convention; autoname is the JSON series BRMK-.YY.-.#####.
+	the project convention; autoname is `hash` (#1652; rows made before it keep BRMK- names).
 	"""
 
 	pass
