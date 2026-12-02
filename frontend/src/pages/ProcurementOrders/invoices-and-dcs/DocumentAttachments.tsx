@@ -94,7 +94,7 @@ export const DocumentAttachments = <T extends DocumentType>({
 }: DocumentAttachmentsProps<T>) => {
   //   console.log("DocumentAttachments", project, documentData);
 
-  const { toggleNewInvoiceDialog, toggleEditInvoiceDialog, setSelectedInvoice, setNewInvoiceIsCredit } = useDialogStore();
+  const { toggleNewInvoiceDialog, toggleEditInvoiceDialog, setSelectedInvoice } = useDialogStore();
   const { role, user_id } = useUserData();
   // Admins (Nirmaan Admin Profile or the Administrator user) may delete ANY invoice,
   // including Approved ones. Everyone else is limited to Pending/Rejected.
@@ -569,30 +569,18 @@ export const DocumentAttachments = <T extends DocumentType>({
                   </Button>
                 )}
 
+                {/* One button for invoices and credit notes: on a PO the form decides Invoice or
+                    Credit Note (utils/invoiceCreditNote); Work Orders have no credit notes. */}
                 {!isEstimatesExecutive && (
-                  <>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="text-primary border-primary hover:bg-primary/5"
-                      onClick={() => { setNewInvoiceIsCredit(false); toggleNewInvoiceDialog(); }}
-                      disabled={disabledAddInvoice || false}
-                    >
-                      <CirclePlus className="h-4 w-4 mr-1" /> Add Invoice
-                    </Button>
-                    {/* Credit notes are PO-only — never show Add Credit on WO/SR invoices. */}
-                    {isPO && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-primary border-primary hover:bg-primary/5"
-                        onClick={() => { setNewInvoiceIsCredit(true); toggleNewInvoiceDialog(); }}
-                        disabled={disabledAddInvoice || false}
-                      >
-                        <CirclePlus className="h-4 w-4 mr-1" /> Add Credit
-                      </Button>
-                    )}
-                  </>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="text-primary border-primary hover:bg-primary/5"
+                    onClick={toggleNewInvoiceDialog}
+                    disabled={disabledAddInvoice || false}
+                  >
+                    <CirclePlus className="h-4 w-4 mr-1" /> Add Invoice
+                  </Button>
                 )}
               </div>
             </CardTitle>

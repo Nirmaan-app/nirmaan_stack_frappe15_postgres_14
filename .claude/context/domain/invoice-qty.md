@@ -77,9 +77,12 @@ The middle state has changed **three times**. It started **all-or-nothing**: EXA
 ## 5. Credit notes & Additional Charges
 
 **Credit notes** (`is_credit_note = 1`):
-- Entered via a dedicated **"Add Credit"** button next to "Add Invoice" (`DocumentAttachments.tsx`, PO only — SR has no Add Credit). The button seeds `is_credit_note`; the checkbox is a **read-only indicator shown only in Edit mode** (in Add mode the button decides it). A dialog opened for a Service Request is always non-credit (guard: `docType === "Procurement Orders" ? flag : false`).
-- Stored with a **negative `invoice_amount`** (forced on submit) and **excluded** from `invoice_qty` (recompute filters `is_credit_note = 0`).
-- **Sign logic** in the autofill handler: `is_credit_note` (Add Credit) → amount negative, qty unchanged. `is_credit_note = false` **+ Gemini detects a credit note** → amount **and** qty negative (a "return note" that reduces invoiced qty). The autofill callback **must** list `invoiceData.is_credit_note` in its deps (else it reads a stale flag).
+- Entered through the one **"Add Invoice"** button (`DocumentAttachments.tsx`; there is no "Add Credit" button since 2026-12-02). On a **new PO invoice** the form decides (`utils/invoiceCreditNote.ts`): the AI read a credit note → the form is a Credit Note and shows no Invoice / Credit Note choice; the AI read an invoice or could not read the file → the form shows the **Invoice / Credit Note** choice. A Credit Note must answer **"Goods returned?"**, and the two answers save exactly what the two old buttons saved. The PDF's lines pre-pick the answer where they are clear (`pickCreditReason`; the user can still change it, and a note says why): charge lines (freight, round off, GST) skipped; every line mapped to a PO item at the PO rate (±5%) → **Yes**; every line below the PO rate (a qty at a lower rate is a discount, e.g. 130 × ₹10 on a ₹40 item), with no qty, or saying "rate difference" / "price difference" / "discount" → **No**; no lines, an unmapped line, a rate above the PO rate, or a mix → the form asks (owner, 2026-12-02). The answers:
+  - **Yes, goods returned** → `is_credit_note = 0`, amounts negative, line qty **negative** (lowers `invoice_qty`; the old "Add Invoice" + Gemini credit path).
+  - **No, only price / discount** → `is_credit_note = 1`, amounts negative, line qty as read (excluded from `invoice_qty`; the old "Add Credit" path).
+- The Edit-mode checkbox is a **read-only indicator** of the saved flag. A Work Order invoice never offers the choice (Work Orders have no credit notes).
+- Stored with a **negative `invoice_amount`** (forced on submit). `is_credit_note = 1` is **excluded** from `invoice_qty` (recompute filters `is_credit_note = 0`).
+- **Sign logic** in the autofill handler: a new PO invoice keeps line qty as read until "Goods returned?" is answered (a PDF pick of Yes signs it minus at once), and the submit re-signs the lines from that answer. Edit / Work Order keep the older rule: saved `is_credit_note` → amount negative, qty unchanged; `is_credit_note = false` **+ Gemini detects a credit note** → amount **and** qty negative. The autofill callback **must** list `invoiceData.is_credit_note` and `offersCreditNote` in its deps (else it reads a stale value).
 
 **Additional Charges** (`category == "Additional Charges"`): never a real quantity → **`invoice_qty = 0`** in both writers (recompute's `_write` + the backfill's `_write_bucket`). Always Non-Billable (see `additional_charges_non_billable`).
 
@@ -195,8 +198,8 @@ Normally the Add/Edit dialog only shows the editable AI mapping for **Pending** 
 | Resolve UI backend (admin) | `nirmaan_stack/api/invoices/temp_resolve.py` |
 | Resolve UI page | `frontend/src/pages/temp/ResolveInvoices.tsx` |
 | Shared mapping review surface | `frontend/src/pages/ProcurementOrders/invoices-and-dcs/components/LineItemMappingReview.tsx` |
-| Add/Edit Invoice dialog (+ Add Credit, admin approved-edit) | `frontend/src/pages/ProcurementOrders/invoices-and-dcs/components/InvoiceDialog.tsx` |
-| Add Invoice / Add Credit entry buttons | `frontend/src/pages/ProcurementOrders/invoices-and-dcs/DocumentAttachments.tsx` |
+| Add/Edit Invoice dialog (+ Invoice / Credit Note choice, admin approved-edit) | `frontend/src/pages/ProcurementOrders/invoices-and-dcs/components/InvoiceDialog.tsx` |
+| Add Invoice entry button | `frontend/src/pages/ProcurementOrders/invoices-and-dcs/DocumentAttachments.tsx`; the Credit Note rule: `frontend/src/utils/invoiceCreditNote.ts` |
 
 ---
 
