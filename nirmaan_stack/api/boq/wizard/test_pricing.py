@@ -647,6 +647,7 @@ class TestSingleEditorLock(FrappeTestCase):
 
     @classmethod
     def tearDownClass(cls):
+        frappe.db.rollback()  # a failed two-connection test may leave this transaction aborted
         frappe.db.delete(_LOCK_DT, {"boq": cls.boq})
         cleanup_committed_fixture(cls.boq)
         purge_boq(cls.boq)
@@ -889,25 +890,29 @@ class TestSingleEditorLock(FrappeTestCase):
 
     def test_holders_heartbeat_during_their_save_fails_neither(self):
         """Production's SerializationFailure at the MINE refresh: the holder's ~30 s heartbeat commits a refresh
-        between the save's lock read and its own refresh. Lock ages: one well inside the expiry, one close to it."""
-        for age in (10, LOCK_STALE_SECONDS - 20):
-            with self.subTest(lock_age_seconds=age):
-                self.setUp()
-                seeded = frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-age)
-                self._seed_lock(self.me, seeded)
-                with self._other_request_after_my_lock_read(
-                    self.me, lambda: acquire_pricing_lock(self.boq, self.sheet, self.cv)
-                ) as heartbeat:
-                    save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
-                                    committed_version=self.cv, rate=150.0)
-                self.assertNotIn("error", heartbeat, heartbeat.get("error"))
-                lock = self._lock_row()
-                self.assertEqual(lock["locked_by"], self.me)
-                self.assertGreater(frappe.utils.get_datetime(lock["last_edit_at"]), seeded)
-                self.assertEqual(self._lock_count(), 1)
-                cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "excel_row": 34,
-                                     "col_letter": "E", "is_current": 1}, pluck="rate")
-                self.assertEqual(cur, [150.0], "the save's own write landed")
+        between the save's lock read and its own refresh."""
+        self._heartbeat_during_my_save(lock_age_seconds=10)
+
+    def test_holders_heartbeat_during_their_save_near_expiry_fails_neither(self):
+        """The same, on a lock close to the 120 s expiry (a refresh is skipped below some age by no rule)."""
+        self._heartbeat_during_my_save(lock_age_seconds=LOCK_STALE_SECONDS - 20)
+
+    def _heartbeat_during_my_save(self, lock_age_seconds):
+        seeded = frappe.utils.add_to_date(frappe.utils.now_datetime(), seconds=-lock_age_seconds)
+        self._seed_lock(self.me, seeded)
+        with self._other_request_after_my_lock_read(
+            self.me, lambda: acquire_pricing_lock(self.boq, self.sheet, self.cv)
+        ) as heartbeat:
+            save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                            committed_version=self.cv, rate=150.0)
+        self.assertNotIn("error", heartbeat, heartbeat.get("error"))
+        lock = self._lock_row()
+        self.assertEqual(lock["locked_by"], self.me)
+        self.assertGreater(frappe.utils.get_datetime(lock["last_edit_at"]), seeded)
+        self.assertEqual(self._lock_count(), 1)
+        cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "excel_row": 34,
+                             "col_letter": "E", "is_current": 1}, pluck="rate")
+        self.assertEqual(cur, [150.0], "the save's own write landed")
 
     def test_save_on_my_stale_lock_taken_over_meanwhile_is_not_saved(self):
         """My lock went stale; another user takes it over between my save's lock read and its refresh. My save
@@ -924,19 +929,35 @@ class TestSingleEditorLock(FrappeTestCase):
         self.assertEqual(self._lock_row()["locked_by"], self.other)
         self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
 
-    def test_save_overlapping_a_release_of_my_fresh_lock_lands_as_if_made_just_before_it(self):
-        """The lock is released (my own leave, or an admin's force-release) between my save's lock read and its
-        refresh. The save lands and the sheet stays released, as if the save had come just before the release."""
+    def test_save_overlapping_a_release_of_my_lock_is_not_saved(self):
+        """My lock is released (my own leave, or an admin's force-release) between my save's lock read and its
+        refresh. Nobody holds the sheet then, so my save fails, as before #1652."""
         self._seed_lock(self.me, frappe.utils.now_datetime())
         with self._other_request_after_my_lock_read(
             self.me, lambda: pricing_lock.release(self.boq, self.sheet, self.cv, self.me)
-        ) as release:
+        ) as release, self.assertRaises(Exception):
             save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
                             committed_version=self.cv, rate=150.0)
         self.assertNotIn("error", release, release.get("error"))
         self.assertIsNone(self._lock_row())
-        cur = frappe.get_all(_PRICING, filters={"boq": self.boq, "is_current": 1}, pluck="rate")
-        self.assertEqual(cur, [150.0])
+        self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
+
+    def test_save_overlapping_a_release_and_another_users_first_edit_is_not_saved(self):
+        """My fresh lock is released and another user's first edit takes the free sheet, both between my save's
+        lock read and its refresh. My save must not land on their lock."""
+        self._seed_lock(self.me, frappe.utils.now_datetime())
+
+        def release_then_other_takes_it():
+            pricing_lock.release(self.boq, self.sheet, self.cv, self.me, is_admin=True)
+            acquire_or_refresh(self.boq, self.sheet, self.cv, self.other, frappe.utils.now_datetime())
+
+        with self._other_request_after_my_lock_read(self.other, release_then_other_takes_it) as other, \
+                self.assertRaises(Exception):
+            save_cell_price(boq_name=self.boq, sheet_name=self.sheet, excel_row=34, col_letter="E",
+                            committed_version=self.cv, rate=150.0)
+        self.assertNotIn("error", other, other.get("error"))
+        self.assertEqual(self._lock_row()["locked_by"], self.other)
+        self.assertEqual(frappe.get_all(_PRICING, filters={"boq": self.boq}), [])
 
     @contextmanager
     def _other_request_after_my_lock_read(self, user, request):
@@ -961,6 +982,8 @@ class TestSingleEditorLock(FrappeTestCase):
                 )
                 other.start()
                 other.join(60)
+                if other.is_alive():
+                    out["error"] = "the other request did not end within 60 s"
             return lock
 
         try:

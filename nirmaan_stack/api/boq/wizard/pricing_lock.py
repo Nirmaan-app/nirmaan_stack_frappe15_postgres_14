@@ -24,8 +24,8 @@ EXPIRY (A2 / ADR-0011): the lock is STALE when now - last_edit_at exceeds
 LOCK_STALE_SECONDS (~2 min). A holder save OR a periodic client heartbeat
 (acquire_pricing_lock, ~30s) refreshes last_edit_at; a DIFFERENT user may take over a
 STALE lock. Two overlapping requests of the holder (a heartbeat beside a save) both
-succeed: the refresh that loses the row race to them is skipped (#1652, Branch 2's
-note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
+succeed: a refresh that loses the row race goes on when the row, as committed, still
+names the holder (#1652, Branch 2's note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
 a crash frees within the TTL.
 
 REALTIME (A2 / ADR-0011): acquire / takeover / release broadcast `boq:lock_changed`
@@ -42,8 +42,9 @@ from __future__ import annotations
 import hashlib
 
 import frappe
-from psycopg2.errors import SerializationFailure
+from frappe.database import get_db
 from frappe.utils import get_datetime, now_datetime
+from psycopg2.errors import SerializationFailure
 
 # Holder-name resolution reused verbatim from the PR editing lock (handles the
 # "Administrator" literal + the Nirmaan Users fallback). DO NOT reimplement.
@@ -120,6 +121,21 @@ def _read_lock(boq: str, sheet_name: str, version) -> dict | None:
         as_dict=True,
     )
     return row or None
+
+
+def _committed_holder(name: str) -> str | None:
+    """Who holds this lock row as committed right now, or None when there is no row. Read on a short-lived second
+    connection: the calling transaction's REPEATABLE READ snapshot predates the change it lost a race to."""
+    conf = frappe.local.conf
+    db = get_db(
+        socket=conf.db_socket, host=conf.db_host, port=conf.db_port,
+        user=conf.db_name, password=conf.db_password, cur_db_name=conf.db_name,
+    )
+    try:
+        rows = db.sql(f'select locked_by from "tab{_LOCK}" where name = %s', (name,))
+        return rows[0][0] if rows else None
+    finally:
+        db.close()
 
 
 def _is_stale(lock: dict | None, now) -> bool:
@@ -210,15 +226,16 @@ def acquire_or_refresh(
         try:
             frappe.db.set_value(_LOCK, name, "last_edit_at", now, update_modified=False)
         except SerializationFailure:
-            # Another request changed the lock row after this transaction's snapshot (REPEATABLE READ; that
-            # change is invisible here, as in Branch 1). While the lock this snapshot read is still fresh, no
-            # other user can have taken it over (a takeover needs it stale), so the change was either this
-            # holder's own refresh (the ~30 s heartbeat beside a save: production's #1652 failure) or a release
-            # (the holder leaving, an admin's force-release). Either way the request goes on as if it ran just
-            # before that change: ROLLBACK TO SAVEPOINT keeps the caller's transaction usable. A stale lock may
-            # have been taken over meanwhile, so that conflict still fails the request, as before.
+            # Another request changed the lock row after this transaction's snapshot (REPEATABLE READ). Most
+            # often it is this holder's own refresh: the ~30 s heartbeat beside a save (production's #1652
+            # failure). But a release followed by another user's first edit, or another user's takeover at the
+            # 120 s boundary, fails the same way, and this snapshot cannot tell them apart (as in Branch 1). So
+            # the row as committed is read on a second connection: only when it still names this user does the
+            # request go on, its refresh already done by that other request. Anything else (another holder, or
+            # no row after a release) still fails the request, as before. ROLLBACK TO SAVEPOINT keeps the
+            # caller's transaction usable either way.
             frappe.db.rollback(save_point=_REFRESH_SAVEPOINT)
-            if _is_stale(lock, now):
+            if _committed_holder(name) != user:
                 raise
         return "refreshed"
 
