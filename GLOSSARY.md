@@ -909,3 +909,20 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   number is the version it **needs**. On a site holding an older version it skips and names both numbers; on one
   holding that version or newer, or no version at all, it runs, so a wrong catalogue still fails it. *Avoid*:
   live test (many tests read live data), known-failing test. (#1785.)
+
+## Box tasks
+
+- **Box task** — an agent task the laptop hands to a dev box: the agent works there in its own env, from a brief, and
+  writes a report there. *Avoid*: remote task, box job. (#1807, 2026-12-02.)
+
+- **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not say
+  "provisional" or "in progress" anywhere in its Status section, in any case (the workflow state "In Progress" and the BoQ's "provisional
+  sum" included). Only a final report makes the task *finished*; a DONE one also needs its Definition of Done to
+  pass. A report that is not final is a *draft*, whatever its first word. *Avoid*: finished
+  report, done report. (#1807, 2026-12-02.)
+
+- **Note from the laptop** — text added to a running box task's brief after it started, under its own dated heading,
+  so the brief stays the one place the agent takes instructions from. *Avoid*: message, ping. (#1807, 2026-12-02.)
+
+- **Nudge** — the one line typed into a box agent's terminal that tells it to read the newest note from the laptop. It
+  carries no instruction of its own. *Avoid*: message, orchestration send. (#1807, 2026-12-02.)

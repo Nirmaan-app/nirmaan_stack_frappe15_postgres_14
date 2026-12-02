@@ -19,6 +19,20 @@
 #       it made, so a rerun begins from the updated start point.
 #       Write the brief from scripts/devenv/BRIEF_TEMPLATE.md, keeping the filled copy outside the repo.
 #   task.sh status <name>    who has the branch, what the Definition of Done still lacks, where the report is
+#   task.sh wait <name> [--timeout <seconds>]
+#                            block until the task is finished as watch counts it (its report final), then print the
+#                            report's Status on stdout and exit 0; a stalled agent with a final report is finished.
+#                            A final report whose dod.py check fails ends it too once the agent is stalled or gone,
+#                            with a WARN. Exit 1 when it crashed (no agent, no final report). A box that does not answer is asked
+#                            again, every DEVBOX_WAIT_EVERY seconds (60) like any other pass. --timeout: exit 2 after
+#                            that long. Progress goes to stderr. One SSH per pass, read only.
+#   task.sh tell <name> <file>
+#                            append the file's text to the task's BRIEF.md on the box, under a dated "## Note from the
+#                            laptop, <date time>" heading, then type "Read the new note at the end of BRIEF.md" and
+#                            Enter into the env's terminal, the way start reached the agent: the laptop's Orca (box.<box>
+#                            .orca), or the box's own (launch = box). An idle agent misses `orca orchestration send`.
+#                            Nothing changes when the box has no brief or no way to its terminals. With no terminal in
+#                            the env it STOPs after adding the note, and says so.
 #   task.sh done <name>      bring the agent's commits back to the laptop and print its report, kept at
 #                            ${XDG_STATE_HOME:-~/.local/state}/devbox/reports/<name>.md (review, merge and
 #                            push stay with you), and, for a box launch, who started it as which account
@@ -38,8 +52,9 @@
 #   task.sh pick             the box the next start without --box would get, and why (one SSH per box, read only)
 #   task.sh watch [--clean] [--every <seconds>] | --install | --uninstall
 #                            each recorded task's agent: working, stalled (alive, not finished, and nothing written to
-#                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report's Status is DONE or
-#                            BLOCKED), crashed (no agent in its env and no finished report) or unreachable (the box
+#                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report is final: Status DONE,
+#                            or BLOCKED with a reason, and its Status section not saying provisional or in progress; a DONE also
+#                            needs the env's dod.py check), crashed (no agent in its env and no finished report) or unreachable (the box
 #                            did not answer). One SSH per box, read only. A change prints ALERT and raises a macOS
 #                            notification;
 #                            the last state per task is kept in ${XDG_STATE_HOME:-~/.local/state}/devbox/watch/<name>.
@@ -164,8 +179,17 @@ for n in "$@"; do
   alive=0; printf '%s\n' "$cwds" | grep -qxF "$wt" && alive=1
   dod=-; [ ! -f "$wt/scripts/devenv/dod.py" ] || { dod=0; (cd "$wt" && python3 scripts/devenv/dod.py check) >/dev/null 2>&1 && dod=1; }
   idle="$(printf '%s\n' "$idles" | awk -F'\t' -v n="$n" '$1 == n {print $2; exit}')"
-  line="$(awk 'f && /^#/ {exit} f && NF {gsub(/\t/, " "); p = p (p == "" ? "" : " ") $0; next} f && p != "" {exit}
-    /^## Status/ {f=1} END {print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
+  # The row shows the first paragraph under "## Status"; a draft word further down the section (provisional, in
+  # progress) is carried onto it as a note, so report_word sees it (#1807). The section ends at the next Markdown
+  # heading ("#" run, then a space or the line's end) outside a code fence: a line such as "#1807 review is in
+  # progress." or a "# comment" in a fence is part of it. A bare BLOCKED paragraph takes the next one as its reason,
+  # as dod.py accepts that layout.
+  line="$(awk '/^(```|~~~)/ {fence = !fence} f && !fence && /^#+([ \t]|$)/ {exit}
+    f && NF {gsub(/\t/, " "); s = s " " $0; if (!d) p = p (p == "" ? "" : " ") $0; next}
+    f && p != "" {q = tolower(p); gsub(/[^a-z0-9]/, "", q); if (q != "blocked") d=1} /^## Status/ {f=1}
+    END {w = "(^|[^a-z0-9])(provisional|in[ -]*progress)([^a-z0-9]|$)"
+      if (tolower(s) ~ w && tolower(p) !~ w) p = p " (draft: Status says provisional or in progress further down)"
+      print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
   printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$alive" "$dod" "${idle:--}" "$line"
 done
 # One more row, "@hooks\t<core.hooksPath>", from the box checkout's shared git config. Anything but the relative
@@ -245,10 +269,42 @@ print(verdict + ("\t" + " ".join(text.split()) if verdict == "synthetic" else ""
 EOF
 }
 
+# row_state <watch_probe output> <name>: that task's row read into ROW_ALIVE, ROW_DOD, ROW_IDLE, ROW_LINE (its Status
+# paragraph), ROW_WORD (report_word's) and ROW_STATE (task_state's word). A task with no row (the box did not answer)
+# is unreachable.
+row_state() {
+  local row
+  ROW_ALIVE=- ROW_DOD=- ROW_IDLE=- ROW_LINE=""
+  row="$(printf '%s\n' "$1" | awk -F'\t' -v n="$2" '$1 == n {print; exit}')"
+  [ -z "$row" ] || IFS=$'\t' read -r _ ROW_ALIVE ROW_DOD ROW_IDLE ROW_LINE <<<"$row"
+  ROW_WORD="$(report_word "$ROW_LINE")"
+  ROW_STATE="$(task_state "$ROW_ALIVE" "$ROW_WORD" "$ROW_DOD" "$ROW_IDLE")"
+}
+
+# report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
+# saying "provisional" or "in progress" is not final, whatever its first word, wherever in the Status section and in whatever case it says it
+# (#1807: watcher loops ended on "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word
+# after it). The words are matched whole, also across a wrapped line or hyphenated ("login progress" is not
+# "in progress"). No domain name is exempt: a report naming the state In Progress or the BoQ's provisional sums is a
+# draft too, so a final report words them otherwise (spec #1807 allows no exception, and a case rule let
+# "DONE. In Progress: ..." end wait early).
+report_word() {
+  local word text
+  text="$(printf '%s\n' "$1" | tr '\n\r\t' '   ')"
+  if printf '%s\n' "$text" | grep -qiE '(^|[^[:alnum:]])(provisional|in[[:space:]-]*progress)([^[:alnum:]]|$)'; then
+    echo NOT-FINAL; return
+  fi
+  word="$(printf '%s\n' "$text" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
+  if [ "$word" = BLOCKED ] && ! printf '%s\n' "$text" | sed 's/^[^[:alnum:]]*[[:alnum:]_]*//' | grep -q '[[:alnum:]]'; then
+    echo NOT-FINAL; return
+  fi
+  echo "$word"
+}
+
 WATCH_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/devbox/watch"
 
 watch_pass() {
-  local recs box names n out rc note row alive dod idle line word state detail old alerts="" f hooks
+  local recs box names n out rc note idle line state detail old alerts="" f hooks
   mkdir -p "$WATCH_DIR"
   recs="$(git config --get-regexp '^devbox-task\..*\.box$' | sed 's/^devbox-task\.\(.*\)\.box /\1 /' | sort -k2,2 -k1,1 || true)"
   echo; echo "== $(date '+%Y-%m-%d %H:%M:%S')  task watch"
@@ -263,11 +319,7 @@ watch_pass() {
       case "$rc" in 0) ;; 255) note="did not answer over SSH" ;; *) note="the probe failed on the box (exit $rc)" ;; esac
     fi
     for n in $names; do
-      row="$(printf '%s\n' "$out" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
-      alive=- dod=- idle=- line=""
-      [ -z "$row" ] || IFS=$'\t' read -r _ alive dod idle line <<<"$row"
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      state="$(task_state "$alive" "$word" "$dod" "$idle")"
+      row_state "$out" "$n"; state="$ROW_STATE" idle="$ROW_IDLE" line="$ROW_LINE"
       case "$state" in
         finished) detail="$(printf '%s\n' "$line" | sed 's/\([.!?]\)[[:space:]].*/\1/')" ;;
         stalled) detail="quiet for $((idle / 60)) min" ;;
@@ -408,7 +460,7 @@ watch_uninstall() {
 
 # box_pick: set PICK and PICK_WHY for a start without --box (the rule is in the header, under <box>).
 box_pick() {
-  local order b names n out rc busy cap alive dod idle line word
+  local order b names n out rc busy cap
   PICK="" PICK_WHY=""
   box_registry
   order="$(git config -f "$DEVBOX_REGISTRY" devbox.order || true)"
@@ -420,12 +472,10 @@ box_pick() {
     rc=0; out="$(watch_probe | ssh "${BOX_SSH_OPTS[@]}" "$BOX_SSH" bash -s -- "$BOX_CO" $names 2>/dev/null)" || rc=$?
     if [ "$rc" != 0 ]; then echo "  $b: did not answer over SSH (exit $rc)"; continue; fi
     busy=0
-    while IFS=$'\t' read -r n alive dod idle line; do
-      case "$n" in @*) continue ;; esac
-      [ -n "$alive" ] || continue
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      case "$(task_state "$alive" "$word" "$dod" "$idle")" in working|stalled) busy=$((busy + 1)) ;; esac
-    done <<<"$out"
+    for n in $names; do
+      row_state "$out" "$n"
+      case "$ROW_STATE" in working|stalled) busy=$((busy + 1)) ;; esac
+    done
     cap="${BOX_AGENTS:-1}"
     echo "  $b: $busy of $cap agents working"
     if [ "$busy" -lt "$cap" ]; then
@@ -490,7 +540,7 @@ task_hold_no_commits() {
 # prune_tasks <yes> [<auto>]: one row per recorded task (see the header); auto 1 adds watch --clean's holds. Exit 3
 # when a box did not answer.
 prune_tasks() {
-  local yes="$1" recs box names n out wout rc row alive dod idle line word h d where rows="" keep="" todo="" down=0 failed=0
+  local yes="$1" recs box names n out wout rc row h d where rows="" keep="" todo="" down=0 failed=0
   T_AUTO="${2:-0}"
   recs="$(git config --get-regexp '^devbox-task\..*\.box$' | sed 's/^devbox-task\.\(.*\)\.box /\1 /' | sort -k2,2 -k1,1 || true)"
   echo "== $(date '+%Y-%m-%d %H:%M:%S')  task prune: box tasks whose box tip a laptop ref holds"
@@ -507,13 +557,10 @@ prune_tasks() {
     fi
     [ -z "$T_NOTE" ] || echo "box $box: $T_NOTE"
     for n in $names; do
-      T_NAME="$n" T_WT="" T_TIP=- T_TRACKED=0 T_UNTRACKED=0 T_STATUS_RC=0 T_HEAD=- alive=- dod=- idle=- line=""
+      T_NAME="$n" T_WT="" T_TIP=- T_TRACKED=0 T_UNTRACKED=0 T_STATUS_RC=0 T_HEAD=-
       row="$(printf '%s\n' "$out" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
       [ -z "$row" ] || IFS=$'\t' read -r _ T_WT T_TIP T_TRACKED T_UNTRACKED T_STATUS_RC T_HEAD <<<"$row"
-      row="$(printf '%s\n' "$wout" | awk -F'\t' -v n="$n" '$1 == n {print; exit}')"
-      [ -z "$row" ] || IFS=$'\t' read -r _ alive dod idle line <<<"$row"
-      word="$(printf '%s\n' "$line" | awk '{print toupper($1)}' | tr -cd 'A-Z0-9_')"
-      T_STATE="$(task_state "$alive" "$word" "$dod" "$idle")"
+      row_state "$wout" "$n"; T_STATE="$ROW_STATE"
       d=""; for h in $TASK_HOLDS; do d="$d $(task_hold_${h//-/_})"; done; d="$(echo $d)"
       where=""
       if [ -z "$T_NOTE" ]; then
@@ -542,7 +589,7 @@ prune_tasks() {
 
 CMD="${1:-}"
 case "$CMD" in
-  start|status|done|clean) ;;
+  start|status|done|clean|wait|tell) ;;
   prune)
     [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = --yes ]; } || die "usage: task.sh prune [--yes]"
     prune_tasks "$([ $# = 2 ] && echo 1 || echo 0)"
@@ -574,7 +621,7 @@ case "$CMD" in
       printf '%-28s %s\n' "$n" "$b"
     done
     exit 0 ;;
-  *) sed -n '2,69p' "$0"; exit 1 ;;
+  *) sed -n '2,/^# The whole body sits in/p' "$SELF_DIR/task.sh" | sed '$d'; exit 1 ;;
 esac
 NAME="${2:-}"
 [[ "$NAME" =~ ^[a-z0-9][a-z0-9-]{0,30}$ ]] || die "name: lowercase letters, digits and dashes, at most 31 (got '$NAME')"
@@ -596,8 +643,17 @@ Never push, never open a PR, never touch GitHub issues. If the task cannot be do
 EOF
 }
 
-BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""
+BRIEF=""; FROM=""; AGENT=1; FLAG_BOX=""; TIMEOUT=""; NOTE=""
+TELL_USAGE="usage: task.sh tell <name> <file> (the file holds the note's text)"
 while [ $# -gt 0 ]; do
+  if [ "$CMD" = tell ]; then
+    [ -z "$NOTE" ] && [ -n "$1" ] || die "$TELL_USAGE"
+    NOTE="$1"; shift; continue
+  fi
+  if [ "$CMD" = wait ]; then
+    [ "$1" = --timeout ] && [ -z "$TIMEOUT" ] && [[ "${2:-}" =~ ^[1-9][0-9]*$ ]] || die "usage: task.sh wait <name> [--timeout <seconds>]"
+    TIMEOUT="$2"; shift 2; continue
+  fi
   [ "$CMD" = start ] || die "task.sh $CMD takes no options (the box comes from the record)"
   case "$1" in
     --box) FLAG_BOX="${2:?--box needs a box name}"; shift 2 ;;
@@ -618,7 +674,8 @@ elif [ "$CMD" != start ]; then
 elif [ -n "$FLAG_BOX" ]; then TASK_BOX="$FLAG_BOX"; FROM_WHERE="--box"
 else box_pick; TASK_BOX="$PICK"; FROM_WHERE="$PICK_WHY"; fi
 box_load "$TASK_BOX"
-box_show "$FROM_WHERE"
+# wait's stdout is the report's Status alone, for a script to read.
+if [ "$CMD" = wait ]; then box_show "$FROM_WHERE" >&2; else box_show "$FROM_WHERE"; fi
 
 case "$CMD" in
   start)
@@ -737,6 +794,62 @@ case "$CMD" in
       sleep 5
     done
     ok "Claude is working in '$NAME' (its first reply is in). Watch it in Orca (box $BOX_NAME). Next: task.sh status $NAME"
+    ;;
+
+  wait)
+    # One probe per pass, the one watch runs, read by the same rule. Progress goes to stderr; stdout gets the Status.
+    END=""; [ -z "$TIMEOUT" ] || END=$(( $(date +%s) + TIMEOUT ))
+    LAST=""
+    while :; do
+      RC=0; OUT="$(watch_probe | ssh "${BOX_SSH_OPTS[@]}" "$BOX_SSH" bash -s -- "$BOX_CO" "$NAME" 2>/dev/null)" || RC=$?
+      case "$RC" in 0) WHY="" ;; 255) WHY=": did not answer over SSH" ;; *) WHY=": the probe failed on the box (exit $RC)" ;; esac
+      [ "$RC" = 0 ] || OUT=""
+      row_state "$OUT" "$NAME"
+      [ "$ROW_STATE$WHY" = "$LAST" ] || echo "wait  $NAME: $ROW_STATE$WHY ($(date '+%H:%M:%S'))" >&2
+      LAST="$ROW_STATE$WHY"
+      case "$ROW_STATE:$ROW_WORD" in
+        finished:*) printf '%s\n' "$ROW_LINE"; exit 0 ;;
+        # A final report whose dod.py check fails: watch keeps such an agent unfinished (#1611), but one that stalled
+        # or is gone will not fix it, so waiting longer only hangs (#1807).
+        stalled:DONE|stalled:BLOCKED|crashed:DONE|crashed:BLOCKED)
+          echo "WARN  $NAME: its Definition of Done check fails in its env, and its agent is $ROW_STATE (task.sh status $NAME shows what the check lacks)" >&2
+          printf '%s\n' "$ROW_LINE"; exit 0 ;;
+        crashed:*) die "$NAME: crashed: no agent in its env on box $BOX_NAME and no final report. Look at the env there; task.sh start $NAME starts Claude again" ;;
+      esac
+      if [ -n "$END" ] && [ "$(date +%s)" -ge "$END" ]; then
+        echo "STOP  $NAME: still $ROW_STATE after $TIMEOUT s (--timeout)" >&2; exit 2
+      fi
+      sleep "${DEVBOX_WAIT_EVERY:-60}"
+    done
+    ;;
+
+  tell)
+    [ -n "$NOTE" ] || die "$TELL_USAGE"
+    [ ! -e "$NOTE" ] || [ -r "$NOTE" ] || die "cannot read the note at $NOTE"
+    [ -s "$NOTE" ] || die "no note at $NOTE (an empty file is none)"
+    # Read whole on the laptop before anything changes, so a note cat cannot read (a directory, say) leaves no bare
+    # heading in the brief; the "x" keeps the note's trailing newlines.
+    BODY="$(cat -- "$NOTE" 2>/dev/null && echo x)" || die "cannot read the note at $NOTE"
+    BODY="${BODY%x}"
+    agent_route || die "box $BOX_NAME has no way to its agents' terminals (box.$BOX_NAME.orca, or box.$BOX_NAME.launch = box, in $DEVBOX_REGISTRY); nothing was changed"
+    [ "$AGENT_VIA" = box ] || [ -x "$ORCA" ] || die "no orca CLI at $ORCA, which reaches box $BOX_NAME's terminals; nothing was changed"
+    box_reach
+    ROOT="$(box_root)"; WT="$ROOT/benches/$NAME/apps/nirmaan_stack"
+    # The brief the agent was told to read; one SSH appends the heading and the note, ending it with a newline.
+    RC=0
+    { printf '\n## Note from the laptop, %s\n\n%s' "$(date '+%Y-%m-%d %H:%M')" "$BODY"
+      case "$BODY" in *$'\n') ;; *) echo ;; esac; } \
+      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\"" || RC=$?
+    case "$RC" in
+      0) ok "the note is at the end of $BOX_NAME:~/$DIR/BRIEF.md" ;;
+      3) exit 3 ;;
+      4) die "no brief at $BOX_NAME:~/$DIR/BRIEF.md; nothing was changed" ;;
+      *) die "the box did not add the note to ~/$DIR/BRIEF.md (exit $RC)" ;;
+    esac
+    export BOX_STARTED=1
+    agent_nudge "$WT" "Read the new note at the end of BRIEF.md" \
+      || die "the note is in the brief, but no terminal in env $NAME took the nudge. Start the agent again: close its terminal and rerun task.sh start $NAME"
+    ok "nudged the agent in '$NAME': \"Read the new note at the end of BRIEF.md\""
     ;;
 
   status)
