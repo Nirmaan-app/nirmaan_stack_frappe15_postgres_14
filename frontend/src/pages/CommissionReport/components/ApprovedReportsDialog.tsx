@@ -1,4 +1,4 @@
-// Dialog opened from the "Bulk Approved Reports" header button on the tracker details page.
+// Dialog opened from the "Download Approved Reports" header button on the tracker details page.
 // Lists the Submitted (approved, awaiting client-signature) Field reports, lets the user pick
 // any subset, and exports them as ONE merged PDF.
 //
