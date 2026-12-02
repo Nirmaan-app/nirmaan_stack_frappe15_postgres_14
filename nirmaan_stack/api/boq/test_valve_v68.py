@@ -23,6 +23,7 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
 
@@ -138,6 +139,7 @@ class TestValveAssetV68(FrappeTestCase):
         # DU-1 Part B (HVAC v71 LOADED; mechanical authority): v71's now (Misc gains the Ducting Misc-tab families + borrowers_ask_offered_only;
         # the Valve Package is unchanged; proved by test_hvac_v71_du1). BEFORE: live == v70's
         # DU-2 K2c (HVAC v74 LOADED; mechanical authority): the live Misc config is v74's (its unit-refusal wording); Valve = v71's = v74's. BEFORE: v71's
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         v69 = {c["category_id"]: c for c in _read("rate_master_hvac_all_v78.json")["category_configs"]}  # VAV-2a2 K2 (HVAC v78 LOADED; mechanical authority): the live Valve Package config is v78's (the E13 thermowell line, the two VR9 tags out; owner QR-V (a)); Misc = v76's = v78's. BEFORE v76's; VAV-1 K2 (HVAC v76 LOADED; mechanical authority): the live configs are v76's (Misc + 2 families; Valve / Ducting byte-equal to v75). BEFORE v75's; DU-3 K2 (HVAC v75 LOADED; mechanical authority): Valve gains pair_note (R3), Misc = v74's. BEFORE: v74's
         for cid in (VALVE, MISC):
             row = frappe.db.sql('select config from "tabBoQ Rate Category Config" where active=1 and discipline=%s and category_id=%s', ("HVAC", cid))

@@ -893,3 +893,19 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 - **Data field** — a doctype field that holds a value in its doctype's own table, so it has a column there. Layout
   fields (section, column and tab breaks, headings, HTML), child-table fields and every field of a Single doctype are
   not data fields. *Avoid*: column field, real field.
+
+## Rate Master catalogue versions
+
+- **Catalogue asset** — one numbered, committed file holding a whole discipline's rate-master catalogue (its items and
+  its category configs) as minted at that number (v1, v2, …, the newest last). Loading one makes it a site's **live
+  catalogue**. *Avoid*: asset alone (an *Asset* is company equipment, see Assets), data file, backup.
+
+- **Catalogue version held** — the number of the newest catalogue asset a site's live catalogue equals: every config
+  whole, and every item on each field that asset states. Nothing records which file was loaded, so it is read from the
+  content. A live catalogue equal to no catalogue asset holds no version. *Avoid*: loaded version, data version,
+  backup date. (#1785.)
+
+- **Live-catalogue version test** — a test that asserts what the live catalogue holds after a given load; that load's
+  number is the version it **needs**. On a site holding an older version it skips and names both numbers; on one
+  holding that version or newer, or no version at all, it runs, so a wrong catalogue still fails it. *Avoid*:
+  live test (many tests read live data), known-failing test. (#1785.)

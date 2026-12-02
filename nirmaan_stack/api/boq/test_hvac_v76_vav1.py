@@ -22,6 +22,7 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
 
@@ -180,6 +181,7 @@ class TestHvacAssetV76(FrappeTestCase):
         # VAV config compared with it, Sensors and Misc with v76's; the negative half widened: v76's Sensors config != the compared file's
         # VAV-2b2 K2 (HVAC v81 LOADED; mechanical authority): the live VAV and Sensors configs are the NEWEST file's (v81); Misc still v76's byte
         # for byte. BEFORE: the line opened v80's file
+        skip_unless_live_hvac_at_least(self, 81)   # #1785: the newest load this assertion reads is v81 (its VAV and Sensors configs)
         with open(_asset_path("rate_master_hvac_all_v81.json"), "r", encoding="utf-8") as fh:
             v77 = {c["category_id"]: c for c in json.load(fh)["category_configs"]}
         for cid in (VAV, SENS, MISC):

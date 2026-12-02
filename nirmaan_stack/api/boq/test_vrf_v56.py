@@ -43,6 +43,7 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.api.boq.test_vrf_v55 import VRF_SHEET
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
@@ -284,6 +285,7 @@ class TestVrf2aAssetV56(FrappeTestCase):
 
     # ---- 09 LIVE ---------------------------------------------------------------------------------------------------
     def test_09_live_the_loaded_vrf_config_is_v56s_and_not_eligible(self):
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         rows = frappe.get_all("BoQ Rate Category Config", filters={"discipline": "HVAC", "active": 1}, fields=["category_id", "config"])
         live = {r["category_id"]: (json.loads(r["config"]) if isinstance(r["config"], str) else r["config"]) for r in rows}
         # VAV-2c1 K2 (HVAC v82 LOADED; PIN K2-C C2, ANSWER 29): this slice's text edits undone on the live side. BEFORE: live[CATEGORY]

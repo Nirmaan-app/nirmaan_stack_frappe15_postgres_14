@@ -17,6 +17,7 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
 
@@ -114,6 +115,7 @@ class TestHvacAssetV74(FrappeTestCase):
     def test_06_live_catalogue_is_v74(self):
         # DU-3 K2 INVERTED (HVAC v75 minted + loaded; mechanical authority): BEFORE live Ducting = v74's and 743 items; AFTER live Ducting
         # = v75's (not v74's), Misc still = v74's (v75 leaves it untouched - negative half kept), 744 items (+ the threshold Pricing Input)
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         v75 = {c["category_id"]: c for c in _read("rate_master_hvac_all_v76.json")["category_configs"]}  # VAV-1 K2 (HVAC v76 LOADED; mechanical authority): the live configs are v76's (Misc + 2 families; Valve / Ducting byte-equal to v75). BEFORE v75's
         for cid in (DUCT, MISC):
             row = frappe.db.sql('select config from "tabBoQ Rate Category Config" where active=1 and discipline=%s and category_id=%s', ("HVAC", cid))

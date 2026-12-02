@@ -19,6 +19,7 @@ import re
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81
 
@@ -131,6 +132,7 @@ class TestHvacAssetV75(FrappeTestCase):
     def test_06_live_catalogue_is_v75(self):
         # VAV-2a2 K2 (HVAC v78 LOADED; mechanical authority): the live Valve Package config is v78's (the E13 thermowell line, the two VR9 tags out; owner QR-V (a));
         # Ducting is still v75's byte for byte. BEFORE: both compared with v75's config
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         with open(_asset_path("rate_master_hvac_all_v78.json"), "r", encoding="utf-8") as fh:
             v78 = {c["category_id"]: c for c in json.load(fh)["category_configs"]}
         self.assertNotEqual(_norm(self.cfg[VALVE]), _norm(v78[VALVE]))
