@@ -66,7 +66,8 @@ frappe.publish_realtime(
 ## Firebase Cloud Messaging
 
 ### Setup
-`integrations/firebase/firebase_admin_setup.py`
+`send_firebase_notification` in `integrations/Notifications/pr_notifications.py` starts the default Firebase
+app on the first push with Application Default Credentials (the server's own Google login). There is no key file.
 
 ### Flow
 1. Backend stores FCM tokens in `Nirmaan Users.fcm_token`
