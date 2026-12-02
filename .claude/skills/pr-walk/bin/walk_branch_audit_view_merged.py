@@ -1083,7 +1083,7 @@ def layout(side: str) -> None:
                     w.check("c9", role, f"{width}px {t}: the page does not scroll sideways"
                             + ("; the table scrolls inside its box" if t == "Invoices" else ""),
                             f"page {m['pageOver']}px; box {m['boxScroll']}px",
-                            m["pageOver"] <= 0 and (t != "Invoices" or (m["boxScroll"] or 0) >= 0), kind=kind)
+                            m["pageOver"] <= 0 and (t != "Invoices" or (m["boxScroll"] or 0) > 0), kind=kind)
                 else:
                     w.check("c9", role, f"(before) {width}px {t}", seen, True, kind="info")
                 pins = []

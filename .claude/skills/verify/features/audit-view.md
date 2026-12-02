@@ -13,8 +13,10 @@ Invoice Amount became Invoice incl GST. The server's `get_audit_view_rows` and
 
 Last walked (walk_audit_view.py): 2026-11-24 UTC at 52f34a5c1, passed.
 
-**Stale since 2026-12-02:** the walk still drives the removed Report Type select (`labels`, `datebox`, `refresh` and
-`audit_steps`); update it before the next walk.
+**Stale since 2026-12-02:** `walk_audit_view.py` still drives the removed Report Type select (`labels`, `datebox`,
+`refresh` and `audit_steps`); update it when branch `feat/audit-view-merged` graduates. Until then the merged screen is
+walked by its PR walk, `.claude/skills/pr-walk/bin/walk_branch_audit_view_merged.py` (claims c1-c11, before = develop,
+after = the branch; second run 2026-12-02 on develop 64e696ddb: 96 of 96 checks, no pins).
 
 ## Sub-features
 
@@ -49,8 +51,11 @@ Last walked (walk_audit_view.py): 2026-11-24 UTC at 52f34a5c1, passed.
   DB first (`<out dir>/db/`), walks the report as an unlocked Admin, then opens Reports as an Accountant, an Accountant
   Lead, a Procurement Lead and a PMO. `audit_steps` switches Report Type, reads the Non Projects Data cards with
   ALL picked, refreshes, and comes back from another report. Parts: `audit_admin`, `audit_steps`, `audit_roles`; a part run leaves the stamp alone.
-- **Date box.** A button whose text is `Pick a date range`, `ALL`, a preset or a range; `Report Type` is the first
-  combobox in `main`.
+- **Date box.** A button whose text is `Pick a date range`, `ALL`, a preset or a range. On develop, `Report Type` is
+  the first combobox in `main`; on the merged screen Audit View has no combobox: Report Type is the first table
+  column, picked through its header filter.
+- **Merged screen (PR walk).** `python3 .claude/skills/pr-walk/bin/walk_branch_audit_view_merged.py <out dir>
+  setup|before|after|finish --after <env> --before <env>`, both envs served; its header says the rest.
 - **Tab counts.** `get_by_role("tab")`; each reads `Orders 1,234` at desktop width (a phone shows `1.2K`).
 - **Payments figures.** The page text holds `AMOUNT PAID ₹… + TDS ₹… = NET PAID ₹…`.
 - **Card headings** are upper-cased by CSS: `inner_text` reads `INVOICES`, so compare without case.
