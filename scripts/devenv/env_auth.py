@@ -162,7 +162,10 @@ SYSTEM = """SELECT json_agg(json_build_array(c, h) ORDER BY c) FROM (
 # fields whatever the DocField rows say), no Password field has a default, and no Property Setter touches a Password
 # field or an AI settings doctype. Nor may anything the DB holds fill a field at a save: no Password field fetches
 # (fetch_from), no Custom Field sits on an AI settings doctype, and the DB holds no Client Script, no Server Script, no
-# Notification that sets a field and no workflow state that sets one (a dev-data clone holds none of these).
+# Notification that sets a field and no workflow state that sets one (a dev-data clone holds none of these). And each
+# AI key field is defined as it ships, a Password field with no default and no fetch_from: one stored as Data with a
+# default takes that value at a save, and the migrate's doctype sync turns it back into a Password field that the
+# next save encrypts.
 # Only names are read back, never a value.
 ELSEWHERE = r"""WITH pw AS (
   SELECT parent AS dt, fieldname AS f FROM public."tabDocField" WHERE fieldtype = 'Password'
@@ -194,6 +197,11 @@ SELECT json_agg(json_build_array(k, n)) FROM (
     WHERE coalesce(set_property_after_alert, '') <> ''
   UNION ALL SELECT 'a workflow state that sets a field', parent FROM public."tabWorkflow Document State"
     WHERE coalesce(update_field, '') <> ''
+  UNION ALL SELECT 'an AI key field not defined as a bare Password field', parent || ' field ' || fieldname
+    FROM public."tabDocField"
+    WHERE ((parent = 'BOQ Upload Review AI Settings' AND fieldname LIKE 'anthropic_api_key%')
+        OR (parent = 'Document AI Settings' AND fieldname = 'gemini_api_key'))
+      AND (fieldtype <> 'Password' OR coalesce("default", '') <> '' OR coalesce(fetch_from, '') <> '')
 ) x(k, n)"""
 # A rule held in the DB that Frappe runs against a doc at its save can set a field before the save encrypts it: a
 # Notification whose template calls doc.set at before_save, an Assignment Rule's or Energy Point Rule's condition, a

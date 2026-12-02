@@ -193,7 +193,8 @@ for el in "a value in tabSingles	Document AI Settings field gemini_api_key	tabSi
           "a client script	Document AI Settings-Form	tabClient Script" \
           "a server script	hunt_ss	tabServer Script" \
           "a notification that sets a field	hunt_n	set_property_after_alert" \
-          "a workflow state that sets a field	hunt_w	update_field"; do
+          "a workflow state that sets a field	hunt_w	update_field" \
+          "an AI key field not defined as a bare Password field	Document AI Settings field gemini_api_key	fieldtype <> 'Password'"; do
   fresh "User	password"; AUTH_ELSEWHERE="$el" devenv reset "$TASK"
   el="${el%	*}"
   not_rc 0 "reset, ${el%%	*}: refused"; has "${el#*	}" "reset, ${el%%	*}: named"; lacks "$SECRET" "reset, ${el%%	*}: no value"
