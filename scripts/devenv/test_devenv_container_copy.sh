@@ -63,6 +63,9 @@ fresh; stale; dv reset t1; stopped "reset, stale container copy"
 fresh; stale; up; stopped "up, stale container copy"
 fresh; stale; dv create t2; stopped "create, stale container copy"
 [ ! -e "$T/B/benches/t2" ] && pass "create, stale: no env folder made" || fail "create, stale: made benches/t2"
+fresh; printf 'x\n' > "$T/A/repo/scripts/devenv/extra.txt"; dv reset t1
+has "only in the container's copy: extra.txt" "a file only the container has: named as the container's"
+lacks "box" "a file only the container has: no box is named"
 
 # ---- the container has no such folder at all (the checkout is outside the mounted tree)
 fresh; rm -rf "$T/A/repo"; dv template-build; not_rc 0 "no container copy: stops"; lacks "CONTAINER RAN" "no container copy: runs nothing"

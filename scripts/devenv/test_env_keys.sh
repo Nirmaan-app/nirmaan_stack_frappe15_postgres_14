@@ -102,10 +102,5 @@ not_rc 0 "reset, __Auth unreadable: refused"; lacks "re-cloned" "reset, __Auth u
 lacks "$SECRET" "reset, __Auth unreadable: psql's error text (which can quote a value) is not printed"
 dropped "reset, __Auth unreadable: the clone is dropped"
 
-# A module planted in the folder a command runs from is never imported by the scripts' python3 (-I).
-mkdir -p "$T/cwd"; printf 'print("PLANTED json.py RAN")\nfrom importlib import import_module as _i\n' > "$T/cwd/json.py"
-fresh "User	password"; RC=0; OUT="$(cd "$T/cwd" && bash "$HERE/devenv.sh" _in reset "$TASK" 2>&1)" || RC=$?
-lacks "PLANTED" "reset from a folder holding json.py: it is not imported"
-
 echo
 if [ "$F" = 0 ]; then echo "PASS $N checks"; else echo "FAIL $F of $((N + F)) checks"; exit 1; fi

@@ -1,7 +1,10 @@
-"""What a scripts/devenv folder holds, so data.sh send can prove a box runs the same tools as the laptop.
+"""What a scripts/devenv folder holds, so data.sh send can prove a box runs the same tools as the laptop, and
+devenv.sh that the container runs the same tools as the checkout called.
 
   python3 -I devenv_tree.py list <dir>          one line per entry under <dir>, sorted: kind, path, detail
-  python3 -I devenv_tree.py diff <a> <b>        compare two listings (files); print each path that differs, exit 1
+  python3 -I devenv_tree.py diff <a> <b> [<a name> <b name>]
+                                                compare two listings (files); print each path that differs, exit 1.
+                                                The names (default: "the laptop's", "the box's") say whose copy is whose
 
 data.sh send runs `list` on the laptop's copy, and pipes this same file over SSH to run `list` on the box's (the box's
 own copy of this file is never used). Two folders are the same only when every entry matches: each folder, each
@@ -73,14 +76,15 @@ def read_listing(path: str) -> list[str]:
         return [line for line in f.read().split("\n") if line]
 
 
-def differences(laptop: list[str], box: list[str]) -> list[str]:
-    a, b = by_path(laptop), by_path(box)
+def differences(first: list[str], second: list[str], names: tuple[str, str]) -> list[str]:
+    """Each path whose entry differs between two listings, saying which copy (names[0] or names[1]) holds it alone."""
+    a, b = by_path(first), by_path(second)
     out = []
     for path in sorted(set(a) | set(b)):
         if path not in b:
-            out.append(f"only on the laptop: {path}")
+            out.append(f"only in {names[0]} copy: {path}")
         elif path not in a:
-            out.append(f"only on the box: {path}")
+            out.append(f"only in {names[1]} copy: {path}")
         elif a[path] != b[path]:
             out.append(f"differs: {path}")
     return out
@@ -99,9 +103,10 @@ def main(argv: list[str]) -> int:
             return 3
         print("\n".join(listed))
         return 0
-    if len(argv) == 3 and argv[0] == "diff":
+    if len(argv) in (3, 5) and argv[0] == "diff":
+        names = (argv[3], argv[4]) if len(argv) == 5 else ("the laptop's", "the box's")
         try:
-            found = differences(read_listing(argv[1]), read_listing(argv[2]))
+            found = differences(read_listing(argv[1]), read_listing(argv[2]), names)
         except BadListing as e:
             print(f"a listing holds a line that is not an entry: {e}", file=sys.stderr)
             return 2

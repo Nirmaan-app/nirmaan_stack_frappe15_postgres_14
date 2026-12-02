@@ -165,7 +165,7 @@ same_container_copy() {
   python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$tmp/here" || rc=$?
   [ "$rc" != 0 ] || docker exec -i "$CONTAINER" python3 -I - list "$dir" < "$SELF_DIR/devenv_tree.py" \
     > "$tmp/container" 2>/dev/null || rc=$?
-  [ "$rc" != 0 ] || python3 -I "$SELF_DIR/devenv_tree.py" diff "$tmp/here" "$tmp/container" > "$tmp/diff" || rc=$?
+  [ "$rc" != 0 ] || python3 -I "$SELF_DIR/devenv_tree.py" diff "$tmp/here" "$tmp/container" "this checkout's" "the container's" > "$tmp/diff" || rc=$?
   if [ "$rc" != 0 ]; then
     if [ -s "$tmp/diff" ]; then sed 's/^/  /' "$tmp/diff" >&2; else echo "  (no listing of $dir from the container)" >&2; fi
     rm -rf "$tmp"
