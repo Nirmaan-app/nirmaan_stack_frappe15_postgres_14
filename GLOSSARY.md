@@ -926,3 +926,21 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 
 - **Nudge** — the one line typed into a box agent's terminal that tells it to read the newest note from the laptop. It
   carries no instruction of its own. *Avoid*: message, orchestration send. (#1807, 2026-12-02.)
+
+## Dev boxes & test envs
+
+- **Box** — a machine the owner's laptop hands agent tasks to (r7, contabo, air). It holds its own copy of the repo
+  and its own copy of the dev data. *Avoid*: server, VM (contabo is one, r7 is not), desktop. (#1806, 2026-12-02.)
+
+- **Task env** — the isolated place one task's code is tested in on a box: its own checkout of a branch and its own
+  database, cloned from the **env template**. It never shares a database with another task or with the box's main
+  site. *Avoid*: sandbox, test site, bench (a task env has one, but is more than it). (#1806, 2026-12-02.)
+
+- **Env template** — the copy of a box's dev data that every **task env** database is cloned from. It is rebuilt each
+  time new data is loaded on the box, and holds no **AI provider key**. *Avoid*: base DB, seed, snapshot. (#1806,
+  2026-12-02.)
+
+- **AI provider key** — a secret that lets the app call a paid AI service (Anthropic's for BoQ review, Google's for
+  Document AI). The box's main site keeps its keys for manual work; no **task env** or **env template** may hold one,
+  since a test could spend money or print it. *Avoid*: API key (also names Map and push keys, which are not this),
+  AI token. (#1806, 2026-12-02.)

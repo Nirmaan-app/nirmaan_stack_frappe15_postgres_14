@@ -83,6 +83,11 @@
 #
 # [task] may be left out when you run the command from inside the task's worktree.
 #
+# create, up and reset check each fresh clone before its migrate: when its __Auth holds an AI provider key a stale
+# template kept (env_auth.py), the clone is dropped and the command stops, naming the doctype and field (never the
+# value) and how to rebuild the template. They and
+# template-build first stop unless the container's copy of scripts/devenv is this one (same_container_copy).
+#
 # Every migrate (so create, up, reset, `run migrate` and a test that needs one) cuts the cloned DB off from real
 # people and real storage: phone push tokens cleared, outgoing mail off, uploads kept on local disk instead of the
 # production bucket. It also gives every enabled user with a Nirmaan Users row a Notification Settings row (without
@@ -150,13 +155,32 @@ inside() {
   docker exec -i -e WALK_VITE_PORTS="${WALK_VITE_PORTS:-}" "$CONTAINER" bash "/workspace/development/$SELF_REL" _in "$@"
 }
 
+# inside() runs /workspace/development/$SELF_REL: the copy at this file's path in the tree the container mounts, which
+# is another copy when this checkout sits in a second tree. template-build (which strips the AI keys) and create, up
+# and reset (which check the clone for them, #1806) first prove that copy's scripts/devenv is this one's, entry for
+# entry (devenv_tree.py), and stop otherwise.
+same_container_copy() {
+  local tmp rc=0 dir="/workspace/development/${SELF_REL%/*}"
+  tmp="$(mktemp -d)"
+  python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$tmp/here" || rc=$?
+  [ "$rc" != 0 ] || docker exec -i "$CONTAINER" python3 -I - list "$dir" < "$SELF_DIR/devenv_tree.py" \
+    > "$tmp/container" 2>/dev/null || rc=$?
+  [ "$rc" != 0 ] || python3 -I "$SELF_DIR/devenv_tree.py" diff "$tmp/here" "$tmp/container" "this checkout's" "the container's" > "$tmp/diff" || rc=$?
+  if [ "$rc" != 0 ]; then
+    if [ -s "$tmp/diff" ]; then sed 's/^/  /' "$tmp/diff" >&2; else echo "  (no listing of $dir from the container)" >&2; fi
+    rm -rf "$tmp"
+    die "$SELF_DIR differs from the one the container runs ($dir), above, so the container would run other code. Run devenv.sh from the checkout in the tree the container mounts."
+  fi
+  rm -rf "$tmp"
+}
+
 # The vite ports Docker publishes to the host (8081-8089). Each one is a walk lane. The container cannot see the
 # host's port map, so the host side reads it and passes it in.
 published_vite_ports() {
   docker port "$CONTAINER" 2>/dev/null | grep -oE '^808[1-9]' | sort -un | tr '\n' ' '
 }
 
-src_db() { python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_name"])' "$M/sites/localhost/site_config.json"; }
+src_db() { python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_name"])' "$M/sites/localhost/site_config.json"; }
 
 # Run a frappe CLI command inside the task bench, with the task's code first on sys.path.
 frappe_cmd() {
@@ -207,7 +231,7 @@ db_state() {
 # (pool_autobuild.after_migrate). An env is a dev site, and its hook reads the config DURING the migrate, so the mark
 # goes in before it, on every migrate: an env made before this line gets it on its next one.
 mark_dev_site() {
-  python3 - "$B/sites/$SITE/site_config.json" <<'PY'
+  python3 -I - "$B/sites/$SITE/site_config.json" <<'PY'
 import json, sys
 path = sys.argv[1]
 conf = json.load(open(path))
@@ -262,7 +286,7 @@ make_safe() {
     -c 'UPDATE "tabNirmaan Users" SET fcm_token = NULL WHERE fcm_token IS NOT NULL' \
     -c 'UPDATE "tabEmail Account" SET enable_outgoing = 0 WHERE enable_outgoing = 1'
   psql -v ON_ERROR_STOP=1 -qAt -d "$DB" -c 'SELECT name FROM "tabDocType"' > "$B/logs/doctypes.txt"
-  python3 - "$B/sites/$SITE/site_config.json" "$B/logs/doctypes.txt" <<'PY'
+  python3 -I - "$B/sites/$SITE/site_config.json" "$B/logs/doctypes.txt" <<'PY'
 import json, sys
 conf_path, doctypes_path = sys.argv[1:]
 conf = json.load(open(conf_path))
@@ -303,13 +327,13 @@ SQL
 
 # SO_REUSEADDR, as vite and frappe set it: a port whose last connections sit in TIME_WAIT is free to listen on, and
 # without it a just-stopped walk's port reads as taken for a minute. A port something still listens on stays taken.
-port_free() { python3 -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("0.0.0.0",int(sys.argv[1])))' "$1" 2>/dev/null; }
+port_free() { python3 -I -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("0.0.0.0",int(sys.argv[1])))' "$1" 2>/dev/null; }
 
 ensure_node_modules() {   # $1 = a frontend dir. A worktree has none: link the master checkout's (relative, so the
   local fe="$1" src=/workspace/development/nirmaan_stack_variants/master/frontend/node_modules   # link works on both sides)
   [ -e "$fe/node_modules" ] && return
   [ -d "$src" ] || die "no node_modules at $src"
-  ln -s "$(python3 -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
+  ln -s "$(python3 -I -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
 }
 
 gemini_key_state() {   # "set" when the env's Gemini key decrypts to something, else "missing"
@@ -434,13 +458,20 @@ SQL
   [ "$(psql -Atc "select count(*) from pg_database where datdba = '$src'::regrole")" = 0 ] \
     || die "role $src owns a database; REASSIGN OWNED would move it. Stopping."
   psql -v ON_ERROR_STOP=1 -qAt -d "$DB" -c "REASSIGN OWNED BY \"$src\" TO \"$DB\""
+  # A template built by a stale devenv.sh kept the AI provider keys (#1806): a clone holding one is dropped, so no env
+  # DB keeps them (env_auth.py).
+  if ! python3 -I "$SELF_DIR/env_auth.py" "$DB"; then
+    psql -qc "DROP DATABASE IF EXISTS \"$DB\" WITH (FORCE)"
+    die "refused the clone $DB (dropped): see above. Nothing was migrated."
+  fi
 }
 
 # ---------------------------------------------------------------- inside the container
 if [ "${1:-}" = "_in" ]; then
   in_container || die "_in is internal"
   shift; CMD="$1"; shift
-  M=/workspace/development/frappe-bench; BENCHES=/workspace/development/benches
+  # DEVENV_IN_BENCHES is for tests only (test_env_keys.sh): inside() never passes it.
+  M=/workspace/development/frappe-bench; BENCHES="${DEVENV_IN_BENCHES:-/workspace/development/benches}"
   case "$CMD" in
     template-build)
       SRC="$(src_db)"
@@ -469,8 +500,8 @@ if [ "${1:-}" = "_in" ]; then
       cp "$M"/sites/assets/assets*.json "$B/sites/assets/"
       ln -sfn "$M/apps/frappe/frappe/public" "$B/sites/assets/frappe"
       ln -sfn "$B/apps/nirmaan_stack/nirmaan_stack/public" "$B/sites/assets/nirmaan_stack"
-      PW="$(python3 -c 'import secrets;print(secrets.token_hex(12))')"
-      python3 - "$M" "$B" "$TASK" "$SITE" "$DB" "$PW" "$SLOT" <<'PY'
+      PW="$(python3 -I -c 'import secrets;print(secrets.token_hex(12))')"
+      python3 -I - "$M" "$B" "$TASK" "$SITE" "$DB" "$PW" "$SLOT" <<'PY'
 import json, sys
 m, b, task, site, db, pw, slot = sys.argv[1:]; slot = int(slot)
 common = json.load(open(f"{m}/sites/common_site_config.json"))
@@ -565,7 +596,7 @@ PY
       ;;
     reset)
       check_task "$1"
-      PW="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_password"])' "$B/sites/$SITE/site_config.json")"
+      PW="$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["db_password"])' "$B/sites/$SITE/site_config.json")"
       # A fresh clone is unmigrated: its old record goes first, so a reset stopped before its migrate leaves the next
       # `test` to migrate.
       rm -f "$B/.migrated-schema"
@@ -861,7 +892,7 @@ preflight() {      # refuse when Postgres is short of disk; show how old the tem
   # data.sh restore stamps the data it loaded. Past 7 days, the owner supplies a fresh backup; an agent never fetches one.
   local stamp="$M/sites/localhost/data_stamp.json"
   if [ -f "$stamp" ]; then
-    python3 - "$stamp" <<'PY'
+    python3 -I - "$stamp" <<'PY'
 import json, sys, datetime
 s = json.load(open(sys.argv[1]))
 days = (datetime.datetime.now() - datetime.datetime.fromisoformat(s["backup_time"])).days
@@ -1106,9 +1137,11 @@ prune() {
 CMD="${1:-}"; shift || true
 case "$CMD" in
   template-build|template-drop)
+    [ "$CMD" = template-drop ] || same_container_copy
     inside "$CMD" ;;
   create)
     check_task "${1:-}"; shift
+    same_container_copy
     BRANCH=""; REF=""; ON=""
     while [ $# -gt 0 ]; do
       case "$1" in
@@ -1131,7 +1164,7 @@ case "$CMD" in
     fi
     # Relative gitdir so git also works inside the container (same trick as nirmaan_stack_variants/master).
     wt="$(sed 's/^gitdir: //' "$B/apps/nirmaan_stack/.git")"
-    rel="$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$wt" "$B/apps/nirmaan_stack")"
+    rel="$(python3 -I -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$wt" "$B/apps/nirmaan_stack")"
     echo "gitdir: $rel" > "$B/apps/nirmaan_stack/.git"
     inside create "$TASK" "$(reserve_slot)"
     echo "Ready. Worktree: $B/apps/nirmaan_stack${BRANCH:+ (branch $BRANCH)}${ON:+ (on branch $ON)}   Site: $SITE   DB: $DB"
@@ -1141,6 +1174,7 @@ case "$CMD" in
     WT="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run 'up' from inside a git worktree"
     WT="$(cd "$WT" && pwd -P)"
     case "$WT/" in "$(cd "$HERE" && pwd -P)"/*) ;; *) die "$WT is outside $HERE, so the container cannot see it. Put worktrees under $HERE." ;; esac
+    same_container_copy
     [ "$WT" = "$(cd "$M/apps/nirmaan_stack" && pwd -P)" ] \
       && echo "  note: the main bench (:8000, site localhost) also runs this checkout; this env is separate from it"
     if found="$(task_for "$WT")"; then echo "Env already exists: $found"; exit 0; fi
@@ -1148,7 +1182,7 @@ case "$CMD" in
     check_task "$name"; [ -e "$B" ] && die "$B already exists for another worktree"
     preflight
     mkdir -p "$B/apps"
-    ln -s "$(python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$WT" "$B/apps")" "$B/apps/nirmaan_stack"
+    ln -s "$(python3 -I -c 'import os,sys;print(os.path.relpath(sys.argv[1],sys.argv[2]))' "$WT" "$B/apps")" "$B/apps/nirmaan_stack"
     inside create "$TASK" "$(reserve_slot)"
     echo "Ready. Task: $TASK   Site: $SITE   DB: $DB   (worktree $WT)"
     ;;
@@ -1169,6 +1203,7 @@ case "$CMD" in
     pick_task "$@"; [ "$PICKED_FROM_ARG" = 1 ] && shift
     [ -d "$B/sites" ] || die "no env named $TASK"
     if [ "$CMD" = reset ] && held="$(run_holder "$B")"; then busy "$held"; fi
+    [ "$CMD" != reset ] || same_container_copy
     if [ "$CMD" = test ]; then
       ARGS=(); DETACH=0
       for a in "$@"; do [ "$a" = --detach ] && DETACH=1 || ARGS+=("$a"); done
