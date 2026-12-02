@@ -874,7 +874,7 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   writes a report there. *Avoid*: remote task, box job. (#1807, 2026-12-02.)
 
 - **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not say
-  "provisional" or "in progress" anywhere, in any case (the workflow state "In Progress" and the BoQ's "provisional
+  "provisional" or "in progress" anywhere in its Status section, in any case (the workflow state "In Progress" and the BoQ's "provisional
   sum" included). Only a final report makes the task *finished*; a DONE one also needs its Definition of Done to
   pass. A report that is not final is a *draft*, whatever its first word. *Avoid*: finished
   report, done report. (#1807, 2026-12-02.)

@@ -53,7 +53,7 @@
 #   task.sh watch [--clean] [--every <seconds>] | --install | --uninstall
 #                            each recorded task's agent: working, stalled (alive, not finished, and nothing written to
 #                            its session log for DEVBOX_STALL_SECONDS, 1200), finished (its report is final: Status DONE,
-#                            or BLOCKED with a reason, and not saying provisional or in progress; a DONE also
+#                            or BLOCKED with a reason, and its Status section not saying provisional or in progress; a DONE also
 #                            needs the env's dod.py check), crashed (no agent in its env and no finished report) or unreachable (the box
 #                            did not answer). One SSH per box, read only. A change prints ALERT and raises a macOS
 #                            notification;
@@ -179,8 +179,13 @@ for n in "$@"; do
   alive=0; printf '%s\n' "$cwds" | grep -qxF "$wt" && alive=1
   dod=-; [ ! -f "$wt/scripts/devenv/dod.py" ] || { dod=0; (cd "$wt" && python3 scripts/devenv/dod.py check) >/dev/null 2>&1 && dod=1; }
   idle="$(printf '%s\n' "$idles" | awk -F'\t' -v n="$n" '$1 == n {print $2; exit}')"
-  line="$(awk 'f && /^#/ {exit} f && NF {gsub(/\t/, " "); p = p (p == "" ? "" : " ") $0; next} f && p != "" {exit}
-    /^## Status/ {f=1} END {print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
+  # The row shows the first paragraph under "## Status"; a draft word further down the section (provisional, in
+  # progress) is carried onto it as a note, so report_word sees it (#1807).
+  line="$(awk 'f && /^#/ {exit} f && NF {gsub(/\t/, " "); s = s " " $0; if (!d) p = p (p == "" ? "" : " ") $0; next}
+    f && p != "" {d=1} /^## Status/ {f=1}
+    END {w = "(^|[^a-z0-9])(provisional|in[ -]*progress)([^a-z0-9]|$)"
+      if (tolower(s) ~ w && tolower(p) !~ w) p = p " (draft: Status says provisional or in progress further down)"
+      print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
   printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$alive" "$dod" "${idle:--}" "$line"
 done
 # One more row, "@hooks\t<core.hooksPath>", from the box checkout's shared git config. Anything but the relative
@@ -273,7 +278,7 @@ row_state() {
 }
 
 # report_word <Status paragraph>: its first word, upper-cased, when the report is final; else NOT-FINAL. A report
-# saying "provisional" or "in progress" is not final, whatever its first word, wherever and in whatever case it says it
+# saying "provisional" or "in progress" is not final, whatever its first word, wherever in the Status section and in whatever case it says it
 # (#1807: watcher loops ended on "DONE (provisional, ...)"), and neither is a BLOCKED that gives no reason (no word
 # after it). The words are matched whole, also across a wrapped line or hyphenated ("login progress" is not
 # "in progress"). No domain name is exempt: a report naming the state In Progress or the BoQ's provisional sums is a

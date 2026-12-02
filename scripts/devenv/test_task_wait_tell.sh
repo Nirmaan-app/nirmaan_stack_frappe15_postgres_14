@@ -169,6 +169,11 @@ for r in "DONE: provisional, the affected tests are still running." "DONE. Still
   rc_is 2 "a report saying provisional or in progress anywhere is not final: $r"
   same "$OUT" "" "and wait prints no Status for it: $r"
 done
+# A later paragraph of Status counts too: the reader shows the first paragraph, but a draft word further down the
+# Status section still makes the report a draft (#1807 review, round 4).
+task s2p; alive s2p; report s2p "DONE: the wait command is built."$'\n\n'"Provisional: the separate review has not run."
+wait_for s2p --timeout 2
+rc_is 2 "a report whose second Status paragraph says provisional is not final"
 run /bin/bash "$L/scripts/devenv/task.sh" watch
 case "$OUT" in *$'\n'p1*working*) check 0 "watch shows a provisional DONE report's agent as working, not finished" ;;
   *) check 1 "watch shows a provisional DONE report's agent as working, not finished" ;; esac
