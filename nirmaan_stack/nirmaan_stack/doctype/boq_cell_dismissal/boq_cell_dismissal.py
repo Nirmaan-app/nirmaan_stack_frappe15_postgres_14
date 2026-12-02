@@ -36,7 +36,7 @@ class BoQCellDismissal(Document):
 	but NOT the "remark" dismissal, which survives a rate edit.
 
 	This controller is intentionally a bare stub (no compute, no cross-doc writes) per the
-	project convention; autoname is the JSON series BDSM-.YY.-.#####.
+	project convention; autoname is `hash` (#1652; rows made before it keep BDSM- names).
 	"""
 
 	pass

@@ -1,8 +1,8 @@
 {
  "actions": [],
  "allow_rename": 1,
- "autoname": "BDSM-.YY.-.#####",
- "creation": "2026-06-23 00:00:00.000000",
+ "autoname": "hash",
+ "creation": "2026-06-23 00:00:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -159,12 +159,12 @@
   }
  ],
  "index_web_pages_for_search": 1,
- "istable": 0,
  "links": [],
- "modified": "2026-07-28 00:00:00.000000",
+ "modified": "2026-12-02 17:55:08.863427",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "BoQ Cell Dismissal",
+ "naming_rule": "Random",
  "owner": "Administrator",
  "permissions": [
   {

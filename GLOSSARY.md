@@ -458,6 +458,10 @@ Two separate holds sit on a Vendor. They share the word "hold" and nothing else 
 
 - **Vacated (downstream)** — orphanable work exists but no other user is currently *Live* on it (nobody holds a fresh pricing lock). A *Vacated* directional warning states only the count — no name.
 
+- **Pricing lock** — one user's hold on one sheet's committed version in the pricing editor (the *draft lock* is the same hold on the Config and Review screens). The first edit takes it; while it is *fresh* (an edit or **heartbeat** in the last 2 minutes) every other user is refused, and once *stale* another user may take it over. Once the lock is held, the holder's heartbeat and save never fail each other, even when they arrive at once, and a release or takeover waits for a holder's save already in flight; a save that overlaps the release of the lock still fails and writes nothing (#1652). *Avoid*: sheet lock (that is the deliberate *Lock sheet* action), editing lock. [[0011-boq-concurrency-locking]]
+
+- **Heartbeat** — the open pricing screen's request, about every 30 seconds, that keeps its holder's *pricing lock* fresh while they read without editing. *Avoid*: ping, keep-alive.
+
 - **Presence-escalated warning** — the directional guard's response: an unmissable warning that always fires when *orphanable work* exists (*Vacated* → count only) and escalates with the editor's name when the downstream stage is *Live*. It never blocks — the user may proceed after acknowledging. Surfaced at two touchpoints: on entering a pre-phase screen (a banner) and on saving within it (an interrupting confirm). [[0011-boq-concurrency-locking]]
 
 ## BoQ create-from-template & quantities
