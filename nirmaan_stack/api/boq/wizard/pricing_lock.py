@@ -23,11 +23,12 @@ rejecting is the correct routing, not a degraded fallback.
 EXPIRY (A2 / ADR-0011): the lock is STALE when now - last_edit_at exceeds
 LOCK_STALE_SECONDS (~2 min). A holder save OR a periodic client heartbeat
 (acquire_pricing_lock, ~30s) refreshes last_edit_at; a DIFFERENT user may take over a
-STALE lock. Two overlapping requests of the holder (a heartbeat beside a save) both
-succeed: a refresh that loses the row race goes on when the row, as committed, still
-names the holder, and holds off any release or takeover until it commits (#1652, Branch 2's
-note). A clean leave releases immediately (release_pricing_lock via sendBeacon);
-a crash frees within the TTL.
+STALE lock. Once the lock is held, two overlapping requests of the holder (a heartbeat
+beside a save) both succeed: a refresh that loses the row race goes on when the row, as
+committed, still names the holder, and holds off any release or takeover until it
+commits (#1652, Branch 2's note). A save that overlaps the release of its holder's lock
+still fails and writes nothing. A clean leave releases immediately (release_pricing_lock
+via sendBeacon); a crash frees within the TTL.
 
 REALTIME (A2 / ADR-0011): acquire / takeover / release broadcast `boq:lock_changed`
 (broadcast_lock_changed) so every OPEN pricing screen flips read-only / free live -- the
@@ -42,10 +43,11 @@ from __future__ import annotations
 
 import hashlib
 
+from psycopg2.errors import SerializationFailure
+
 import frappe
 from frappe.database import get_db
 from frappe.utils import get_datetime, now_datetime
-from psycopg2.errors import SerializationFailure
 
 # Holder-name resolution reused verbatim from the PR editing lock (handles the
 # "Administrator" literal + the Nirmaan Users fallback). DO NOT reimplement.
