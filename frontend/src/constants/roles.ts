@@ -668,8 +668,8 @@ export const AMOUNT_PAID_MISMATCH_PROFILES: readonly string[] = [
 ];
 
 /**
- * Reports > Audit View: every order, approved invoice and paid payment in one date range (All Project
- * View and Non Project View). Admin, Accountant and Accountant Lead.
+ * Reports > Audit View: every order, approved invoice and paid payment in one date range (project and
+ * non-project rows in one table). Admin, Accountant and Accountant Lead.
  *
  * UI gate only. Mirrored server-side by `role_profiles.AUDIT_VIEW_PROFILES`, the enforcement boundary:
  * both endpoints in `api/reports/audit_view` refuse anyone outside it. Change the two together.

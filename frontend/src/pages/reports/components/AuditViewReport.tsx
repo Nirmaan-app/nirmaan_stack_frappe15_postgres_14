@@ -15,22 +15,18 @@ import { TabBar } from "./audit-view/AuditTabBar";
 import { SummaryStrip } from "./audit-view/AuditSummaryStrip";
 import { AuditViewTable } from "./audit-view/AuditViewTable";
 import { InfoTip } from "./audit-view/InfoTip";
-import { AUDIT_RANGE_PARAM, AUDIT_TAB_META, AUDIT_TAB_PARAM, AUDIT_TABS, auditRangeChosenAtLoad, AuditTab, AuditView, auditRangeLabel, auditTabSources, isAuditTabDisabled, resolveAuditTab, toAuditApiDate } from "../utils/auditView";
+import { AUDIT_RANGE_PARAM, AUDIT_TAB_META, AUDIT_TAB_PARAM, AUDIT_TABS, auditRangeChosenAtLoad, AuditTab, auditRangeLabel, auditTabSources, resolveAuditTab, toAuditApiDate } from "../utils/auditView";
 
 /** Step 1 before any pick: an empty range, which the shared filter shows as "Pick a date range". */
 const NO_RANGE_PICKED: DateRange = { from: undefined };
 
-interface AuditViewReportProps {
-  view: AuditView;
-}
-
 /**
  * Reports → Audit View: every order, approved invoice and paid payment in one date range, each tab
- * dated by its own date. All Project View covers POs, WOs and project expenses; Non Project View the
- * non-project expenses (no Orders tab). Admin, Accountant and Accountant Lead
+ * dated by its own date. Invoices and Payments hold project and non-project rows in one table (its first
+ * column, Report Type, tells them apart); Orders holds POs and WOs. Admin, Accountant and Accountant Lead
  * (`AUDIT_VIEW_PROFILES`, enforced by the server).
  */
-export default function AuditViewReport({ view }: AuditViewReportProps) {
+export default function AuditViewReport() {
   const { dateRange, onChange: onDateChange, onClear: onDateClear } = useSharedReportDateRange();
   const fromDate = toAuditApiDate(dateRange?.from);
   const toDate = toAuditApiDate(dateRange?.to);
@@ -48,7 +44,7 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
 
   // Step 2: the open tab is kept in the URL (`audit_tab`); none is open until the user picks one.
   // A tab in the URL is honoured only when step 1 is done too (a refresh or a shared link); otherwise a stale
-  // `audit_tab` from an earlier visit would skip step 2. Orders in Non Project View falls back to Invoices.
+  // `audit_tab` from an earlier visit would skip step 2.
   const [askedTab, setAskedTab] = useState<string | null>(() => {
     if (chosenAtLoad) return urlStateManager.getParam(AUDIT_TAB_PARAM);
     urlStateManager.updateParam(AUDIT_TAB_PARAM, null);
@@ -56,19 +52,7 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
   });
   useEffect(() => urlStateManager.subscribe(AUDIT_TAB_PARAM, (_, v) => setAskedTab(v)), []);
   const tab: AuditTab | null =
-    rangeChosen && AUDIT_TABS.some((t) => t === askedTab) ? resolveAuditTab(view, askedTab) : null;
-  // Switching Report Type (All Project <-> Non Project) starts over from step 1: the date box goes back to
-  // "Pick a date range" and the open tab is cleared, so neither the range nor a tab from the other view is
-  // carried over pre-selected. The shared report date itself is left alone (other reports use it); the next
-  // pick here sets it. Skips the first render (URL restore).
-  const lastView = useRef(view);
-  useEffect(() => {
-    if (lastView.current === view) return;
-    lastView.current = view;
-    setRangeChosen(false);
-    setAskedTab(null);
-    urlStateManager.updateParam(AUDIT_TAB_PARAM, null);
-  }, [view]);
+    rangeChosen && AUDIT_TABS.some((t) => t === askedTab) ? resolveAuditTab(askedTab) : null;
 
   const selectTab = useCallback((next: AuditTab) => {
     setAskedTab(next);
@@ -82,7 +66,7 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
   const switching = panelTab !== null && panelTab !== tab;
 
   const { summary, isSummaryLoading, rows, isRowsLoading, rowsError } = useAuditViewData(
-    view, panelTab, fromDate, toDate, rangeChosen,
+    panelTab, fromDate, toDate, rangeChosen,
   );
 
   // Laptop / desktop (lg+): once a tab is open the card fills the rest of the window, like Projects -> Cash
@@ -124,7 +108,6 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
         divider />
 
       <TabBar
-        view={view}
         tab={tab}
         locked={!rangeChosen}
         onSelect={selectTab}
@@ -148,7 +131,7 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
             text="Step 1 above. The tabs unlock once a range is chosen." />
         ) : !panelTab ? (
           <PanelPrompt icon={Inbox}
-            title={isAuditTabDisabled(view, "orders") ? "Now choose Invoices or Payments" : "Now choose Orders, Invoices or Payments"}
+            title="Now choose Orders, Invoices or Payments"
             text="Nothing is loaded yet. Click one of the tabs to load its summary and table." />
         ) : (
           <>
@@ -159,7 +142,7 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
               </span>
               <b className="font-semibold text-foreground">{auditRangeLabel(fromDate, toDate)}</b>
               <span className="hidden h-1 w-1 rounded-full bg-muted-foreground/50 sm:block" />
-              <span>{auditTabSources(view, panelTab)}</span>
+              <span>{auditTabSources(panelTab)}</span>
               {/* The tab's filter (e.g. "PO status not Inactive, Cancelled or Merged") is behind the ⓘ. */}
               <InfoTip note={AUDIT_TAB_META[panelTab].scope} />
             </div>
@@ -176,15 +159,15 @@ export default function AuditViewReport({ view }: AuditViewReportProps) {
             ) : rows.length === 0 ? (
               <EmptyState tab={panelTab} fromDate={fromDate} toDate={toDate} />
             ) : (
-              <div key={`${view}-${panelTab}`} className={cn("flex flex-col gap-3 animate-in fade-in duration-200", fillHeight && "lg:min-h-0 lg:flex-1")}>
-                <SummaryStrip view={view} tab={panelTab} rows={rows} />
+              <div key={panelTab} className={cn("flex flex-col gap-3 animate-in fade-in duration-200", fillHeight && "lg:min-h-0 lg:flex-1")}>
+                <SummaryStrip tab={panelTab} rows={rows} />
                 {/* A long table scrolls INSIDE this box, with its header row and the pager always in view, and
                     the table's row virtualizer then draws only the visible rows (10,000 rows per page stays fast).
                     lg+ with the card fixed to the window: the rest of the card. Otherwise (phones, or a window
                     too short to fix the card): at most one screen tall (the app's <main> scrolls; its header +
                     padding take ~7rem). A short table keeps its natural height. */}
                 <div className={cn("flex max-h-[calc(100dvh-7rem)] min-h-0 flex-col", fillHeight && "lg:max-h-none lg:flex-1")}>
-                  <AuditViewTable view={view} tab={panelTab} rows={rows} />
+                  <AuditViewTable tab={panelTab} rows={rows} />
                 </div>
               </div>
             )}

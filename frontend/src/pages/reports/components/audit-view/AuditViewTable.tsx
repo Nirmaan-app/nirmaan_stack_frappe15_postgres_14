@@ -7,7 +7,7 @@ import { fuzzyFilter } from "@/components/data-table/data-table-models";
 import { useServerDataTable } from "@/hooks/useServerDataTable";
 
 import { getAuditViewColumns } from "../columns/auditViewColumns";
-import { AUDIT_TAB_META, AuditTab, AuditTableRow, AuditView, auditFacetOptions, auditIdMatches } from "../../utils/auditView";
+import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditIdMatches } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
   { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
@@ -19,12 +19,11 @@ const auditSearch: FilterFn<AuditTableRow> = (row, columnId, value, addMeta) =>
   fuzzyFilter(row, columnId, value, addMeta) || auditIdMatches(row.original.id, value);
 
 // ---------------------------------------------------------------------------------------------
-// The table (client-side, the SRReports / outflow wiring). Keyed by view + tab by its parent, so a
-// switch starts on a fresh table with that tab's own URL-synced filters.
+// The table (client-side, the SRReports / outflow wiring). Keyed by tab by its parent, so a switch starts on a
+// fresh table with that tab's own URL-synced filters.
 // ---------------------------------------------------------------------------------------------
 
 interface AuditViewTableProps {
-  view: AuditView;
   tab: AuditTab;
   rows: AuditTableRow[];
 }
@@ -32,8 +31,8 @@ interface AuditViewTableProps {
 /** Typical row height (names clamp to 2 lines): the row virtualizer's estimate, so the scrollbar tracks the rows. */
 const AUDIT_ROW_HEIGHT = 57;
 
-export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
-  const columns = useMemo(() => getAuditViewColumns(view, tab), [view, tab]);
+export function AuditViewTable({ tab, rows }: AuditViewTableProps) {
+  const columns = useMemo(() => getAuditViewColumns(tab), [tab]);
 
   const {
     table,
@@ -46,13 +45,13 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
     exportAllRows,
     isExporting,
   } = useServerDataTable<AuditTableRow>({
-    doctype: `AuditViewClientVirtual_${view}_${tab}`,
+    doctype: `AuditViewClientVirtual_${tab}`,
     columns,
     fetchFields: [],
     searchableFields: SEARCH_FIELDS,
     clientData: rows,
     clientTotalCount: rows.length,
-    urlSyncKey: `audit_view_${view}_${tab}`,
+    urlSyncKey: `audit_view_${tab}`,
     initialState: { sorting: [{ id: "date", desc: false }] },
     enableRowSelection: false,
   });
@@ -88,27 +87,32 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
 
   const facetFilterOptions = useMemo(() => {
     const anyRow = (r: AuditTableRow) => r as AuditTableRow & Partial<Record<string, string | null>>;
-    // The Type column's filter: PO / WO / Project Expense, or in Non Project View (every row a Non-Project
-    // Expense, and no Expense type column) the expense type.
-    const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {
-      against: view === "project"
-        ? { title: "Type", options: auditFacetOptions(rows, (r) => r.against) }
-        : { title: "Expense type", options: auditFacetOptions(rows, (r) => anyRow(r).expense_type) },
+    const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {};
+    // Invoices and Payments: Project data / Non Project data (Orders is project data only, no such column).
+    if (tab !== "orders") {
+      facets.report_type = { title: "Report Type", options: auditFacetOptions(rows, (r) => anyRow(r).report_type) };
+    }
+    // Type: PO / WO / Project Expense / Non-Project Expense.
+    facets.against = { title: "Type", options: auditFacetOptions(rows, (r) => r.against) };
+    facets.project = {
+      title: "Project",
+      options: auditFacetOptions(rows, (r) => anyRow(r).project_name || anyRow(r).project),
     };
-    if (view === "project") {
-      facets.project = {
-        title: "Project",
-        options: auditFacetOptions(rows, (r) => anyRow(r).project_name || anyRow(r).project),
-      };
-      facets.vendor = {
-        title: "Vendor",
-        options: auditFacetOptions(rows, (r) => anyRow(r).vendor_name || anyRow(r).vendor),
+    facets.vendor = {
+      title: "Vendor",
+      options: auditFacetOptions(rows, (r) => anyRow(r).vendor_name || anyRow(r).vendor),
+    };
+    // Invoices: the vendor's GST / PAN and Nirmaan's billing GST, each with a "(blank)" choice.
+    if (tab === "invoices") {
+      facets.vendor_gst = { title: "Vendor GST", options: auditFacetOptions(rows, (r) => anyRow(r).vendor_gst, true) };
+      facets.vendor_pan = { title: "Vendor PAN", options: auditFacetOptions(rows, (r) => anyRow(r).vendor_pan, true) };
+      facets.billing_gst = {
+        title: "Nirmaan Billing GST",
+        options: auditFacetOptions(rows, (r) => anyRow(r).billing_gst, true),
       };
     }
     return facets;
-  }, [rows, view]);
-
-  const viewLabel = view === "project" ? "All_Project" : "Non_Project";
+  }, [rows, tab]);
 
   return (
     <DataTable<AuditTableRow>
@@ -127,7 +131,7 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
       showExportButton={true}
       onExport={"default"}
       onExportAll={exportAllRows}
-      exportFileName={`Audit_View_${viewLabel}_${AUDIT_TAB_META[tab].title}`}
+      exportFileName={`Audit_View_${AUDIT_TAB_META[tab].title}`}
       showRowSelection={false}
       // Fills the capped box above (shrinks to it), so its own body scrolls: h-auto overrides its h-full.
       className="h-auto min-h-0 flex-1"

@@ -3,15 +3,16 @@ import { format, formatISO, parseISO } from "date-fns";
 import { formatToCompactRupee } from "@/utils/FormatPrice";
 
 /**
- * Reports → Audit View: the pure rules behind the tab (F4). Which tab may be open in which view, the
- * column set of each table and the summary-strip sums. The rows come from
- * `api/reports/audit_view.get_audit_view_rows`; every key is always present, null where n/a.
+ * Reports → Audit View: the pure rules behind the tab (F4). The column set of each table and the summary-strip
+ * sums. The rows come from `api/reports/audit_view.get_audit_view_rows`; every key is always present, null where
+ * n/a. Invoices and Payments hold project and non-project rows in one table, told apart by the Report Type column
+ * (owner 2026-12-02: it replaced the All Project View / Non Project View select). Orders is project data only.
  */
 
-/** The Report Type select: "Projects Data" (value "All Project View") → project, "Non Projects Data" ("Non Project View") → nonproject. */
-export type AuditView = "project" | "nonproject";
 export type AuditTab = "orders" | "invoices" | "payments";
 export type AuditAgainst = "PO" | "WO" | "Project Expense" | "Non-Project Expense";
+/** The Report Type column: "Non Project data" for a Non-Project Expense, "Project data" for the rest. */
+export type AuditReportType = "Project data" | "Non Project data";
 
 /** One PO / WO, dated by its created date. Project view only. */
 export interface AuditOrderRow {
@@ -30,6 +31,7 @@ export interface AuditOrderRow {
 
 /** One approved invoice (credit notes are negative), dated by its invoice date. */
 export interface AuditInvoiceRow {
+  report_type: AuditReportType;
   against: AuditAgainst;
   id: string;
   invoice_no: string | null;
@@ -37,10 +39,25 @@ export interface AuditInvoiceRow {
   project_name: string | null;
   vendor: string | null;
   vendor_name: string | null;
+  /** The vendor record's GST number and PAN; null with no vendor (expenses) or when blank. */
+  vendor_gst: string | null;
+  vendor_pan: string | null;
+  /**
+   * Nirmaan Billing GST: the name of our own Project GST the invoice is billed to (Noida / Gurugram / Bengaluru).
+   * A PO / WO's own Project GST, else its project's, else Bengaluru; a Project Expense its project's, else
+   * Bengaluru; a Non-Project Expense always Bengaluru (server: `audit_view.billing_gstin`).
+   */
+  billing_gst: string | null;
   expense_type: string | null;
   /** An expense's description, shown in the Against column; null on a PO / WO invoice. */
   description: string | null;
   date: string | null;
+  /** The day the invoice (or expense) record was made in Nirmaan; `date` is the date on the bill. */
+  created_on: string | null;
+  /** Excl GST and GST as typed on upload; null when not typed (old invoices, before Sep 2026) and on expenses. */
+  invoice_excl_gst: number | null;
+  invoice_gst: number | null;
+  /** The invoice incl GST. */
   invoice_amount: number | null;
   /** The PO / WO's created date; null for an expense. */
   order_date: string | null;
@@ -50,6 +67,7 @@ export interface AuditInvoiceRow {
 
 /** One paid payment, dated by its payment date. `tds` is null for an expense (no TDS field). */
 export interface AuditPaymentRow {
+  report_type: AuditReportType;
   against: AuditAgainst;
   id: string;
   project: string | null;
@@ -76,9 +94,9 @@ export type AuditRow = AuditOrderRow | AuditInvoiceRow | AuditPaymentRow;
  */
 export type AuditTableRow = AuditRow & { name: string };
 
-/** `get_audit_view_summary`: the three tab cards' figures. `orders` is null in Non Project View. */
+/** `get_audit_view_summary`: the three tab cards' figures. */
 export interface AuditViewSummary {
-  orders: { count: number; incl_gst: number; total_invoiced: number; by_against: AuditByAgainst } | null;
+  orders: { count: number; incl_gst: number; total_invoiced: number; by_against: AuditByAgainst };
   invoices: { count: number; invoice_amount: number; by_against: AuditByAgainst };
   payments: { count: number; amount_paid: number; tds: number; net_paid: number; by_against: AuditByAgainst };
 }
@@ -126,41 +144,34 @@ export const AUDIT_TAB_META: Record<AuditTab, AuditTabMeta> = {
   payments: { title: "Payments", basis: "payment date", scope: "Paid only" },
 };
 
-/** What a tab card's subtitle says the tab covers ("By created date · PO + WO"). */
-export const auditTabSources = (view: AuditView, tab: AuditTab): string => {
-  if (view === "nonproject") return "Non-Project Expense";
-  return tab === "orders" ? "PO + WO" : "PO + WO + Expense";
-};
+/** What the context line says the tab covers. Orders is project data only: a non-project expense has no order. */
+export const auditTabSources = (tab: AuditTab): string =>
+  tab === "orders" ? "PO + WO" : "Project data + Non Project data";
 
-/** True for the Orders card in Non Project View: overheads have no PO / WO. */
-export const isAuditTabDisabled = (view: AuditView, tab: AuditTab): boolean =>
-  view === "nonproject" && tab === "orders";
-
-/**
- * The tab to open from the URL's `audit_tab`. An unknown or missing value opens the view's first
- * usable tab, and Orders in Non Project View falls back to Invoices.
- */
-export const resolveAuditTab = (view: AuditView, raw: string | null | undefined): AuditTab => {
-  const asked = AUDIT_TABS.find((t) => t === raw);
-  const fallback: AuditTab = view === "nonproject" ? "invoices" : "orders";
-  if (!asked || isAuditTabDisabled(view, asked)) return fallback;
-  return asked;
-};
+/** The tab to open from the URL's `audit_tab`. An unknown or missing value opens Orders. */
+export const resolveAuditTab = (raw: string | null | undefined): AuditTab => AUDIT_TABS.find((t) => t === raw) ?? "orders";
 
 /** A table column of the Audit View: its key (the column id) and its header. */
 export type AuditColumnKey =
+  | "report_type"
   | "against"
   | "id"
   | "invoice_no"
   | "project"
   | "vendor"
+  | "vendor_gst"
+  | "vendor_pan"
+  | "billing_gst"
   | "expense_type"
   | "date"
+  | "created_on"
   | "utr"
   | "excl_gst"
   | "gst"
   | "incl_gst"
   | "total_invoiced"
+  | "invoice_excl_gst"
+  | "invoice_gst"
   | "invoice_amount"
   | "amount_paid"
   | "tds"
@@ -172,22 +183,18 @@ export interface AuditColumnSpec {
 }
 
 /**
- * The columns of one table, in order. No status column anywhere. Type and Against come first, as on the
- * Payments page. Non Project View has no Project or Vendor column (the expense type sits under the Type
- * pill), and UTR reads "Payment ref". All Project View's UTR column reads "UTR / Ref": a PO /
- * WO payment's UTR, a project expense's payment ref. Orders in Non Project View has no table: [].
+ * The columns of one table, in order. No status column anywhere. Invoices and Payments open with Report Type
+ * (Project data / Non Project data); then Type and Against, as on the Payments page. A non-project row has no
+ * Project, Vendor, Vendor GST or PAN ("—"). The UTR column reads "UTR / Ref": a PO / WO payment's UTR, an expense's
+ * payment ref.
  */
-export const auditColumnSpecs = (view: AuditView, tab: AuditTab): AuditColumnSpec[] => {
-  if (isAuditTabDisabled(view, tab)) return [];
-  const project = view === "project";
+export const auditColumnSpecs = (tab: AuditTab): AuditColumnSpec[] => {
   // As on the Payments page: Type = the PO / WO / Expense pill with the expense type under it; Against = the
   // PO / WO number, or the expense's description. The keys stay `against` / `id` (URL-synced filters).
+  const reportType: AuditColumnSpec = { key: "report_type", label: "Report Type" };
   const against: AuditColumnSpec = { key: "against", label: "Type" };
   const id: AuditColumnSpec = { key: "id", label: "Against" };
-  // Non Project View has no column of its own for the expense type: it sits under the Type pill.
-  const who: AuditColumnSpec[] = project
-    ? [{ key: "project", label: "Project" }, { key: "vendor", label: "Vendor" }]
-    : [];
+  const who: AuditColumnSpec[] = [{ key: "project", label: "Project" }, { key: "vendor", label: "Vendor" }];
 
   if (tab === "orders") {
     return [
@@ -200,18 +207,25 @@ export const auditColumnSpecs = (view: AuditView, tab: AuditTab): AuditColumnSpe
     ];
   }
   if (tab === "invoices") {
+    // Owner 2026-12-02: the vendor's GST / PAN, Nirmaan's billing GST, the record's created day and the typed split.
     return [
-      against,
+      reportType, against, id,
       { key: "invoice_no", label: "Invoice No." },
-      id, ...who,
+      ...who,
+      { key: "vendor_gst", label: "Vendor GST" },
+      { key: "vendor_pan", label: "Vendor PAN" },
+      { key: "billing_gst", label: "Nirmaan Billing GST" },
       { key: "date", label: "Invoice date" },
-      { key: "invoice_amount", label: "Invoice Amount" },
+      { key: "created_on", label: "Created On" },
+      { key: "invoice_excl_gst", label: "Invoiced excl GST" },
+      { key: "invoice_gst", label: "GST Amount" },
+      { key: "invoice_amount", label: "Invoice incl GST" },
     ];
   }
   return [
-    against, id, ...who,
+    reportType, against, id, ...who,
     { key: "date", label: "Payment date" },
-    { key: "utr", label: project ? "UTR / Ref" : "Payment ref" },
+    { key: "utr", label: "UTR / Ref" },
     { key: "amount_paid", label: "Amount Paid" },
     { key: "tds", label: "TDS" },
     { key: "net_paid", label: "Net Paid" },
@@ -322,14 +336,21 @@ export const summariseAuditPayments = (rows: readonly AuditPaymentRow[]): AuditP
   };
 };
 
-/** Faceted-filter options from the loaded rows: "<value> (<count>)", sorted, blanks left out. */
+/** The value a blank cell filters as, in a column whose filter offers blanks (Vendor GST, Vendor PAN, Billing GST). */
+export const AUDIT_BLANK = "(blank)";
+
+/**
+ * Faceted-filter options from the loaded rows: "<value> (<count>)", sorted. Blanks are left out, unless `withBlank`:
+ * then they count as one "(blank)" option (the column's accessor must return `AUDIT_BLANK` for a blank cell).
+ */
 export const auditFacetOptions = <T>(
   rows: readonly T[],
   get: (r: T) => string | null | undefined,
+  withBlank = false,
 ): { label: string; value: string }[] => {
   const counts = new Map<string, number>();
   for (const r of rows) {
-    const v = get(r);
+    const v = get(r) || (withBlank ? AUDIT_BLANK : "");
     if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
   }
   return [...counts.entries()]
@@ -375,7 +396,5 @@ export const auditBreakdown = <T>(
 };
 
 /** The Against values a tab can hold, in card order. */
-export const auditAgainstFor = (view: AuditView, tab: AuditTab): AuditAgainst[] => {
-  if (view === "nonproject") return tab === "orders" ? [] : ["Non-Project Expense"];
-  return tab === "orders" ? ["PO", "WO"] : ["PO", "WO", "Project Expense"];
-};
+export const auditAgainstFor = (tab: AuditTab): AuditAgainst[] =>
+  tab === "orders" ? ["PO", "WO"] : ["PO", "WO", "Project Expense", "Non-Project Expense"];
