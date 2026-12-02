@@ -83,9 +83,9 @@
 #
 # [task] may be left out when you run the command from inside the task's worktree.
 #
-# create, up and reset check each fresh clone before its migrate: when its __Auth holds a secret outside the allowed
-# list of non-AI Password fields (env_auth.py), such as an AI provider key a stale template kept, the clone is dropped
-# and the command stops, naming the doctype and field (never the value) and how to rebuild the template. They and
+# create, up and reset check each fresh clone before its migrate: when its __Auth holds an AI provider key a stale
+# template kept (env_auth.py), the clone is dropped and the command stops, naming the doctype and field (never the
+# value) and how to rebuild the template. They and
 # template-build first stop unless the container's copy of scripts/devenv is this one (same_container_copy).
 #
 # Every migrate (so create, up, reset, `run migrate` and a test that needs one) cuts the cloned DB off from real
@@ -107,11 +107,10 @@ TPL_DB="nirmaan_tpl"
 # "API Key" mode, so its other mode cannot reach Google with the site's GCP credentials. The AI switches stay on, so
 # each AI step finds no key and skips. A check that needs a key stores its own (background_operations_flows.park_key).
 TPL_NO_AI_KEYS_SQL="
-SET search_path = pg_catalog;
-DELETE FROM public.\"tabSingles\" WHERE doctype = 'Document AI Settings' AND field = 'gemini_auth_mode';
-INSERT INTO public.\"tabSingles\" (doctype, field, value) VALUES ('Document AI Settings', 'gemini_auth_mode', 'API Key');
+DELETE FROM \"tabSingles\" WHERE doctype = 'Document AI Settings' AND field = 'gemini_auth_mode';
+INSERT INTO \"tabSingles\" (doctype, field, value) VALUES ('Document AI Settings', 'gemini_auth_mode', 'API Key');
 WITH gone AS (
-  DELETE FROM public.\"__Auth\"
+  DELETE FROM \"__Auth\"
   WHERE (doctype = 'BOQ Upload Review AI Settings' AND fieldname LIKE 'anthropic_api_key%')
      OR (doctype = 'Document AI Settings' AND fieldname = 'gemini_api_key')
   RETURNING 1)
@@ -459,11 +458,11 @@ SQL
   [ "$(psql -Atc "select count(*) from pg_database where datdba = '$src'::regrole")" = 0 ] \
     || die "role $src owns a database; REASSIGN OWNED would move it. Stopping."
   psql -v ON_ERROR_STOP=1 -qAt -d "$DB" -c "REASSIGN OWNED BY \"$src\" TO \"$DB\""
-  # A template built by an older devenv.sh kept the AI provider keys (#1806). Only an allowed list of non-AI secrets
-  # may stay in the clone (env_auth.py); otherwise it is dropped, so no env DB keeps them.
+  # A template built by a stale devenv.sh kept the AI provider keys (#1806): a clone holding one is dropped, so no env
+  # DB keeps them (env_auth.py).
   if ! python3 -I "$SELF_DIR/env_auth.py" "$DB"; then
     psql -qc "DROP DATABASE IF EXISTS \"$DB\" WITH (FORCE)"
-    die "refused the clone $DB (dropped): its __Auth holds the secrets above. Nothing was migrated."
+    die "refused the clone $DB (dropped): see above. Nothing was migrated."
   fi
 }
 

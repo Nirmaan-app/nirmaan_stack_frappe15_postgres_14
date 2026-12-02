@@ -885,7 +885,3 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   Document AI). The box's main site keeps its keys for manual work; no **task env** or **env template** may hold one,
   since a test could spend money or print it. *Avoid*: API key (also names Map and push keys, which are not this),
   AI token. (#1806, 2026-12-02.)
-
-- **Allowed secret** — a kind of stored password a **task env** may keep because it is known to be no **AI provider
-  key** (a user's login password, say). A task env holding any other kind is refused, even one no one has named yet.
-  *Avoid*: whitelist, safe key. (#1806, 2026-12-02.)
