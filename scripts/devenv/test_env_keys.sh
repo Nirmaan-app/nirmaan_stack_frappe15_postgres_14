@@ -60,6 +60,12 @@ import json, sys
 real = [["schema", "pg_temp_3"], ["schema", "pg_toast_temp_3"], ["function", "public.find_item_references(text), definition md5 399fec702026159ad0149952357a9b5c"]]
 extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
 print(json.dumps(real + [[k, n] for k, n, needle in extra if needle in sys.argv[2]]))' "${AUTH_OBJECTS:-}" "$q" ;;
+  *query_to_xml*)   # rows naming an AI settings doctype through a Link to DocType: a real clone's (Version history),
+    # plus $AUTH_LINKS ("doctype<TAB>field" lines)
+    python3 -c '
+import json, sys
+extra = [l.split("\t") for l in sys.argv[1].split("\n") if l]
+print(json.dumps([["Version", "ref_doctype"]] + extra))' "${AUTH_LINKS:-}" ;;
   *tabDocField*)   # secrets held outside __Auth that a save moves in: $AUTH_ELSEWHERE ("kind<TAB>name<TAB>needle")
     python3 -c '
 import json, sys
@@ -193,6 +199,20 @@ for el in "a value in tabSingles	Document AI Settings field gemini_api_key	tabSi
   not_rc 0 "reset, ${el%%	*}: refused"; has "${el#*	}" "reset, ${el%%	*}: named"; lacks "$SECRET" "reset, ${el%%	*}: no value"
   lacks "re-cloned" "reset, ${el%%	*}: no migrate"; dropped "reset, ${el%%	*}: the clone is dropped"
 done
+
+# A rule held in the DB that Frappe runs against an AI settings doc at its save (a Notification whose template calls
+# doc.set at before_save, an Assignment Rule, a Webhook, ...): a row may name an AI settings doctype through a Link to
+# DocType only in Version (its history), as in a real clone.
+for ln in "Notification	document_type" "Assignment Rule	document_type" "Webhook	webhook_doctype"; do
+  fresh "User	password"; AUTH_LINKS="$ln" devenv reset "$TASK"
+  not_rc 0 "reset, a ${ln%%	*} on an AI settings doctype: refused"; has "${ln%%	*}" "reset, a ${ln%%	*}: named"
+  lacks "re-cloned" "reset, a ${ln%%	*}: no migrate"; dropped "reset, a ${ln%%	*}: the clone is dropped"
+done
+# The app's tables are read (as the superuser) only once the DB holds no object of its own that could run code.
+fresh "User	password"; AUTH_OBJECTS="function	public.hunt_f()	pg_proc" devenv reset "$TASK"
+not_rc 0 "reset, an unknown function: refused"
+grep -q "query_to_xml\|tabDocField" "$STUB_LOG" && fail "reset, an unknown function: the app's tables were read" \
+  || pass "reset, an unknown function: the app's tables are not read"
 
 # A system row changed in place (a built-in SQL function replaced keeps its OID below 16384): the clone's system
 # catalogs must match a fresh copy of template0, which the check makes and drops.

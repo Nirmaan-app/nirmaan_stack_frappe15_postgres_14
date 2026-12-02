@@ -195,6 +195,25 @@ SELECT json_agg(json_build_array(k, n)) FROM (
   UNION ALL SELECT 'a workflow state that sets a field', parent FROM public."tabWorkflow Document State"
     WHERE coalesce(update_field, '') <> ''
 ) x(k, n)"""
+# A rule held in the DB that Frappe runs against a doc at its save can set a field before the save encrypts it: a
+# Notification whose template calls doc.set at before_save, an Assignment Rule's or Energy Point Rule's condition, a
+# Webhook's. Each names its doctype through a Link to DocType. In a dev-data clone the only rows naming an AI settings
+# doctype that way are its Version history, so that is all that is allowed (LINKS_ALLOWED); any other is refused.
+LINKS = r"""WITH f AS (
+  SELECT parent AS dt, fieldname FROM public."tabDocField" WHERE fieldtype = 'Link' AND options = 'DocType'
+  UNION SELECT dt, fieldname FROM public."tabCustom Field" WHERE fieldtype = 'Link' AND options = 'DocType'
+), t AS (
+  SELECT f.dt, f.fieldname FROM f
+  JOIN pg_class c ON c.relname = 'tab' || f.dt AND c.relkind = 'r'
+  JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = f.fieldname AND NOT a.attisdropped
+), counted AS (
+  SELECT dt, fieldname, (xpath('/row/c/text()', query_to_xml(format(
+    'SELECT count(*) AS c FROM public.%I WHERE %I IN (''BOQ Upload Review AI Settings'', ''Document AI Settings'')',
+    'tab' || dt, fieldname), false, true, '')))[1]::text AS c FROM t
+)
+SELECT json_agg(json_build_array(dt, fieldname)) FROM counted WHERE c <> '0'"""
+LINKS_ALLOWED = frozenset({("Version", "ref_doctype")})
 DB_NAME = re.compile(r"[a-z0-9_]{1,50}")
 TEMP_SCHEMA = re.compile(r"pg_(toast_)?temp_[0-9]+")  # a backend's own, empty in a clone; never searched for functions
 
@@ -264,17 +283,19 @@ def main(db: str) -> int:
         return 1
     try:
         system = changed_system_rows(db)
-        objects = ask(db, OBJECTS)
+        strange = unknown_objects(ask(db, OBJECTS))
         relations = ask(db, RELATIONS)
         rows = ask(db, PAIRS) if THE_TABLE in relations else []
-        elsewhere = sorted({(k, n) for k, n in ask(db, ELSEWHERE)})
+        # The app's tables are read as this superuser only once nothing in the DB can run code at a read.
+        clean = not system and not strange
+        elsewhere = sorted({(k, n) for k, n in ask(db, ELSEWHERE)}) if clean else []
+        links = sorted({(d, f) for d, f in ask(db, LINKS)} - LINKS_ALLOWED) if clean else []
     except ValueError as e:
         print(f"could not read __Auth in {db}, so it cannot be shown to hold no AI provider key: {e}", file=sys.stderr)
         return 1
-    strange = unknown_objects(objects)
     others = sorted(tuple(r) for r in relations if r != THE_TABLE)
     bad = refused(rows)
-    if relations == [THE_TABLE] and not bad and not strange and not system and not elsewhere:
+    if relations == [THE_TABLE] and not bad and not strange and not system and not elsewhere and not links:
         print(f"  keys: {db}'s __Auth holds only allowed fields (no AI provider key), and no object changes how it reads")
         return 0
     if system:
@@ -294,6 +315,11 @@ def main(db: str) -> int:
         print(f"{db} holds a secret outside __Auth that the app's first save of the form moves into it:", file=sys.stderr)
         for kind, name in elsewhere:
             print(f"  {kind}: {json.dumps(name)}", file=sys.stderr)
+    if links:
+        print(f"{db} holds rules that name an AI settings doctype, which Frappe can run at its save (only Version "
+              "history may name one):", file=sys.stderr)
+        for doctype, field in links:
+            print(f"  {json.dumps(doctype)} field {json.dumps(field)}", file=sys.stderr)
     if bad:
         print(f"{db}'s __Auth holds secrets outside the allowed list (scripts/devenv/env_auth.py):", file=sys.stderr)
         for doctype, field in bad:
