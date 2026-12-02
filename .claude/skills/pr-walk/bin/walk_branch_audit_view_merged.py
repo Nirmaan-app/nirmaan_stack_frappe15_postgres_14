@@ -101,7 +101,8 @@ w.change("c5", "5 · New Invoices columns",
          "the order's Project GST, else its project's, else Bengaluru (a Non-Project Expense always Bengaluru); "
          "Created On = the record's creation day.")
 w.change("c6", "6 · Filters follow each other",
-         "Vendor GST, Vendor PAN and Nirmaan Billing GST have filters with a \"(blank)\" choice. Each filter lists only "
+         "Vendor GST and Vendor PAN have filters with an \"N/A\" choice for an empty cell; Nirmaan Billing GST has "
+         "no empty choice (never empty: Bengaluru is the fallback). Each filter lists only "
          "the values the other filters and the search leave; a ticked value no row holds any more stays as \"(0)\".")
 w.change("c7", "7 · Summary cards follow the filters and search",
          "With a filter on, the Invoice incl GST card's figure and count equal the rows the table shows; the tab counts "
@@ -764,20 +765,19 @@ def filters(side: str) -> None:
             w.step(page, "c6", side, role, user, f"Open the {col} filter.", click=funnel(page, col))
             settle(page, 800)
             oo = options(page)
-            blank = [o for o in oo if o.startswith("(blank) (")]
-            # Billing GST is never blank by its rule (it falls back to Bengaluru), so the app lists "(blank)" only
-            # when some row is blank: a missing "(blank)" there contradicts the claim's words, not its data.
+            blank = [o for o in oo if o.startswith("N/A (") or o.startswith("(blank) (")]
+            # Billing GST is never empty (it falls back to Bengaluru), so by design its filter has no empty choice.
             never_blank = col == "Nirmaan Billing GST"
-            w.check("c6", role, f"{col} has a filter with a \"(blank)\" choice", f"{len(oo)} options; {blank[0] if blank else 'no (blank)'}"
-                    + (" (the column is never blank: it falls back to Bengaluru)" if never_blank and not blank else ""),
-                    bool(blank), kind="should" if never_blank else "must")
-            w.step(page, "c6", side, role, user, f"{col}: {len(oo)} choices, {blank[0] if blank else 'no (blank)'}. Escape.",
-                   pins=[pin(page.locator("[cmdk-item]").filter(has_text=re.compile(r"^\(blank\)")).first if blank else
+            ok = (not blank) if never_blank else (bool(blank) and blank[0].startswith("N/A ("))
+            w.check("c6", role, f"{col} has no empty choice (Bengaluru fallback)" if never_blank
+                    else f"{col} has a filter with an \"N/A\" choice",
+                    f"{len(oo)} options; {blank[0] if blank else 'no empty choice'}", ok, kind="must")
+            w.step(page, "c6", side, role, user, f"{col}: {len(oo)} choices, {blank[0] if blank else 'no empty choice'}. Escape.",
+                   pins=[pin(page.locator("[cmdk-item]").filter(has_text=re.compile(r"^(N/A|\(blank\)) \(")).first if blank else
                              page.locator("[cmdk-item]").first,
-                             blank[0] if blank else ("No (blank) choice: no row is blank (Bengaluru is the fallback), "
-                                                     "so the claim's (blank) never shows here." if never_blank else
-                                                     "No (blank) choice."),
-                             "info" if blank else ("should" if never_blank else "must"))])
+                             blank[0] if blank else ("No empty choice: Billing GST is never empty (Bengaluru is the "
+                                                     "fallback)." if never_blank else "No N/A choice."),
+                             "info" if ok else "must")])
             page.keyboard.press("Escape")
             settle(page, 600)
         # Report Type = Project data: Type offers no Non-Project Expense.

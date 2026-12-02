@@ -251,8 +251,9 @@ const columnBody = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => {
     case "vendor_gst":
     case "vendor_pan":
     case "billing_gst": {
-      // Vendor GST / PAN (mono, like other ids) and Nirmaan Billing GST. Their filter offers "(blank)" too, so the
-      // accessor reads AUDIT_BLANK for an empty cell; the cell itself shows "—".
+      // Vendor GST / PAN (mono, like other ids) and Nirmaan Billing GST. An empty Vendor GST / PAN filters as "N/A", so
+      // the accessor reads AUDIT_BLANK for an empty cell; the cell itself shows "—". Billing GST is never empty
+      // (Bengaluru fallback) and its filter has no N/A choice; the same accessor keeps an unexpected empty one safe.
       const key = spec.key;
       const mono = key !== "billing_gst";
       return {

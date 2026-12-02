@@ -11,6 +11,7 @@ import {
   compactRupees,
   sharePercent,
   AUDIT_BLANK,
+  AUDIT_BLANK_FACETS,
   auditFacetOptions,
   auditFilterBadges,
   auditKeepPickedOptions,
@@ -240,12 +241,20 @@ describe("dates and facets", () => {
     expect(auditFacetOptions(rows, (r) => r.expense_type)).toEqual([]);
   });
 
-  it("facet options with blanks count every empty value as one (blank) option", () => {
+  it("facet options with blanks count every empty value as one N/A option", () => {
+    expect(AUDIT_BLANK).toBe("N/A");
     const rows = [invoice({ vendor_gst: "29AAAAA1111A1Z1" }), invoice(), invoice({ vendor_gst: "" })];
     expect(auditFacetOptions(rows, (r) => r.vendor_gst, true)).toEqual([
-      { label: `${AUDIT_BLANK} (2)`, value: AUDIT_BLANK },
       { label: "29AAAAA1111A1Z1 (1)", value: "29AAAAA1111A1Z1" },
+      { label: "N/A (2)", value: "N/A" },
     ]);
+  });
+
+  it("Vendor GST / PAN filters offer N/A; Nirmaan Billing GST never does (it falls back to Bengaluru)", () => {
+    expect([...AUDIT_BLANK_FACETS].sort()).toEqual(["vendor_gst", "vendor_pan"]);
+    const rows = [invoice({ billing_gst: "Nirmaan Bengaluru" }), invoice({ billing_gst: "" }), invoice({ billing_gst: null })];
+    const billing = auditFacetOptions(rows, (r) => r.billing_gst, AUDIT_BLANK_FACETS.has("billing_gst"));
+    expect(billing).toEqual([{ label: "Nirmaan Bengaluru (1)", value: "Nirmaan Bengaluru" }]);
   });
 });
 

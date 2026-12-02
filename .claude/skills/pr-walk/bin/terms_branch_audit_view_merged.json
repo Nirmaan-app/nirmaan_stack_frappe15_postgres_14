@@ -5,7 +5,7 @@
  ["Type", "The kind of row: PO, WO, Project Expense or Non-Project Expense; an expense shows its expense type under the pill."],
  ["Typed split", "An invoice's amount before GST and its GST, typed on upload. Invoices from before Sep 2026 may have both left at 0: the branch shows \"—\" for them, never ₹0."],
  ["Nirmaan Billing GST", "Nirmaan's own GST number the invoice is billed to, shown by its name (Noida, Gurugram, Bengaluru): the order's Project GST, else its project's, else Bengaluru; a Non-Project Expense is always Bengaluru."],
- ["(blank)", "A filter choice for rows whose cell is empty (Vendor GST, Vendor PAN, Nirmaan Billing GST)."],
+ ["N/A", "A filter choice for rows whose Vendor GST or Vendor PAN is empty. Nirmaan Billing GST has none: it is never empty (Bengaluru is the fallback)."],
  ["Context line", "The line above the cards: what the tab is dated by, the range, and on the branch \"Filters:\" with one badge per filter and the search."],
  ["Summary cards", "The boxes above the table. On the branch they count only the rows the table's filters and search leave; the tab counts stay whole-range."],
  ["Compact rupees", "The short figures on the cards: ₹10.85 Cr (crore, 1,00,00,000) and ₹90.74 L (lakh, 1,00,000). The walk compares them to the DB to that precision."]

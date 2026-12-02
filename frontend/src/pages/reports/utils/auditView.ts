@@ -336,12 +336,18 @@ export const summariseAuditPayments = (rows: readonly AuditPaymentRow[]): AuditP
   };
 };
 
-/** The value a blank cell filters as, in a column whose filter offers blanks (Vendor GST, Vendor PAN, Billing GST). */
-export const AUDIT_BLANK = "(blank)";
+/** The value an empty Vendor GST / Vendor PAN cell filters as (the cell itself shows "—"; an export leaves it empty). */
+export const AUDIT_BLANK = "N/A";
+
+/**
+ * The Invoices columns whose filter offers an "N/A" choice for empty cells. Nirmaan Billing GST is not one: it is never
+ * empty, since the server falls back to Bengaluru (`audit_view.billing_gstin`).
+ */
+export const AUDIT_BLANK_FACETS: ReadonlySet<string> = new Set<AuditColumnKey>(["vendor_gst", "vendor_pan"]);
 
 /**
  * Faceted-filter options from the loaded rows: "<value> (<count>)", sorted. Blanks are left out, unless `withBlank`:
- * then they count as one "(blank)" option (the column's accessor must return `AUDIT_BLANK` for a blank cell).
+ * then they count as one "N/A" option (the column's accessor must return `AUDIT_BLANK` for a blank cell).
  */
 export const auditFacetOptions = <T>(
   rows: readonly T[],

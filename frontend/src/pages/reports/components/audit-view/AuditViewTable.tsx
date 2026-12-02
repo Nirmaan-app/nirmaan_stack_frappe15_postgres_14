@@ -7,7 +7,7 @@ import { fuzzyFilter } from "@/components/data-table/data-table-models";
 import { useServerDataTable } from "@/hooks/useServerDataTable";
 
 import { getAuditViewColumns } from "../columns/auditViewColumns";
-import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditFilterBadges, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
+import { AUDIT_BLANK_FACETS, AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditFilterBadges, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
   { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
@@ -126,8 +126,8 @@ export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableP
     const anyRow = (r: AuditTableRow) => r as AuditTableRow & Partial<Record<string, string | null>>;
     const picked = (id: string) => (columnFilters.find((f) => f.id === id)?.value as string[] | undefined) ?? [];
     const options = (
-      id: string, from: typeof EMPTY_ROWS, get: (r: AuditTableRow) => string | null | undefined, withBlank = false,
-    ) => auditKeepPickedOptions(auditFacetOptions(from.map((r) => r.original), get, withBlank), picked(id));
+      id: string, from: typeof EMPTY_ROWS, get: (r: AuditTableRow) => string | null | undefined,
+    ) => auditKeepPickedOptions(auditFacetOptions(from.map((r) => r.original), get, AUDIT_BLANK_FACETS.has(id)), picked(id));
     const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {};
     // Invoices and Payments: Project data / Non Project data (Orders is project data only, no such column).
     if (tab !== "orders") {
@@ -137,14 +137,12 @@ export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableP
     facets.against = { title: "Type", options: options("against", typeRows, (r) => r.against) };
     facets.project = { title: "Project", options: options("project", projectRows, (r) => anyRow(r).project_name || anyRow(r).project) };
     facets.vendor = { title: "Vendor", options: options("vendor", vendorRows, (r) => anyRow(r).vendor_name || anyRow(r).vendor) };
-    // Invoices: the vendor's GST / PAN and Nirmaan's billing GST, each with a "(blank)" choice.
+    // Invoices: the vendor's GST / PAN, each with an "N/A" choice for an empty cell, and Nirmaan's billing GST, which is
+    // never empty (Bengaluru fallback) and so has no empty choice (AUDIT_BLANK_FACETS).
     if (tab === "invoices") {
-      facets.vendor_gst = { title: "Vendor GST", options: options("vendor_gst", vendorGstRows, (r) => anyRow(r).vendor_gst, true) };
-      facets.vendor_pan = { title: "Vendor PAN", options: options("vendor_pan", vendorPanRows, (r) => anyRow(r).vendor_pan, true) };
-      facets.billing_gst = {
-        title: "Nirmaan Billing GST",
-        options: options("billing_gst", billingGstRows, (r) => anyRow(r).billing_gst, true),
-      };
+      facets.vendor_gst = { title: "Vendor GST", options: options("vendor_gst", vendorGstRows, (r) => anyRow(r).vendor_gst) };
+      facets.vendor_pan = { title: "Vendor PAN", options: options("vendor_pan", vendorPanRows, (r) => anyRow(r).vendor_pan) };
+      facets.billing_gst = { title: "Nirmaan Billing GST", options: options("billing_gst", billingGstRows, (r) => anyRow(r).billing_gst) };
     }
     return facets;
   }, [tab, columnFilters, reportTypeRows, typeRows, projectRows, vendorRows, vendorGstRows, vendorPanRows, billingGstRows]);

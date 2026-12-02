@@ -32,7 +32,8 @@ Last walked (walk_audit_view.py): 2026-11-24 UTC at 52f34a5c1, passed.
 - `columns` Type is the pill with the expense type under it; Against is the PO / WO number or an expense's
   description (first line). Invoices: Report Type · Type · Against · Invoice No. · Project · Vendor · Vendor GST ·
   Vendor PAN · Nirmaan Billing GST · Invoice date · Created On · Invoiced excl GST · GST Amount · Invoice incl GST;
-  Vendor GST, Vendor PAN and Nirmaan Billing GST have filters with a `(blank)` choice; an old invoice with no typed
+  Vendor GST and Vendor PAN have filters with an `N/A` choice for an empty cell; Nirmaan Billing GST's filter has no
+  empty choice (never empty: Bengaluru is the fallback); an old invoice with no typed
   split shows `—`. Search also matches the row's record name, contains and any case (`auditIdMatches`, #1747),
   since an expense's name is in no column.
 
