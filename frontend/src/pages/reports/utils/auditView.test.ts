@@ -12,6 +12,7 @@ import {
   sharePercent,
   AUDIT_BLANK,
   auditFacetOptions,
+  auditKeepPickedOptions,
   auditRangeLabel,
   auditTabSources,
   invoicedPercent,
@@ -291,6 +292,22 @@ describe("auditBreakdown", () => {
   });
   it("is empty for no rows without an order", () => {
     expect(auditBreakdown([], () => "x", () => 1)).toEqual([]);
+  });
+});
+
+describe("auditKeepPickedOptions (a filter's picked value never disappears)", () => {
+  it("adds a picked value that no row holds any more as (0), after the others", () => {
+    const options = [{ label: "PO (2)", value: "PO" }];
+    expect(auditKeepPickedOptions(options, ["PO", "Non-Project Expense"])).toEqual([
+      { label: "PO (2)", value: "PO" },
+      { label: "Non-Project Expense (0)", value: "Non-Project Expense" },
+    ]);
+  });
+
+  it("returns the options unchanged when every picked value is there, or nothing is picked", () => {
+    const options = [{ label: "PO (2)", value: "PO" }];
+    expect(auditKeepPickedOptions(options, ["PO"])).toBe(options);
+    expect(auditKeepPickedOptions(options, [])).toBe(options);
   });
 });
 

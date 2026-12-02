@@ -358,6 +358,19 @@ export const auditFacetOptions = <T>(
     .map(([value, n]) => ({ label: `${value} (${n})`, value }));
 };
 
+/**
+ * Facet options plus any picked value they no longer hold, as "<value> (0)": when another filter leaves no row with a
+ * picked value, it stays listed (and ticked) so it can be unticked, instead of becoming an invisible filter.
+ */
+export const auditKeepPickedOptions = (
+  options: { label: string; value: string }[],
+  picked: readonly string[],
+): { label: string; value: string }[] => {
+  const have = new Set(options.map((o) => o.value));
+  const missing = picked.filter((v) => !have.has(v)).map((value) => ({ label: `${value} (0)`, value }));
+  return missing.length ? [...options, ...missing] : options;
+};
+
 /** The tab cards' short headline figure ("₹3.23 Cr"); the formatter lives in utils/FormatPrice (rule R1). */
 export const compactRupees = formatToCompactRupee;
 

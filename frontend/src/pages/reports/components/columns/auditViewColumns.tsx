@@ -64,20 +64,24 @@ const HEADLINE: AuditColumnKey[] = ["incl_gst", "invoice_amount", "net_paid"];
 
 /**
  * Column widths (px). The shared table is `table-fixed` and gives every column 150px unless told
- * otherwise, which overflowed long headers and pushed the money columns off-screen. Invoices and Payments are
- * wider than the table's ~1,094px on a 1440px screen with the sidebar open, so they scroll sideways. A date column
- * needs ~132px for "Payment date" plus its sort arrow.
+ * otherwise, which overflowed long headers and pushed the money columns off-screen. Each width fits its header
+ * (filter icon + title + sort arrow, Inter 14px medium) and its widest value plus the cell's 16px padding, measured
+ * in Chrome 2026-12-02. Invoices and Payments are wider than the table's ~1,094px on a 1440px screen with the
+ * sidebar open, so they scroll sideways. A date column needs ~132px for "Payment date" plus its sort arrow.
  */
 const WIDTH: Record<AuditColumnKey, number> = {
-  report_type: 140,
-  against: 112,
+  report_type: 150,
+  // Fits the widest pill, "Non-Project Expense" (~140px with the cell padding), now that it shares the table.
+  against: 160,
   id: 170,
   invoice_no: 130,
-  project: 125,
-  vendor: 115,
+  // Wide enough that a whole name shows (owner 2026-12-02): on localhost 99% of project names are <= 42 characters
+  // and vendor names <= 48, about two lines here. Longer ones wrap onto a third line rather than being cut off.
+  project: 250,
+  vendor: 270,
   vendor_gst: 170,
-  vendor_pan: 130,
-  billing_gst: 175,
+  vendor_pan: 150,
+  billing_gst: 200,
   expense_type: 170,
   date: 132,
   created_on: 125,
@@ -86,10 +90,10 @@ const WIDTH: Record<AuditColumnKey, number> = {
   gst: 90,
   incl_gst: 115,
   total_invoiced: 125,
-  invoice_excl_gst: 145,
+  invoice_excl_gst: 160,
   invoice_gst: 120,
-  invoice_amount: 140,
-  amount_paid: 115,
+  invoice_amount: 150,
+  amount_paid: 125,
   tds: 85,
   net_paid: 115,
 };
@@ -150,7 +154,7 @@ const columnBody = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => {
           const r = row.original;
           const expenseType = text(r, "expense_type");
           return (
-            <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
               <span className="inline-flex flex-wrap items-center gap-1">
                 <Badge variant="outline" className={cn("whitespace-nowrap text-[11px] font-medium", AGAINST_CLASSES[r.against])}>
                   {r.against}
@@ -221,7 +225,8 @@ const columnBody = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => {
         header,
         cell: ({ getValue }) => {
           const v = getValue<string>();
-          return <div className={cn("line-clamp-2 break-words", FACET_INDENT)} title={v || undefined}>{v || <Dash />}</div>;
+          // The whole name, wrapped (no "…" cut-off).
+          return <div className={cn("break-words", FACET_INDENT)} title={v || undefined}>{v || <Dash />}</div>;
         },
         filterFn: facetedFilterFn,
         meta: {

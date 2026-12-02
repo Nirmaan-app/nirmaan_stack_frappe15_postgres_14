@@ -1,13 +1,13 @@
 /** Audit View: the rows table (client mode of the shared data table). */
 import { useEffect, useMemo, useRef } from "react";
-import type { FilterFn } from "@tanstack/react-table";
+import type { FilterFn, Row } from "@tanstack/react-table";
 
 import { DataTable, SearchFieldOption } from "@/components/data-table/new-data-table";
 import { fuzzyFilter } from "@/components/data-table/data-table-models";
 import { useServerDataTable } from "@/hooks/useServerDataTable";
 
 import { getAuditViewColumns } from "../columns/auditViewColumns";
-import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditIdMatches } from "../../utils/auditView";
+import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
   { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
@@ -27,6 +27,9 @@ interface AuditViewTableProps {
   tab: AuditTab;
   rows: AuditTableRow[];
 }
+
+/** No faceted rows (a column this tab does not have): one shared empty list, so the memo below stays stable. */
+const EMPTY_ROWS: Row<AuditTableRow>[] = [];
 
 /** Typical row height (names clamp to 2 lines): the row virtualizer's estimate, so the scrollbar tracks the rows. */
 const AUDIT_ROW_HEIGHT = 57;
@@ -85,34 +88,48 @@ export function AuditViewTable({ tab, rows }: AuditViewTableProps) {
     table.setOptions((prev) => ({ ...prev, pageCount }));
   }
 
+  // Each filter lists the values (and counts) of the rows every OTHER filter and the search leave: TanStack's faceted
+  // row model for that column. So with Report Type = Project data, Type offers PO / WO / Project Expense only. A
+  // value already picked stays listed (count 0) so it can be unticked. The faceted rows are memoized by TanStack, so
+  // the memo below re-runs only when a filter, the search or the rows change.
+  const { columnFilters } = table.getState();
+  // Only columns this tab has: TanStack logs an error for an unknown column id (Orders has no Report Type, etc.).
+  const columnIds = new Set(columns.map((c) => c.id));
+  const facetRows = (id: string) => (columnIds.has(id) ? table.getColumn(id)?.getFacetedRowModel().rows ?? EMPTY_ROWS : EMPTY_ROWS);
+  const reportTypeRows = facetRows("report_type");
+  const typeRows = facetRows("against");
+  const projectRows = facetRows("project");
+  const vendorRows = facetRows("vendor");
+  const vendorGstRows = facetRows("vendor_gst");
+  const vendorPanRows = facetRows("vendor_pan");
+  const billingGstRows = facetRows("billing_gst");
+
   const facetFilterOptions = useMemo(() => {
     const anyRow = (r: AuditTableRow) => r as AuditTableRow & Partial<Record<string, string | null>>;
+    const picked = (id: string) => (columnFilters.find((f) => f.id === id)?.value as string[] | undefined) ?? [];
+    const options = (
+      id: string, from: typeof EMPTY_ROWS, get: (r: AuditTableRow) => string | null | undefined, withBlank = false,
+    ) => auditKeepPickedOptions(auditFacetOptions(from.map((r) => r.original), get, withBlank), picked(id));
     const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {};
     // Invoices and Payments: Project data / Non Project data (Orders is project data only, no such column).
     if (tab !== "orders") {
-      facets.report_type = { title: "Report Type", options: auditFacetOptions(rows, (r) => anyRow(r).report_type) };
+      facets.report_type = { title: "Report Type", options: options("report_type", reportTypeRows, (r) => anyRow(r).report_type) };
     }
     // Type: PO / WO / Project Expense / Non-Project Expense.
-    facets.against = { title: "Type", options: auditFacetOptions(rows, (r) => r.against) };
-    facets.project = {
-      title: "Project",
-      options: auditFacetOptions(rows, (r) => anyRow(r).project_name || anyRow(r).project),
-    };
-    facets.vendor = {
-      title: "Vendor",
-      options: auditFacetOptions(rows, (r) => anyRow(r).vendor_name || anyRow(r).vendor),
-    };
+    facets.against = { title: "Type", options: options("against", typeRows, (r) => r.against) };
+    facets.project = { title: "Project", options: options("project", projectRows, (r) => anyRow(r).project_name || anyRow(r).project) };
+    facets.vendor = { title: "Vendor", options: options("vendor", vendorRows, (r) => anyRow(r).vendor_name || anyRow(r).vendor) };
     // Invoices: the vendor's GST / PAN and Nirmaan's billing GST, each with a "(blank)" choice.
     if (tab === "invoices") {
-      facets.vendor_gst = { title: "Vendor GST", options: auditFacetOptions(rows, (r) => anyRow(r).vendor_gst, true) };
-      facets.vendor_pan = { title: "Vendor PAN", options: auditFacetOptions(rows, (r) => anyRow(r).vendor_pan, true) };
+      facets.vendor_gst = { title: "Vendor GST", options: options("vendor_gst", vendorGstRows, (r) => anyRow(r).vendor_gst, true) };
+      facets.vendor_pan = { title: "Vendor PAN", options: options("vendor_pan", vendorPanRows, (r) => anyRow(r).vendor_pan, true) };
       facets.billing_gst = {
         title: "Nirmaan Billing GST",
-        options: auditFacetOptions(rows, (r) => anyRow(r).billing_gst, true),
+        options: options("billing_gst", billingGstRows, (r) => anyRow(r).billing_gst, true),
       };
     }
     return facets;
-  }, [rows, tab]);
+  }, [tab, columnFilters, reportTypeRows, typeRows, projectRows, vendorRows, vendorGstRows, vendorPanRows, billingGstRows]);
 
   return (
     <DataTable<AuditTableRow>
