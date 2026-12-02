@@ -12,8 +12,10 @@ import {
   sharePercent,
   AUDIT_BLANK,
   auditFacetOptions,
+  auditFilterBadges,
   auditKeepPickedOptions,
   auditRangeLabel,
+  auditReportTypeSplit,
   auditTabSources,
   invoicedPercent,
   isOrderOutsideRange,
@@ -91,8 +93,8 @@ describe("which tab opens (URL `audit_tab`)", () => {
 
   it("the context line says what each tab covers", () => {
     expect(auditTabSources("orders")).toBe("PO + WO");
-    expect(auditTabSources("invoices")).toBe("Project data + Non Project data");
-    expect(auditTabSources("payments")).toBe("Project data + Non Project data");
+    expect(auditTabSources("invoices")).toBeNull();
+    expect(auditTabSources("payments")).toBeNull();
   });
 });
 
@@ -295,6 +297,27 @@ describe("auditBreakdown", () => {
   });
 });
 
+describe("auditFilterBadges (one badge per active table filter, above the cards)", () => {
+  const titles = { report_type: "Report Type", against: "Type", vendor: "Vendor" };
+
+  it("names each filter by its title, lists up to two values, then counts the rest", () => {
+    expect(auditFilterBadges([
+      { id: "report_type", value: ["Project data"] },
+      { id: "against", value: ["PO", "WO"] },
+      { id: "vendor", value: ["Apex Steel", "BlueLine", "Coastal Cables"] },
+    ], titles)).toEqual(["Report Type: Project data", "Type: PO, WO", "Vendor: Apex Steel, +2 more"]);
+  });
+
+  it("adds the search last, and skips an empty filter or search", () => {
+    expect(auditFilterBadges([{ id: "against", value: [] }], titles, "  apex ")).toEqual(["Search: “apex”"]);
+    expect(auditFilterBadges([], titles, "   ")).toEqual([]);
+  });
+
+  it("falls back to the column id when it has no title", () => {
+    expect(auditFilterBadges([{ id: "utr", value: "X1" }], titles)).toEqual(["utr: X1"]);
+  });
+});
+
 describe("auditKeepPickedOptions (a filter's picked value never disappears)", () => {
   it("adds a picked value that no row holds any more as (0), after the others", () => {
     const options = [{ label: "PO (2)", value: "PO" }];
@@ -308,6 +331,27 @@ describe("auditKeepPickedOptions (a filter's picked value never disappears)", ()
     const options = [{ label: "PO (2)", value: "PO" }];
     expect(auditKeepPickedOptions(options, ["PO"])).toBe(options);
     expect(auditKeepPickedOptions(options, [])).toBe(options);
+  });
+});
+
+describe("auditReportTypeSplit (the Project data / Non Project data line of the Invoices and Payments cards)", () => {
+  it("lists both kinds in order with amount and count, and the two add up to the total (credit notes negative)", () => {
+    const rows = [
+      invoice({ invoice_amount: 1000 }),
+      invoice({ invoice_amount: -200 }),
+      invoice({ report_type: "Non Project data", against: "Non-Project Expense", invoice_amount: 800 }),
+    ];
+    expect(auditReportTypeSplit(rows, (r) => r.invoice_amount)).toEqual([
+      { key: "Project data", count: 2, value: 800 },
+      { key: "Non Project data", count: 1, value: 800 },
+    ]);
+  });
+
+  it("shows a kind with no rows as ₹0 (0)", () => {
+    expect(auditReportTypeSplit([payment({ net_paid: 500 })], (r) => r.net_paid)).toEqual([
+      { key: "Project data", count: 1, value: 500 },
+      { key: "Non Project data", count: 0, value: 0 },
+    ]);
   });
 });
 

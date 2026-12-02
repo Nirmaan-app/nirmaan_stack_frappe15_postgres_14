@@ -75,8 +75,23 @@ describe("Audit View summary cards", () => {
     ];
     act(() => root.render(<SummaryStrip tab="invoices" rows={rows} />));
     expect(cards()[0].textContent).toBe("InvoicesPO ₹1,000WO ₹0Project Expense ₹0Non-Project Expense ₹800");
+    expect(cards()[1].textContent).toMatch(/^Invoice incl GST/);
     expect(cards()[1].textContent).toContain("₹1,800");
     expect(cards()[1].textContent).toContain("2 invoices");
+    // The card's bottom line: the same total split by Report Type, each with its count (owner 2026-12-02).
+    expect(cards()[1].textContent).toContain("Project data ₹1,000 (1)");
+    expect(cards()[1].textContent).toContain("Non Project data ₹800 (1)");
+    expect(cards()[1].textContent).not.toContain("Approved invoices only");
+  });
+
+  it("Payments: the Net paid card's bottom line splits Net paid into Project data and Non Project data", () => {
+    const rows = [
+      payment({}),
+      payment({ report_type: "Non Project data", against: "Non-Project Expense", amount_paid: 300, tds: null, net_paid: 300 }),
+    ];
+    act(() => root.render(<SummaryStrip tab="payments" rows={rows} />));
+    expect(cards()[1].textContent).toContain("Project data ₹1,000 (1)");
+    expect(cards()[1].textContent).toContain("Non Project data ₹300 (1)");
   });
 
   it("each part is its own card; the group around them is not a card", () => {

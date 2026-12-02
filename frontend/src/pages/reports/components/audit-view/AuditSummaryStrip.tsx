@@ -1,13 +1,12 @@
 /** Audit View: the compact summary strip above the table (from the loaded rows). */
 import { CSSProperties, ReactNode } from "react";
-import { CheckCircle2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { formatToRoundedIndianRupee } from "@/utils/FormatPrice";
 
-import { AGAINST_BAR, STRIPES } from "./auditViewStyles";
+import { AGAINST_BAR, REPORT_TYPE_BAR, STRIPES } from "./auditViewStyles";
 import { InfoTip } from "./InfoTip";
-import { AUDIT_TAB_META, AuditAgainst, AuditInvoiceRow, AuditOrderRow, AuditPaymentRow, AuditTab, AuditTableRow, auditAgainstFor, auditBreakdown, compactRupees, summariseAuditInvoices, summariseAuditOrders, summariseAuditPayments } from "../../utils/auditView";
+import { AUDIT_TAB_META, AuditAgainst, AuditInvoiceRow, AuditOrderRow, AuditPaymentRow, AuditReportType, AuditTab, AuditTableRow, auditAgainstFor, auditBreakdown, auditReportTypeSplit, compactRupees, summariseAuditInvoices, summariseAuditOrders, summariseAuditPayments } from "../../utils/auditView";
 
 const rupees = formatToRoundedIndianRupee;
 
@@ -72,6 +71,24 @@ function StripChip({ part, text }: { part: StripPart; text?: string }) {
 }
 
 const STRIP_DARK = "bg-slate-700 dark:bg-slate-300";
+
+/** The card's figure split into Project data and Non Project data (owner 2026-12-02): both always shown, each with its
+ *  row count; the two add up to the card's figure. */
+function ReportTypeChips({ rows, value }: {
+  rows: (AuditInvoiceRow | AuditPaymentRow)[]; value: (r: AuditInvoiceRow | AuditPaymentRow) => number | null | undefined;
+}) {
+  return (
+    <StripChips>
+      {auditReportTypeSplit(rows, value).map((it) => (
+        <StripChip
+          key={it.key}
+          part={{ label: it.key, value: it.value, className: REPORT_TYPE_BAR[it.key as AuditReportType] }}
+          text={`${compactRupees(it.value)} (${it.count.toLocaleString("en-IN")})`}
+        />
+      ))}
+    </StripChips>
+  );
+}
 
 /** One term of the payments sum: its label over its figure. */
 function EqTerm({ label, value, className }: { label: ReactNode; value: string; className?: string }) {
@@ -142,23 +159,18 @@ export function SummaryStrip({ tab, rows }: { tab: AuditTab; rows: AuditTableRow
     const value = (r: AuditTableRow) => (r as AuditInvoiceRow).invoice_amount;
     segments = (
       <>
-        <StripByType tab={tab} rows={rows} value={value} note="Invoice amount, split by type." />
+        <StripByType tab={tab} rows={rows} value={value} note="Invoice incl GST, split by type." />
         <StripSeg grow={1.3}>
           <StripLabel
-            note="Full invoice amount only. Expense invoices (project and non-project) count only when the expense is Paid and has an invoice date and ref."
+            note="Invoice incl GST (the full invoice amount). Approved invoices only: pending and rejected are never counted. Expense invoices (project and non-project) count only when the expense is Paid and has an invoice date and ref. Below: the same total split into Project data and Non Project data, with each one's invoice count."
           >
-            Invoice amount
+            Invoice incl GST
           </StripLabel>
           <StripFigure
             value={rupees(s.invoiceAmount)}
             sub={`${s.count.toLocaleString("en-IN")} invoices${s.count ? ` · avg ${rupees(Math.round(s.invoiceAmount / s.count))}` : ""}`}
           />
-          <StripChips>
-            <span className="inline-flex items-center gap-1 whitespace-nowrap text-green-700 dark:text-green-400">
-              <CheckCircle2 className="h-3 w-3" />
-              Approved invoices only · pending and rejected are never counted
-            </span>
-          </StripChips>
+          <ReportTypeChips rows={rows as AuditInvoiceRow[]} value={(r) => (r as AuditInvoiceRow).invoice_amount} />
         </StripSeg>
       </>
     );
@@ -171,10 +183,6 @@ export function SummaryStrip({ tab, rows }: { tab: AuditTab; rows: AuditTableRow
       s.gstPayments > 0 && `Includes ${s.gstPayments} separate WO GST payment${s.gstPayments > 1 ? "s" : ""} (no TDS).`,
       s.rowsWithoutTds > 0 && "Expenses (project and non-project) have no TDS field (shown as —), so for them Net paid = Amount paid.",
     ].filter(Boolean).join(" ");
-    const split: StripPart[] = [
-      { label: "Amount paid", value: s.amountPaid, className: STRIP_DARK },
-      { label: "TDS", value: s.noTds ? 0 : s.tds, className: "bg-amber-500" },
-    ];
     segments = (
       <>
         <StripByType tab={tab} rows={rows} value={value}
@@ -187,16 +195,13 @@ export function SummaryStrip({ tab, rows }: { tab: AuditTab; rows: AuditTableRow
             <EqTerm label={<StripLabel>TDS</StripLabel>} value={s.noTds ? "—" : rupees(s.tds)} className={cn(s.noTds && "font-semibold text-muted-foreground/70")} />
             <EqOp label="equals">=</EqOp>
             <EqTerm
-              label={<StripLabel note={`Net paid = Amount paid + TDS. ${notes}`.trim()}>Net paid</StripLabel>}
+              label={<StripLabel note={`Net paid = Amount paid + TDS. ${notes} Below: Net paid split into Project data and Non Project data, with each one's payment count.`.replace(/\s+/g, " ").trim()}>Net paid</StripLabel>}
               value={rupees(s.netPaid)}
               className="text-green-700 dark:text-green-400"
             />
             <span className="whitespace-nowrap pb-0.5 pl-1 text-xs tabular-nums text-muted-foreground">{s.count.toLocaleString("en-IN")} payments</span>
           </div>
-          <StripChips>
-            <StripChip part={split[0]} />
-            <StripChip part={split[1]} text={s.noTds ? "—" : undefined} />
-          </StripChips>
+          <ReportTypeChips rows={rows as AuditPaymentRow[]} value={(r) => (r as AuditPaymentRow).net_paid} />
         </StripSeg>
       </>
     );

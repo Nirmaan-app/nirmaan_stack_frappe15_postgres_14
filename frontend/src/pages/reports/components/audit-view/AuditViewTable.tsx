@@ -7,7 +7,7 @@ import { fuzzyFilter } from "@/components/data-table/data-table-models";
 import { useServerDataTable } from "@/hooks/useServerDataTable";
 
 import { getAuditViewColumns } from "../columns/auditViewColumns";
-import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
+import { AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditFilterBadges, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
   { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
@@ -26,7 +26,16 @@ const auditSearch: FilterFn<AuditTableRow> = (row, columnId, value, addMeta) =>
 interface AuditViewTableProps {
   tab: AuditTab;
   rows: AuditTableRow[];
+  /** Called with the rows the table shows after its filters and search (all pages), and one badge per active filter
+   *  and the search, whenever they change: the summary cards above are worked out from them (owner 2026-12-02). */
+  onShownRowsChange?: (rows: AuditTableRow[], filterBadges: string[]) => void;
 }
+
+/** Each filtered column's name on its badge above the cards (the same titles as the filters themselves). */
+const FILTER_TITLES: Record<string, string> = {
+  report_type: "Report Type", against: "Type", project: "Project", vendor: "Vendor", vendor_gst: "Vendor GST",
+  vendor_pan: "Vendor PAN", billing_gst: "Nirmaan Billing GST",
+};
 
 /** No faceted rows (a column this tab does not have): one shared empty list, so the memo below stays stable. */
 const EMPTY_ROWS: Row<AuditTableRow>[] = [];
@@ -34,7 +43,7 @@ const EMPTY_ROWS: Row<AuditTableRow>[] = [];
 /** Typical row height (names clamp to 2 lines): the row virtualizer's estimate, so the scrollbar tracks the rows. */
 const AUDIT_ROW_HEIGHT = 57;
 
-export function AuditViewTable({ tab, rows }: AuditViewTableProps) {
+export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableProps) {
   const columns = useMemo(() => getAuditViewColumns(tab), [tab]);
 
   const {
@@ -81,7 +90,16 @@ export function AuditViewTable({ tab, rows }: AuditViewTableProps) {
 
   // The page count follows the FILTERED rows: useServerDataTable sets it from the unfiltered count on
   // every render, so it is set again here, in render, before the pager reads it (as outflowReportTable does).
-  const filteredRowCount = table.getFilteredRowModel().rows.length;
+  const filteredRowModelRows = table.getFilteredRowModel().rows;
+  const filteredRowCount = filteredRowModelRows.length;
+  // Hand the shown rows (and what filters them) up to the summary cards. TanStack memoizes the filtered rows, so this
+  // runs only when a filter, the search or the data changes (never on a page or sort change). Never `table` as a
+  // dependency. The badges are joined into one string so an equal list never re-runs the effect.
+  const { columnFilters: activeFilters } = table.getState();
+  const badgeKey = auditFilterBadges(activeFilters, FILTER_TITLES, searchTerm).join("\u0000");
+  useEffect(() => {
+    onShownRowsChange?.(filteredRowModelRows.map((r) => r.original), badgeKey ? badgeKey.split("\u0000") : []);
+  }, [filteredRowModelRows, badgeKey, onShownRowsChange]);
   const { pageSize } = table.getState().pagination;
   const pageCount = pageSize > 0 ? Math.ceil(filteredRowCount / pageSize) : 1;
   if (table.getPageCount() !== pageCount) {

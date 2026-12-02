@@ -144,9 +144,9 @@ export const AUDIT_TAB_META: Record<AuditTab, AuditTabMeta> = {
   payments: { title: "Payments", basis: "payment date", scope: "Paid only" },
 };
 
-/** What the context line says the tab covers. Orders is project data only: a non-project expense has no order. */
-export const auditTabSources = (tab: AuditTab): string =>
-  tab === "orders" ? "PO + WO" : "Project data + Non Project data";
+/** What the context line says the tab covers: Orders "PO + WO" (project data only: a non-project expense has no
+ *  order). Invoices and Payments show nothing here (owner 2026-12-02): their Report Type column tells the two apart. */
+export const auditTabSources = (tab: AuditTab): string | null => (tab === "orders" ? "PO + WO" : null);
 
 /** The tab to open from the URL's `audit_tab`. An unknown or missing value opens Orders. */
 export const resolveAuditTab = (raw: string | null | undefined): AuditTab => AUDIT_TABS.find((t) => t === raw) ?? "orders";
@@ -371,6 +371,26 @@ export const auditKeepPickedOptions = (
   return missing.length ? [...options, ...missing] : options;
 };
 
+/**
+ * One small badge per active table filter, plus the search, for the context line (owner 2026-12-02): "Report Type:
+ * Project data", "Type: PO, WO", "Vendor: Apex Steel, +2 more", "Search: “apex”". The summary cards count only the
+ * rows these leave. `titles` maps a column id to its filter's title (Type for `against`).
+ */
+export const auditFilterBadges = (
+  filters: readonly { id: string; value: unknown }[],
+  titles: Readonly<Record<string, string>>,
+  search?: string | null,
+): string[] => {
+  const badges = filters.flatMap((f) => {
+    const values = (Array.isArray(f.value) ? f.value : [f.value]).map((v) => String(v ?? "").trim()).filter(Boolean);
+    if (values.length === 0) return [];
+    const shown = values.length <= 2 ? values.join(", ") : `${values[0]}, +${values.length - 1} more`;
+    return [`${titles[f.id] ?? f.id}: ${shown}`];
+  });
+  const term = (search ?? "").trim();
+  return term ? [...badges, `Search: “${term}”`] : badges;
+};
+
 /** The tab cards' short headline figure ("₹3.23 Cr"); the formatter lives in utils/FormatPrice (rule R1). */
 export const compactRupees = formatToCompactRupee;
 
@@ -407,6 +427,18 @@ export const auditBreakdown = <T>(
   if (order) return order.map((key) => by.get(key) ?? { key, count: 0, value: 0 });
   return [...by.values()].sort((a, b) => b.value - a.value || a.key.localeCompare(b.key));
 };
+
+/** The two Report Type values, in card order (Project data first). */
+export const AUDIT_REPORT_TYPES: readonly AuditReportType[] = ["Project data", "Non Project data"];
+
+/**
+ * A tab's figure split by Report Type, both always listed (₹0 too), with each one's row count. The amounts are the
+ * plain sums (a credit note counts negative), so the two add up to the card's own figure.
+ */
+export const auditReportTypeSplit = <T extends { report_type: AuditReportType }>(
+  rows: readonly T[],
+  getValue: (r: T) => number | null | undefined,
+): AuditBreakdownItem[] => auditBreakdown(rows, (r) => r.report_type, getValue, AUDIT_REPORT_TYPES);
 
 /** The Against values a tab can hold, in card order. */
 export const auditAgainstFor = (tab: AuditTab): AuditAgainst[] =>

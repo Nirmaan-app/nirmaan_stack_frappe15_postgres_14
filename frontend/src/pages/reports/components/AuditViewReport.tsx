@@ -15,7 +15,7 @@ import { TabBar } from "./audit-view/AuditTabBar";
 import { SummaryStrip } from "./audit-view/AuditSummaryStrip";
 import { AuditViewTable } from "./audit-view/AuditViewTable";
 import { InfoTip } from "./audit-view/InfoTip";
-import { AUDIT_RANGE_PARAM, AUDIT_TAB_META, AUDIT_TAB_PARAM, AUDIT_TABS, auditRangeChosenAtLoad, AuditTab, auditRangeLabel, auditTabSources, resolveAuditTab, toAuditApiDate } from "../utils/auditView";
+import { AUDIT_RANGE_PARAM, AUDIT_TAB_META, AUDIT_TAB_PARAM, AUDIT_TABS, auditRangeChosenAtLoad, AuditTab, AuditTableRow, auditRangeLabel, auditTabSources, resolveAuditTab, toAuditApiDate } from "../utils/auditView";
 
 /** Step 1 before any pick: an empty range, which the shared filter shows as "Pick a date range". */
 const NO_RANGE_PICKED: DateRange = { from: undefined };
@@ -68,6 +68,18 @@ export default function AuditViewReport() {
   const { summary, isSummaryLoading, rows, isRowsLoading, rowsError } = useAuditViewData(
     panelTab, fromDate, toDate, rangeChosen,
   );
+
+  // The summary cards follow the table's filters and search: the table hands up the rows it shows. They are kept with
+  // the row set they came from, so a tab or range change never shows the cards another set's figures for a render.
+  const [shown, setShown] = useState<{ from: AuditTableRow[]; rows: AuditTableRow[]; badges: string[] } | null>(null);
+  const onShownRowsChange = useCallback(
+    (next: AuditTableRow[], badges: string[]) => rows && setShown({ from: rows, rows: next, badges }),
+    [rows],
+  );
+  const current = rows && shown?.from === rows ? shown : null;
+  const cardRows = current ? current.rows : rows;
+  const filterBadges = current?.badges ?? [];
+  const sources = panelTab ? auditTabSources(panelTab) : null;
 
   // Laptop / desktop (lg+): once a tab is open the card fills the rest of the window, like Projects -> Cash
   // Sheet, so the page itself never scrolls -- only the table body does. Phones keep the page scroll.
@@ -141,10 +153,24 @@ export default function AuditViewReport() {
                 Dated by <b className="font-semibold text-foreground">{AUDIT_TAB_META[panelTab].basis}</b>
               </span>
               <b className="font-semibold text-foreground">{auditRangeLabel(fromDate, toDate)}</b>
-              <span className="hidden h-1 w-1 rounded-full bg-muted-foreground/50 sm:block" />
-              <span>{auditTabSources(panelTab)}</span>
+              {sources && (
+                <>
+                  <span className="hidden h-1 w-1 rounded-full bg-muted-foreground/50 sm:block" />
+                  <span>{sources}</span>
+                </>
+              )}
               {/* The tab's filter (e.g. "PO status not Inactive, Cancelled or Merged") is behind the ⓘ. */}
               <InfoTip note={AUDIT_TAB_META[panelTab].scope} />
+              {/* One small badge per filter set in the table's headers (and the search): the cards below count only the
+                  rows these leave. */}
+              {filterBadges.length > 0 && <span className="font-medium text-foreground/80">Filters:</span>}
+              {filterBadges.map((badge) => (
+                <span key={badge}
+                  className="max-w-[16rem] truncate rounded-full border border-red-200 bg-red-50 px-2 py-px text-[11px] font-medium text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
+                  title={`${badge}. The summary cards count only the ${cardRows?.length.toLocaleString("en-IN")} of ${rows?.length.toLocaleString("en-IN")} rows the filters leave.`}>
+                  {badge}
+                </span>
+              ))}
             </div>
             {rowsError ? (
               <AlertDestructive error={rowsError} />
@@ -160,14 +186,14 @@ export default function AuditViewReport() {
               <EmptyState tab={panelTab} fromDate={fromDate} toDate={toDate} />
             ) : (
               <div key={panelTab} className={cn("flex flex-col gap-3 animate-in fade-in duration-200", fillHeight && "lg:min-h-0 lg:flex-1")}>
-                <SummaryStrip tab={panelTab} rows={rows} />
+                <SummaryStrip tab={panelTab} rows={cardRows ?? rows} />
                 {/* A long table scrolls INSIDE this box, with its header row and the pager always in view, and
                     the table's row virtualizer then draws only the visible rows (10,000 rows per page stays fast).
                     lg+ with the card fixed to the window: the rest of the card. Otherwise (phones, or a window
                     too short to fix the card): at most one screen tall (the app's <main> scrolls; its header +
                     padding take ~7rem). A short table keeps its natural height. */}
                 <div className={cn("flex max-h-[calc(100dvh-7rem)] min-h-0 flex-col", fillHeight && "lg:max-h-none lg:flex-1")}>
-                  <AuditViewTable tab={panelTab} rows={rows} />
+                  <AuditViewTable tab={panelTab} rows={rows} onShownRowsChange={onShownRowsChange} />
                 </div>
               </div>
             )}
