@@ -32,6 +32,13 @@ describe("vendors offered for orders", () => {
         }
     });
 
+    it("an Expense Vendor promoted by Add Vendor is offered under its old ID (#1821)", () => {
+        const promoted = [{ name: "VEN-Expense-1", vendor_type: "Material" }];
+        expect(offeredBy("Purchase Order", promoted)).toEqual(["VEN-Expense-1"]);
+        expect(offeredBy("Custom PR", promoted)).toEqual(["VEN-Expense-1"]);
+        expect(offeredBy("Work Order", [{ name: "VEN-Expense-2", vendor_type: "Service" }])).toEqual(["VEN-Expense-2"]);
+    });
+
     it("no order picker offers a Vendor of any other type", () => {
         for (const picker of ORDER_PICKERS) {
             expect(offeredBy(picker, VENDORS)).not.toContain("VEN-Expense-1");
