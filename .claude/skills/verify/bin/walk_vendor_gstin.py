@@ -20,10 +20,12 @@ from feature_walk import FeatureWalk, pin, settle, sidebar_ready  # noqa: E402
 ROLE = "Procurement Lead"
 
 FACTS_SQL = r'''
-# Two vendors with a well-formed GSTIN, each the only vendor of its name (the vendor list is searched by name).
+# Two ordinary vendors with a well-formed GSTIN, each the only vendor of its name (the vendor list is searched by
+# name). An Expense Vendor's GSTIN is offered for promotion on New Vendor (#1821), not refused, so it is left out.
 rows = frappe.db.sql("""
     SELECT v.name, v.vendor_name, v.vendor_gst FROM "tabVendors" v
     WHERE v.vendor_gst ~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$'
+      AND v.vendor_type IS DISTINCT FROM 'Expense Vendor'
       AND (SELECT COUNT(*) FROM "tabVendors" o WHERE o.vendor_name = v.vendor_name) = 1
     ORDER BY v.creation DESC LIMIT 2""", as_dict=True)
 emit({"holder": rows[0], "other": rows[1]})
