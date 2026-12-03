@@ -28,10 +28,16 @@ from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, ACCOUNTAN
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
 from nirmaan_stack.services.expense_bills import reading
 from nirmaan_stack.services.expense_bills.bill_check import BillRead, ReadFailed
+from nirmaan_stack.services.expense_bills.bill_details import require_details
 from nirmaan_stack.services.expense_bills.receive import receive_bill
 
 READING_JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
 SETTINGS = "Document AI Settings"
+
+#: A reading's base and GST: only with both is a Matched bill a person uploaded auto-approved (spec #1812, #1814).
+READ_SPLIT = {"base": Decimal("1000.00"), "gst": Decimal("180.00")}
+#: An approver's figures for a bill: the total, base and GST are required to approve it (spec #1812, #1814).
+APPROVER_FIGURES = {"invoice_amount": "1180", "invoice_base_amount": "1000", "invoice_gst_amount": "180"}
 
 
 def bills_of(doctype: str, expense: str) -> list[dict]:
@@ -234,8 +240,9 @@ class TestAttachingInTheCashbookTab(CashbookInvoiceCase):
         name = self._attach()
         line_amount = Decimal(str(frappe.db.get_value(BILL, name, "line_amount")))
         output = {"entities": [{"type": "total_amount", "mention_text": "x", "normalized_text": "x", "confidence": 1.0}]}
+        read = BillRead(line_amount + Decimal("1"), "WB-501", date(2026, 9, 20), **READ_SPLIT)
 
-        run_reading(name, FakeReader(BillRead(line_amount + Decimal("1"), "WB-501", date(2026, 9, 20)), output))
+        run_reading(name, FakeReader(read, output))
 
         bill = frappe.get_doc(BILL, name)
         self.assertEqual((bill.bill_check, bill.status, bill.auto_approved), ("Matched", "Approved", 1))
@@ -260,7 +267,7 @@ class TestAttachingInTheCashbookTab(CashbookInvoiceCase):
         name = self._attach(invoice_ref="TYPED-1")
         line_amount = Decimal(str(frappe.db.get_value(BILL, name, "line_amount")))
 
-        run_reading(name, FakeReader(BillRead(line_amount, "WB-501", date(2026, 9, 20))))
+        run_reading(name, FakeReader(BillRead(line_amount, "WB-501", date(2026, 9, 20), **READ_SPLIT)))
 
         # The typed number stands; the read date fills the empty one, on the bill and on the Expense alike.
         self.assertEqual(
@@ -328,7 +335,8 @@ class TestABillUrlOfRealLength(CardBillCase):
         self.assertEqual(self._kept_whole().bill_check, "Checking")
 
     def test_approved_at_once_from_payment_done(self):
-        receive_bill(self._spend(), self.url, "TYPED-5", "2026-09-20", self.user, approve=True)
+        receive_bill(self._spend(), self.url, "TYPED-5", "2026-09-20", self.user, approve=True,
+                     details=require_details(**APPROVER_FIGURES))
 
         bill = self._kept_whole()
         self.assertEqual((bill.status, bill.approved_by, bill.invoice_no), ("Approved", self.user, "TYPED-5"))
@@ -378,7 +386,7 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
         run_reading(name, FakeReader(BillRead(Decimal("1250.00"), "INV-9", date(2026, 9, 9))))
         lead = self.users.make(ACCOUNTANT_LEAD)
 
-        taken = self._locks_taken(lambda: self._as(lead, approve_expense_bill, name))
+        taken = self._locks_taken(lambda: self._as(lead, approve_expense_bill, name, **APPROVER_FIGURES))
 
         self.assertEqual(taken, [NPE, BILL])
 

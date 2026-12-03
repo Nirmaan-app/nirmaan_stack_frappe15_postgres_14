@@ -2,7 +2,7 @@ import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import React, { useCallback, useContext, useMemo, useState } from "react";
 import { Row } from "@tanstack/react-table";
 import { FrappeConfig, FrappeContext, useFrappeGetDocList, Filter, FrappeDoc, useFrappeDeleteDoc, useFrappePostCall } from "frappe-react-sdk";
-import { useDocTypeEventListener } from "@/lib/frappe";
+import { useDocTypeEventListener, useFrappeGetCall } from "@/lib/frappe";
 import memoize from 'lodash/memoize';
 
 // --- UI Components ---
@@ -360,6 +360,13 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
     const { call: savePaidInvoice } = useFrappePostCall(
         "nirmaan_stack.api.expenses.paid_invoice.set_paid_expense_invoice"
     );
+    // Whether a new bill put there is approved at once in the viewer's name, so the dialog asks for its figures
+    // (spec #1812): the server's rule, read per expense.
+    const { data: paidInvoiceForm } = useFrappeGetCall<{ message: { approves_bill_at_once: boolean } }>(
+        "nirmaan_stack.api.expenses.paid_invoice.get_paid_invoice_form",
+        invoiceRow ? { doctype: invoiceRow.doctype, expense: invoiceRow.name } : undefined,
+        invoiceRow ? `paid-invoice-form-${invoiceRow.doctype}-${invoiceRow.name}` : null,
+    );
 
     const openPayDialog = useCallback((row: ApprovalQueueRow) => {
         if (row.doctype === "Project Payments") {
@@ -650,6 +657,7 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
                     expense={invoiceExpenseDoc}
                     doctype={invoiceRow.doctype as "Project Expenses" | "Non Project Expenses"}
                     requireAttachment
+                    askBillFigures={!!paidInvoiceForm?.message.approves_bill_at_once}
                     save={async (values) => {
                         await savePaidInvoice({ doctype: invoiceRow.doctype, expense: invoiceRow.name, ...values });
                     }}

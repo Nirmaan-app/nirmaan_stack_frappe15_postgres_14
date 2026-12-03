@@ -21,7 +21,14 @@ from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice
 from nirmaan_stack.api.expenses.cashbook_invoices import attach_cashbook_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import reject_expense_bill
 from nirmaan_stack.api.expenses.test_cashbook_invoices import PE, CashbookInvoiceCase
-from nirmaan_stack.api.expenses.test_expense_bills import NPE, CardBillCase, FakeReader, bills_of, run_reading
+from nirmaan_stack.api.expenses.test_expense_bills import (
+    NPE,
+    READ_SPLIT,
+    CardBillCase,
+    FakeReader,
+    bills_of,
+    run_reading,
+)
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT
 from nirmaan_stack.cloud_file_fixture import cloud_url
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
@@ -64,7 +71,7 @@ class TestTheBillCheckColumn(CardSpendOnTheListCase):
 
     def test_a_matched_bill_shows_matched_and_auto_approved(self):
         _, bill = self._attach()
-        run_reading(bill, FakeReader(BillRead(Decimal("1180.40"), "INV-9", date(2026, 9, 9))))
+        run_reading(bill, FakeReader(BillRead(Decimal("1180.40"), "INV-9", date(2026, 9, 9), **READ_SPLIT)))
 
         row = self._list()["rows"][self.spend]
 

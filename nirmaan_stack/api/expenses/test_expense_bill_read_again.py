@@ -22,6 +22,8 @@ from nirmaan_stack.api.expenses.expense_bill_approval import (
 )
 from nirmaan_stack.api.expenses.test_all_expense_bills import _list
 from nirmaan_stack.api.expenses.test_expense_bills import (
+    READ_SPLIT,
+    APPROVER_FIGURES,
     NPE,
     READING_JOB,
     CardBillCase,
@@ -117,7 +119,7 @@ class TestReadAgain(NotReadCardBillCase):
     def test_a_matched_reading_is_auto_approved_and_leaves_pending_approval(self):
         self._as(self.users.make(ACCOUNTANT_LEAD), read_expense_bill_again, self.bill)
 
-        run_reading(self.bill, FakeReader(BillRead(Decimal("1180.00"), "INV-77", date(2026, 9, 9))))
+        run_reading(self.bill, FakeReader(BillRead(Decimal("1180.00"), "INV-77", date(2026, 9, 9), **READ_SPLIT)))
 
         self.assertEqual(
             frappe.db.get_value(BILL, self.bill, ["bill_check", "status", "auto_approved", "approved_by"]),
@@ -221,7 +223,7 @@ class TestAReadingThatStopped(NotReadCardBillCase):
     def test_a_bill_whose_reading_stopped_can_be_approved_and_keeps_why_it_was_not_read(self):
         self._stop_reading(minutes_ago=25)
 
-        self._as(self.users.make(ACCOUNTANT), approve_expense_bill, self.bill)
+        self._as(self.users.make(ACCOUNTANT), approve_expense_bill, self.bill, **APPROVER_FIGURES)
 
         self.assertEqual(
             frappe.db.get_value(BILL, self.bill, ["status", "bill_check", "bill_check_reason"]),

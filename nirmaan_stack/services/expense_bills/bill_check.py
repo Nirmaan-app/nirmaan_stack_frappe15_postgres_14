@@ -38,11 +38,23 @@ def money(value) -> Decimal:
 
 @dataclass(frozen=True)
 class BillRead:
-    """What the reader found on the bill. `total` (incl. GST) is None when it read none."""
+    """What the reader found on the bill. `total` (incl. GST) is None when it read none; `base` and `gst` are None
+    when it read none (`gst` is the GST derived from the total tax or the IGST / CGST / SGST lines, as the PO invoice
+    autofill derives it, and None when that derivation is unsure; spec #1812)."""
 
     total: Decimal | None
     invoice_no: str = ""
     invoice_date: date | None = None
+    supplier_name: str = ""
+    supplier_gstin: str = ""
+    base: Decimal | None = None
+    gst: Decimal | None = None
+
+    @property
+    def split(self) -> tuple[Decimal, Decimal] | None:
+        """(base, GST) when the reader read both, else None: a bill's base and GST are kept together or not at all
+        (both 0 means not given, as on a Vendor Invoice, ADR-0030)."""
+        return (self.base, self.gst) if self.base is not None and self.gst is not None else None
 
 
 @dataclass(frozen=True)
@@ -55,20 +67,28 @@ class ReadFailed:
 
 @dataclass(frozen=True)
 class BillVerdict:
-    """`result` and its `reason` (blank on Matched); `invoice_no`, `invoice_date` and `total` are what to fill,
-    empty unless the result allows it."""
+    """`result` and its `reason` (blank on Matched); `invoice_no`, `invoice_date`, `total`, `supplier_name`,
+    `supplier_gstin` and `split` (base, GST) are what to fill, empty unless the result allows it."""
 
     result: str
     reason: str = ""
     invoice_no: str = ""
     invoice_date: date | None = None
     total: Decimal | None = None
+    supplier_name: str = ""
+    supplier_gstin: str = ""
+    split: tuple[Decimal, Decimal] | None = None
+
+    @property
+    def matched(self) -> bool:
+        """A Matched bill fills the bill's own fields nobody typed (GLOSSARY *Bill check*)."""
+        return self.result == MATCHED
 
     @property
     def auto_approves(self) -> bool:
-        """A Matched bill is approved by the system (GLOSSARY *Expense bill approval*); every other result waits for
-        a person."""
-        return self.result == MATCHED
+        """A Matched bill whose base and GST were read is approved by the system (GLOSSARY *Expense bill
+        approval*, spec #1812 story 19); every other bill waits for a person."""
+        return self.matched and self.split is not None
 
 
 def check_bill(read: BillRead | ReadFailed, line_amount: Decimal, bill_count: int = 1) -> BillVerdict:
@@ -77,7 +97,8 @@ def check_bill(read: BillRead | ReadFailed, line_amount: Decimal, bill_count: in
     * Not checked -- the spend carries several bills (`bill_count` > 1): a merged file gives one guessed total, so
       the line amount is taken as its total and no number or date is filled. The reader's output is ignored.
     * Not read -- the reader failed (`ReadFailed`, its reason kept), or read no total.
-    * Matched -- the total is within `TOLERANCE` of the line. Its number, date and total are the ones to fill.
+    * Matched -- the total is within `TOLERANCE` of the line. Its number, date, total, supplier, GSTIN and split are
+      the ones to fill.
     * Mismatched -- further off, a credit note's negative total included. Nothing is filled.
     """
     if bill_count > 1:
@@ -96,4 +117,13 @@ def check_bill(read: BillRead | ReadFailed, line_amount: Decimal, bill_count: in
             f"The bill's total is {rupees(read.total, paise=True)}; the statement line is "
             f"{rupees(line_amount, paise=True)}.",
         )
-    return BillVerdict(MATCHED, "", (read.invoice_no or "").strip(), read.invoice_date, read.total)
+    return BillVerdict(
+        MATCHED,
+        "",
+        (read.invoice_no or "").strip(),
+        read.invoice_date,
+        read.total,
+        (read.supplier_name or "").strip(),
+        (read.supplier_gstin or "").strip(),
+        read.split,
+    )

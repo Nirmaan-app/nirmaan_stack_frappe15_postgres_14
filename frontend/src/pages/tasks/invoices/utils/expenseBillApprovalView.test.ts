@@ -32,6 +32,7 @@ const ROW: PendingExpenseBillRow = {
     uploaded_by: "walk-accountant@example.com",
     uploaded_by_name: "Walk Accountant",
     bill_file: "/private/files/bill.pdf",
+    invoice_amount: null, invoice_base_amount: null, invoice_gst_amount: null, supplier_name: null, supplier_gstin: null,
 };
 
 describe("a waiting expense bill's cells", () => {
@@ -42,34 +43,63 @@ describe("a waiting expense bill's cells", () => {
 
 });
 
+const NO_FIGURES = {
+    invoice_amount: "", invoice_base_amount: "", invoice_gst_amount: "", supplier_name: "", supplier_gstin: "",
+};
+
 describe("the approve form", () => {
     it("starts from the number and date the row offers", () => {
-        expect(approveFormDefaults(ROW)).toEqual({ invoice_no: "TYPED-3", invoice_date: "2026-09-04" });
+        expect(approveFormDefaults(ROW)).toEqual({ invoice_no: "TYPED-3", invoice_date: "2026-09-04", ...NO_FIGURES });
+    });
+
+    it("starts from the figures the row offers", () => {
+        expect(approveFormDefaults({ ...ROW, invoice_amount: 1250, invoice_base_amount: 1250, invoice_gst_amount: 0, supplier_name: "Test Shop" }))
+            .toEqual({
+                invoice_no: "TYPED-3", invoice_date: "2026-09-04", invoice_amount: "1250", invoice_base_amount: "1250",
+                invoice_gst_amount: "0", supplier_name: "Test Shop", supplier_gstin: "",
+            });
     });
 
     it("starts blank when the row offers none", () => {
-        expect(approveFormDefaults({ ...ROW, invoice_no: null, invoice_date: null })).toEqual({ invoice_no: "", invoice_date: "" });
+        expect(approveFormDefaults({ ...ROW, invoice_no: null, invoice_date: null })).toEqual({ invoice_no: "", invoice_date: "", ...NO_FIGURES });
     });
 });
 
 describe("the approve form's checks", () => {
     const schema = approveBillSchema("2026-09-15");
-    const errorsOf = (values: { invoice_no: string; invoice_date: string }) => {
-        const parsed = schema.safeParse(values);
+    const FIGURES = {
+        invoice_amount: "1180", invoice_base_amount: "1000", invoice_gst_amount: "180", supplier_name: "", supplier_gstin: "",
+    };
+    const errorsOf = (values: Record<string, string>) => {
+        const parsed = schema.safeParse({ invoice_no: "", invoice_date: "", ...FIGURES, ...values });
         return parsed.success ? {} : parsed.error.flatten().fieldErrors;
     };
 
     it("takes a number and a date up to today, the number trimmed", () => {
-        expect(schema.parse({ invoice_no: "  INV-9 ", invoice_date: "2026-09-15" })).toEqual({ invoice_no: "INV-9", invoice_date: "2026-09-15" });
+        expect(schema.parse({ invoice_no: "  INV-9 ", invoice_date: "2026-09-15", ...FIGURES }))
+            .toEqual({ invoice_no: "INV-9", invoice_date: "2026-09-15", ...FIGURES });
     });
 
-    it("takes neither: both are optional", () => {
-        expect(schema.parse({ invoice_no: "", invoice_date: "" })).toEqual({ invoice_no: "", invoice_date: "" });
+    it("takes neither number nor date: both are optional", () => {
+        expect(schema.parse({ invoice_no: "", invoice_date: "", ...FIGURES })).toEqual({ invoice_no: "", invoice_date: "", ...FIGURES });
     });
 
     it("refuses a date after today, or one that is not a date", () => {
-        expect(errorsOf({ invoice_no: "", invoice_date: "2026-09-16" }).invoice_date).toEqual(["The invoice date cannot be after today."]);
-        expect(errorsOf({ invoice_no: "", invoice_date: "15/09/2026" }).invoice_date).toEqual(["Give the date as a calendar date."]);
+        expect(errorsOf({ invoice_date: "2026-09-16" }).invoice_date).toEqual(["The invoice date cannot be after today."]);
+        expect(errorsOf({ invoice_date: "15/09/2026" }).invoice_date).toEqual(["Give the date as a calendar date."]);
+    });
+
+    it("needs the total, the base and the GST", () => {
+        expect(errorsOf({ invoice_amount: "" }).invoice_amount).toEqual(["Enter the bill's total."]);
+        expect(errorsOf({ invoice_amount: "0" }).invoice_amount).toEqual(["Enter the bill's total."]);
+        expect(errorsOf({ invoice_base_amount: " " }).invoice_base_amount).toEqual(["Enter the bill's base amount."]);
+        expect(errorsOf({ invoice_gst_amount: "" }).invoice_gst_amount).toEqual(["Enter the bill's GST (0 when the bill has none)."]);
+        expect(errorsOf({ invoice_base_amount: "0", invoice_gst_amount: "0" }).invoice_base_amount)
+            .toEqual(["Enter the bill's base amount; base and GST cannot both be 0."]);
+    });
+
+    it("takes a GST of 0 beside a base, and no supplier GSTIN", () => {
+        expect(errorsOf({ invoice_base_amount: "1,180", invoice_gst_amount: "0", supplier_gstin: "" })).toEqual({});
     });
 });
 

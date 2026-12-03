@@ -10,6 +10,8 @@ skips it (`tasks/vendor_credit_update.py`), and bank-line vendor suggestions lea
 `VENDOR_TYPES` by `test_vendor_types`.
 """
 
+from nirmaan_stack.services.vendor_gstin import normalize_gstin
+
 EXPENSE_VENDOR = "Expense Vendor"
 VENDOR_TYPES = ("Material", "Service", "Material & Service", EXPENSE_VENDOR)
 
@@ -24,5 +26,5 @@ def id_prefix(vendor_type: str | None) -> str:
 
 def pan_from_gstin(gstin: str | None) -> str | None:
 	"""The PAN inside a GSTIN: its characters 3 to 12. None when the GSTIN is not 15 characters."""
-	clean = "".join((gstin or "").split()).upper()
+	clean = normalize_gstin(gstin)
 	return clean[2:12] if len(clean) == 15 else None

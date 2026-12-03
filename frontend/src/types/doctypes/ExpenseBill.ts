@@ -56,4 +56,20 @@ export interface ExpenseBillDocType {
 	rejected_by?: string | null
 	/** Rejected On : Datetime */
 	rejected_on?: string | null
+	/** Supplier Name : Data */
+	supplier_name?: string | null
+	/** Supplier GSTIN : Data */
+	supplier_gstin?: string | null
+	/** Invoice Base Amount : Currency */
+	invoice_base_amount?: number
+	/** Invoice GST Amount : Currency */
+	invoice_gst_amount?: number
+	/** Read Supplier Name : Data */
+	read_supplier_name?: string | null
+	/** Read Supplier GSTIN : Data */
+	read_supplier_gstin?: string | null
+	/** Read Base Amount : Currency */
+	read_base_amount?: number
+	/** Read GST Amount : Currency */
+	read_gst_amount?: number
 }
