@@ -39,7 +39,7 @@ from nirmaan_stack.services.outflow_import.cashbook_refunds import (
     SKIP_PAIRED_SPEND,
 )
 from nirmaan_stack.services.outflow_import.skip_kinds import SKIP_KIND_CASHBOOK_REFUND_PAIR
-from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
+from nirmaan_stack.services.vendor_types import an_ordinary_vendor
 
 ROW_DOCTYPE = "Outflow Import Row"
 COLLECT_FULL = "OBO9000000000003CPFULL"
@@ -208,9 +208,7 @@ class TestAnOpenMoneyInLineHasTheUnpairedCardCreditChoices(CashbookRefundsCase):
 
     def test_it_may_be_recorded_as_a_vendor_refund_against_a_misc_expense(self):
         line = self._line(WALLET_CREDIT)
-        vendor = frappe.db.get_value(
-            "Vendors", {**ORDINARY_VENDOR, "vendor_name": ["is", "set"]}, "name", order_by="name asc"
-        )
+        vendor = an_ordinary_vendor(named=True, order_by="name ASC").name
         summary = create_vendor_refund(
             row=line.name,
             vendor=vendor,

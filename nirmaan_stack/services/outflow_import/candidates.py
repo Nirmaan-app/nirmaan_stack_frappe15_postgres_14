@@ -100,7 +100,7 @@ from nirmaan_stack.services.outflow_import.project_match import ProjectIndex, bu
 from nirmaan_stack.services.outflow_import.status import ROW_SKIPPED
 from nirmaan_stack.services.payees.vendor_account import vendor_accounts
 from nirmaan_stack.services.vendor_refunds import RECEIVED as VENDOR_REFUND_RECEIVED
-from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
+from nirmaan_stack.services.vendor_types import NOT_EXPENSE_VENDOR_SQL
 
 __all__ = [
     "load_vendor_index",
@@ -184,8 +184,7 @@ def load_vendor_index() -> VendorIndex:
     line. A promoted one (its type changed) is indexed again from the next batch.
     """
     rows = frappe.db.sql(
-        'SELECT name, vendor_name FROM "tabVendors" WHERE vendor_type IS DISTINCT FROM %s',
-        (EXPENSE_VENDOR,),
+        f'SELECT name, vendor_name FROM "tabVendors" WHERE {NOT_EXPENSE_VENDOR_SQL}',
         as_dict=True,
     )
     accounts = vendor_accounts()

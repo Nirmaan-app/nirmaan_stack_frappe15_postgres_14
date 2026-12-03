@@ -17,6 +17,7 @@ from unittest import mock
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.services.vendor_types import an_ordinary_vendor
 from nirmaan_stack.tasks.vendor_credit_update import update_all_vendor_credits
 
 # Made-up GSTIN with a correct check digit.
@@ -55,6 +56,14 @@ class TestCreditJobSkipsExpenseVendors(FrappeTestCase):
             (credit.credit_limit, credit.credit_used, credit.available_credit, credit.vendor_status),
             (0, 0, 0, "Active"),
         )
+
+    def test_a_vendor_with_no_type_is_an_ordinary_vendor(self):
+        """One definition of "not an Expense Vendor" (`vendor_types.NOT_EXPENSE_VENDOR_SQL`): a blank type is
+        ordinary, for a fixture's pick as for the credit job and bank-line suggestions."""
+        blank = self._vendor(vendor_type=None)
+        self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)  # modified last: never the pick
+
+        self.assertEqual(an_ordinary_vendor().name, blank)
 
     def test_the_job_leaves_an_expense_vendor_alone_and_recalculates_an_ordinary_one(self):
         expense = self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)

@@ -15,9 +15,10 @@ from nirmaan_stack.services.vendor_gstin import normalize_gstin
 EXPENSE_VENDOR = "Expense Vendor"
 VENDOR_TYPES = ("Material", "Service", "Material & Service", EXPENSE_VENDOR)
 
-#: A `Vendors` filter for an ordinary Vendor (any type but Expense Vendor): what a fixture picks when it needs a
-#: Vendor that orders, credit and bank-line suggestions read.
-ORDINARY_VENDOR = {"vendor_type": ["!=", EXPENSE_VENDOR]}
+#: THE ONE DEFINITION OF AN ORDINARY VENDOR (not an Expense Vendor), as SQL on `"tabVendors"`: a Vendor with a blank
+#: type is ordinary (`IS DISTINCT FROM`, where `!=` would drop it). The credit job, bank-line suggestions and a
+#: fixture's pick (`an_ordinary_vendor`) all read it.
+NOT_EXPENSE_VENDOR_SQL = f"vendor_type IS DISTINCT FROM '{EXPENSE_VENDOR}'"
 
 # The ID prefix of a type whose name is not its prefix: `VEN-Expense-0001`, not `VEN-Expense Vendor-0001`.
 _ID_PREFIX = {EXPENSE_VENDOR: "Expense"}
@@ -32,3 +33,18 @@ def pan_from_gstin(gstin: str | None) -> str | None:
     """The PAN inside a GSTIN: its characters 3 to 12. None when the GSTIN is not 15 characters."""
     clean = normalize_gstin(gstin)
     return clean[2:12] if len(clean) == 15 else None
+
+
+def an_ordinary_vendor(*, named: bool = False, order_by: str = "modified DESC"):
+    """For a test fixture: the first ordinary Vendor (`NOT_EXPENSE_VENDOR_SQL`) by `order_by`, with a vendor name when
+    `named`, as `{name, vendor_name}`; None when there is none. Reads the database (`frappe` is imported here, so the
+    module stays pure when loaded)."""
+    import frappe
+
+    named_sql = "AND COALESCE(vendor_name, '') <> ''" if named else ""
+    rows = frappe.db.sql(
+        f"""SELECT name, vendor_name FROM "tabVendors" WHERE {NOT_EXPENSE_VENDOR_SQL} {named_sql}
+            ORDER BY {order_by} LIMIT 1""",
+        as_dict=True,
+    )
+    return rows[0] if rows else None

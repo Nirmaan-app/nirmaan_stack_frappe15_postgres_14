@@ -51,7 +51,7 @@ import frappe
 
 from nirmaan_stack.api.delete_custom_po_and_pr import delete_custom_po
 from nirmaan_stack.integrations.controllers.procurement_orders import _po_delete_blockers
-from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
+from nirmaan_stack.services.vendor_types import an_ordinary_vendor
 
 PO_DOCTYPE = "Procurement Orders"
 TERM_DOCTYPE = "PO Payment Terms"
@@ -66,7 +66,7 @@ class PODeletionGuardTests(unittest.TestCase):
         super().setUp()
         self.pos, self.adjustments, self.payments, self.attachments = [], [], [], []
         self.project = frappe.db.get_value("Projects", {}, "name")
-        self.vendor = frappe.db.get_value("Vendors", ORDINARY_VENDOR, "name")
+        self.vendor = an_ordinary_vendor().name
 
     def tearDown(self):
         for name in self.attachments:

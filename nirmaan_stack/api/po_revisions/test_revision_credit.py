@@ -33,7 +33,7 @@ from nirmaan_stack.api.po_adjustments._payment_utils import (
     _recalculate_amount_paid,
 )
 from nirmaan_stack.api.po_revisions.revision_logic import on_approval_revision
-from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
+from nirmaan_stack.services.vendor_types import an_ordinary_vendor
 
 RATE, TAX = 100.0, 18.0
 
@@ -47,7 +47,7 @@ class RevisionIncreaseSpendsCreditTests(FrappeTestCase):
         super().setUp()
         frappe.set_user("Administrator")
         self.project = frappe.db.get_value("Projects", {}, "name")
-        self.vendor = frappe.db.get_value("Vendors", ORDINARY_VENDOR, "name")
+        self.vendor = an_ordinary_vendor().name
         if not (self.project and self.vendor):
             self.skipTest("needs at least one Projects and one Vendors row")
 

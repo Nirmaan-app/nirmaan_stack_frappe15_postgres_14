@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import flt, now_datetime
 from nirmaan_stack.api.vendor_credit import _compute_credit_used
-from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
+from nirmaan_stack.services.vendor_types import NOT_EXPENSE_VENDOR_SQL
 
 
 def update_all_vendor_credits():
@@ -14,12 +14,10 @@ def update_all_vendor_credits():
     Skips Expense Vendors (spec #1812): they are never ordered from, so they get no credit figures,
     hold status or nightly ledger row. A promoted one is recalculated from the next run.
     """
-    vendors = frappe.get_all("Vendors", fields=["name", "vendor_type"])
+    vendors = frappe.db.sql_list(f'SELECT name FROM "tabVendors" WHERE {NOT_EXPENSE_VENDOR_SQL}')
 
-    for v in vendors:
-        if v.vendor_type == EXPENSE_VENDOR:
-            continue
-        vendor_doc = frappe.get_doc("Vendors", v.name)
+    for name in vendors:
+        vendor_doc = frappe.get_doc("Vendors", name)
         old_credit_used = flt(vendor_doc.credit_used)
 
         credit_used = _compute_credit_used(vendor_doc)
