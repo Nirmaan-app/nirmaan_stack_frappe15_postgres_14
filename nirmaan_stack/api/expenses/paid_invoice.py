@@ -8,8 +8,9 @@ URLs: /api/method/nirmaan_stack.api.expenses.paid_invoice.<set_paid_expense_invo
 WHO: `role_profiles.PAID_INVOICE_PROFILES` (Admin, Accountant, Accountant Lead, HR Executive, HR Lead). Only
 Admin and the Accountant Lead may edit a Paid expense by hand (`expense_decision.edit_access`); this changes
 the invoice file, number and date and nothing else, so it is open to more people. The rules are
-`expense_decision.save_paid_invoice`. A new bill on a wallet spend or card spend is an Expense bill, approved at once
-when an Admin or Accountant Lead puts it there (#1643).
+`expense_decision.save_paid_invoice`. A new bill on any Expense that takes an Expense bill (a wallet spend, a card
+spend or an ordinary expense, #1818) is an Expense bill, approved at once when an Admin or Accountant Lead puts it
+there (#1643).
 """
 
 import frappe
@@ -30,9 +31,9 @@ def _require_uploader() -> str:
 @frappe.whitelist()
 def get_paid_invoice_form(doctype: str, expense: str) -> dict:
     """What the Upload / Edit Inv dialog of Paid expense `expense` asks for: `approves_bill_at_once` is True when a new
-    bill the caller puts there is approved at once in their name (an Admin or Accountant Lead on a wallet spend or
-    card spend, #1643), so the dialog also asks for the bill's total, base and GST (required) and supplier name and
-    GSTIN (optional).
+    bill the caller puts there is approved at once in their name (an Admin or Accountant Lead, on a wallet spend, a
+    card spend or an ordinary expense: `expense_decision.approves_paid_bill_at_once`, #1643, #1818), so the dialog
+    also asks for the bill's total, base and GST (required) and supplier name and GSTIN (optional).
 
     Example: `{"doctype": "Non Project Expenses", "expense": "NPE-0042"}` -> `{"approves_bill_at_once": true}`.
     """

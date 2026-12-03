@@ -29,6 +29,8 @@ We decided:
    a Vendor linked from an earlier read is replaced, and a bill they left with no GSTIN has no Vendor; no later
    reading links it by the GSTIN it read. Whenever a Vendor comes to hold a GSTIN (created, or its GSTIN edited), the
    bills waiting with it and no Vendor link to it, from the Vendors `on_update` hook, so every write path does it.
+   A promotion (#1821) keeps the Expense Vendor's GSTIN, so it links nothing new: the bills with that GSTIN were
+   linked when the Expense Vendor was created.
 6. **The app never deletes a Vendor.** An Expense Vendor no bill links any more (after a re-match) is listed for a
    person to remove.
 
