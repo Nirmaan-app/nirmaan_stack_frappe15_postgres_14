@@ -711,25 +711,17 @@ case "$CMD" in
     # The tickets are the list after "build ticket(s)" in the title ("build tickets #A, #B & #C"), each read in its
     # order (#1835). Other issues the title names (a spec before or after the list) are not read, and start says so.
     # A title with no such phrase reads its one issue ("fix #1655"); one naming more is refused, since start cannot
-    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"), and so is a range ("#A to #B",
-    # "#A-B", "#A..B"). A range's end needs no '#' and may keep only its last digits ("#1813-25" is #1813 to #1825);
-    # an end with no '#' that does not come after the start ("#1834 - 300 ms") is the title's text, not a range.
+    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"). The list is an allowed form: #N
+    # joined by ',', '&' or 'and'. A digit after it, before the next word or a ':', is refused as a range, however
+    # it is joined ("#A to #B", "#A-B", "#A..B", "#A -- B"), so no spelling reads as one ticket. A ':' ends the list.
     TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n' TICKETS=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
       TITLE="$(head -n 1 "$BRIEF")" LIST='#[0-9]{3,}(( *[,&])? *(and +)?#[0-9]{3,})*'
       ALL="$(printf '%s\n' "$TITLE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
-      TO='(to|through|thru|-|–|—|\.{2,}|…)'
-      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST( *$TO *#?[0-9]+)?" | head -n 1 || true)"
+      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST" | head -n 1 || true)"
       if [ -n "$PHRASE" ]; then
-        RANGE="$(printf '%s\n' "$PHRASE" | grep -Eio "#[0-9]+ *$TO *#?[0-9]+\$" || true)"
-        if [ -n "$RANGE" ]; then
-          R_FROM="$(printf '%s\n' "$RANGE" | grep -Eo '[0-9]+' | head -n 1)" R_TO="$(printf '%s\n' "$RANGE" | grep -Eo '[0-9]+' | tail -n 1)"
-          case "$RANGE" in
-            *'#'*'#'*) ;;   # "#A to #B"
-            *) [ "${#R_TO}" -ge "${#R_FROM}" ] || R_TO="${R_FROM:0:$((${#R_FROM} - ${#R_TO}))}$R_TO"
-               [ "$((10#$R_TO))" -gt "$((10#$R_FROM))" ] || RANGE="" ;;
-          esac
-        fi
+        REST="${TITLE#*"$PHRASE"}" RANGE=""
+        printf '%s\n' "$REST" | grep -Eiq '^[^[:alpha:]:]*((to|through|thru|until)[^[:alpha:]:]*)?[0-9]' && RANGE=1
         [ -z "$RANGE" ] \
           || die "the brief's title names a range of tickets ('$PHRASE'): name each one, '# Task: build tickets #A, #B, #C' (if it is no range, end the list with ':', as in 'build ticket #A: …')"
         TICKETS="$(printf '%s\n' "$PHRASE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"

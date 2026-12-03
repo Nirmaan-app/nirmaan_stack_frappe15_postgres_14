@@ -155,10 +155,15 @@ ambiguous t11d 'build tickets #1813-25' "a 'build tickets #A-B' range with a sho
 ambiguous t11e 'build tickets #1813 to 25' "a 'build tickets #A to B' range with a shortened end" "names a range of tickets"
 ambiguous t11f 'build tickets #1813..1825' "a 'build tickets #A..B' range" "names a range of tickets"
 ambiguous t11g 'build tickets #1801, #1813-25 & more' "a list ending in a shortened range" "names a range of tickets"
-# A number after a dash that does not come after the ticket is the title's text, not a range end.
-printf '# Task: build ticket #1834 - 300 ms budget for the walk\n' > "$T/t12.md"; : > "$GH_LOG"
+# Any digit after the list, before a word or ':', reads as a range, whatever joins it ('--', '~'): the list is an
+# allowed form, so a spelling no one listed is refused rather than read as one ticket.
+ambiguous t11h 'build tickets #1813 -- 1825' "a 'build tickets #A -- B' range" "names a range of tickets"
+ambiguous t11i 'build tickets #1813 ~ 1825' "a 'build tickets #A ~ B' range" "names a range of tickets"
+ambiguous t11j 'build ticket #1834 - 300 ms budget' "a number right after the list" "names a range of tickets"
+# A ':' ends the list, so a number after it is the title's text.
+printf '# Task: build ticket #1834: 300 ms budget for the walk\n' > "$T/t12.md"; : > "$GH_LOG"
 start t12 --box air --brief "$T/t12.md" --no-agent
-! echo "$OUT" | grep -q 'names a range' || fail "'#1834 - 300 ms' is no range"; pass "'#1834 - 300 ms' is no range"
+! echo "$OUT" | grep -q 'names a range' || fail "'#1834: 300 ms' is no range"; pass "'#1834: 300 ms' is no range"
 [ "$(grep -c 'issue view' "$GH_LOG")" = 1 ] && grep -q 'issue view 1834 ' "$GH_LOG" \
   || fail "it reads #1834 alone ($(cat "$GH_LOG"))"; pass "it reads #1834 alone"
 [ -s "$SSH_LOG" ] || fail "and goes on to the box"; pass "and goes on to the box"
