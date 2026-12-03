@@ -150,5 +150,17 @@ ambiguous t11 'build tickets #1813 to #1825' "a 'build tickets' range" "names a 
 # The short form, with no '#' on the range's end, is a range too (it read #1813 alone and exited 0).
 ambiguous t11b 'build tickets #1813-1825' "a 'build tickets #A-B' range" "names a range of tickets"
 ambiguous t11c 'build tickets #1813 to 1825' "a 'build tickets #A to B' range" "names a range of tickets"
+# An end cut to its last digits, and a '..' range, are ranges too (each read #1813 alone and went on to the box).
+ambiguous t11d 'build tickets #1813-25' "a 'build tickets #A-B' range with a shortened end" "names a range of tickets"
+ambiguous t11e 'build tickets #1813 to 25' "a 'build tickets #A to B' range with a shortened end" "names a range of tickets"
+ambiguous t11f 'build tickets #1813..1825' "a 'build tickets #A..B' range" "names a range of tickets"
+ambiguous t11g 'build tickets #1801, #1813-25 & more' "a list ending in a shortened range" "names a range of tickets"
+# A number after a dash that does not come after the ticket is the title's text, not a range end.
+printf '# Task: build ticket #1834 - 300 ms budget for the walk\n' > "$T/t12.md"; : > "$GH_LOG"
+start t12 --box air --brief "$T/t12.md" --no-agent
+! echo "$OUT" | grep -q 'names a range' || fail "'#1834 - 300 ms' is no range"; pass "'#1834 - 300 ms' is no range"
+[ "$(grep -c 'issue view' "$GH_LOG")" = 1 ] && grep -q 'issue view 1834 ' "$GH_LOG" \
+  || fail "it reads #1834 alone ($(cat "$GH_LOG"))"; pass "it reads #1834 alone"
+[ -s "$SSH_LOG" ] || fail "and goes on to the box"; pass "and goes on to the box"
 
 echo "PASS  $N checks"
