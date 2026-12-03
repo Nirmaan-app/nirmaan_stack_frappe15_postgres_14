@@ -13,12 +13,15 @@ made, found by its own made-up name and GSTIN. The two Vendors' naming-series st
 
 import threading
 import traceback
+import unittest
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import GSTIN_UNIQUE_INDEX
+from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import GSTIN_UNIQUE_INDEX, is_gstin_taken
 from nirmaan_stack.patches.v3_0 import vendors_one_per_gstin
+from nirmaan_stack.services.outflow_import.test_concurrency import _unique_violation_by
+from nirmaan_stack.services.vendor_by_gstin import _is_concurrent_refusal
 
 # Made-up GSTINs with a correct check digit; no real business holds them.
 GSTIN_A = "33QWZPT4826M1Z2"
@@ -166,3 +169,31 @@ class TestTwoSavesOfOneGstinAtOnce(FrappeTestCase):
 		frappe.db.commit()  # a fresh snapshot, after both connections finished
 		self.assertEqual(_vendors_holding(RACE_VENDOR, GSTIN_A), [early_out["result"]])
 		self.assertIn("already registered to another vendor", late_out.get("error", ""))
+
+
+class TestARefusalIsKnownByItsConstraintName(unittest.TestCase):
+	"""A unique refusal is recognised by the refusing constraint's name, never by searching the error's text
+	(`outflow_import.concurrency.is_unique_refusal_by_index`, #1812 review)."""
+
+	def _raised_from(self, cause):
+		"""`cause` re-raised as Frappe's insert does: a ValidationError chained from it."""
+		try:
+			try:
+				raise cause
+			except Exception:
+				raise frappe.UniqueValidationError("Vendors", "VEN-Expense-0001", cause)
+		except frappe.UniqueValidationError as wrapped:
+			return wrapped
+
+	def test_the_gstin_index_refusal_is_a_taken_gstin(self):
+		self.assertTrue(is_gstin_taken(self._raised_from(_unique_violation_by(GSTIN_UNIQUE_INDEX))))
+
+	def test_an_error_that_only_names_the_gstin_index_is_not_a_taken_gstin(self):
+		self.assertFalse(is_gstin_taken(frappe.ValidationError(f"index {GSTIN_UNIQUE_INDEX} is being rebuilt")))
+		self.assertFalse(is_gstin_taken(self._raised_from(_unique_violation_by("tabVendors_pkey"))))
+
+	def test_the_series_key_refusal_is_a_refusal_a_fresh_try_gets_past(self):
+		self.assertTrue(_is_concurrent_refusal(self._raised_from(_unique_violation_by("tabSeries_pkey"))))
+
+	def test_an_error_that_only_names_the_series_key_is_not(self):
+		self.assertFalse(_is_concurrent_refusal(frappe.ValidationError("tabSeries_pkey could not be read")))

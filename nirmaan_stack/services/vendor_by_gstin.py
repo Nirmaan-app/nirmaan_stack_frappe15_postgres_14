@@ -35,6 +35,7 @@ from psycopg2.errors import TransactionRollbackError
 
 from nirmaan_stack.services.data_field import fit_data_field
 from nirmaan_stack.services.expense_bills.expense_vendor import take_bill_vendor
+from nirmaan_stack.services.outflow_import.concurrency import is_unique_refusal_by_index
 from nirmaan_stack.services.vendor_gstin import has_check_digit, normalize_gstin
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
@@ -43,7 +44,9 @@ from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 _ATTEMPTS = 5
 
 #: The own connection never waits forever on a lock the caller's transaction holds (a self-deadlock PostgreSQL
-#: cannot see, as the two connections are one process).
+#: cannot see, as the two connections are one process). A backstop only: no caller holds what the create takes (its
+#: callers lock an Expense, a bill or a Porter Invoice, never a Vendor row or the `VEN-Expense-` series row, and the
+#: new Vendor's auto-link skips locked bills), so a timeout here is a fault to see in the log, not a wait to retry.
 _LOCK_TIMEOUT = "20s"
 
 
@@ -128,7 +131,9 @@ _SERIES_KEY = "tabSeries_pkey"
 def _is_concurrent_refusal(exc: BaseException) -> bool:
     """A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock, or a
     lost race to start the series."""
-    return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or _SERIES_KEY in str(exc)
+    return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or is_unique_refusal_by_index(
+        exc, _SERIES_KEY
+    )
 
 
 @contextmanager

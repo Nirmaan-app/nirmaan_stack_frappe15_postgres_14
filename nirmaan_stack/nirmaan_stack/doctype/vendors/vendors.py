@@ -9,6 +9,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import getseries
 
+from nirmaan_stack.services.outflow_import.concurrency import is_unique_refusal_by_index
 from nirmaan_stack.services.vendor_gstin import normalize_gstin
 from nirmaan_stack.services.vendor_msme import UDYAM_EXAMPLE, is_valid_udyam, normalize_udyam
 from nirmaan_stack.services.vendor_tds import rate_to_store
@@ -38,9 +39,10 @@ NORMALIZED_GSTIN_SQL = normalized_gstin_sql("vendor_gst")
 def is_gstin_taken(exc) -> bool:
 	"""True when `exc` is a Vendor save refused because another Vendor holds the GSTIN: the
 	`VendorGSTExistError` the save raises (its own check, or the unique index after a lost race), or the
-	bare unique violation of `GSTIN_UNIQUE_INDEX` from a raw insert. After the index refused it the
+	bare unique violation of `GSTIN_UNIQUE_INDEX` from a raw insert, known by the constraint's name
+	(`outflow_import.concurrency.is_unique_refusal_by_index`), never by the error's text. After the index refused it the
 	transaction is aborted: roll back (or to a savepoint) before reading the Vendor that holds it."""
-	return isinstance(exc, VendorGSTExistError) or GSTIN_UNIQUE_INDEX in str(exc)
+	return isinstance(exc, VendorGSTExistError) or is_unique_refusal_by_index(exc, GSTIN_UNIQUE_INDEX)
 
 
 @contextmanager
