@@ -45,7 +45,7 @@ echo "{\"plugins\": {\"tools@market\": [{\"installPath\": \"$T/cache/tools/1.0\"
 export DEVBOX_CLAUDE_HOME="$CH"
 
 L="$T/laptop"; mkdir -p "$L/scripts/devenv"
-cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$L/scripts/devenv/"
+cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$HERE/dod.py" "$L/scripts/devenv/"
 git -C "$L" init -q -b master
 git -C "$L" add -A
 git -C "$L" -c user.name=test -c user.email=test@example.com commit -q --no-verify -m base
@@ -88,6 +88,30 @@ start t2 --box air --brief "$T/good.md" --no-agent
 ! echo "$OUT" | grep -q 'only a person can start' || fail "a brief naming an agent skill passes the check"
 pass "a brief naming an agent skill passes the check"
 [ -s "$SSH_LOG" ] || fail "and goes on to the box"; pass "and goes on to the box"
+
+# #1834: a blocker brief names its threat, accident or attacker, or start refuses it before anything changes.
+unthreatened() {
+  start "$1" --box air --brief "$2" --no-agent
+  [ "$RC" = 1 ] || fail "$3 exits 1 (exit $RC)"; pass "$3 exits 1"
+  echo "$OUT" | grep -q "Threat: accident" || fail "$3: it says what to write"; pass "$3: it says what to write"
+  [ ! -s "$SSH_LOG" ] || fail "$3: it never reaches the box ($(cat "$SSH_LOG"))"; pass "$3: it never reaches the box"
+  ! git -C "$L" rev-parse -q --verify "refs/heads/box/$1" >/dev/null || fail "$3: it makes no branch"
+  pass "$3: it makes no branch"
+}
+printf '# Task: build ticket #1234\n\n## Blocker\nBlocker: yes\n' > "$T/no_threat.md"
+unthreatened t5 "$T/no_threat.md" "a blocker brief with no Threat: line"
+printf '# Task: build ticket #1234\n\n## Blocker\nBlocker: yes\nThreat: mistakes\n' > "$T/odd_threat.md"
+unthreatened t6 "$T/odd_threat.md" "a blocker brief with an unknown threat"
+for threat in accident attacker; do
+  printf '# Task: build ticket #1234\n\n## Blocker\nBlocker: yes\nThreat: %s\n' "$threat" > "$T/$threat.md"
+  start "t7-$threat" --box air --brief "$T/$threat.md" --no-agent
+  ! echo "$OUT" | grep -q "Threat: accident" || fail "Blocker: yes with Threat: $threat passes the check"
+  [ -s "$SSH_LOG" ] || fail "Blocker: yes with Threat: $threat goes on to the box"
+  pass "Blocker: yes with Threat: $threat passes the check and goes on to the box"
+done
+printf '# Task: build ticket #1234\n\n## Blocker\nBlocker: no\n' > "$T/not_blocker.md"
+start t8 --box air --brief "$T/not_blocker.md" --no-agent
+[ -s "$SSH_LOG" ] || fail "Blocker: no needs no threat"; pass "Blocker: no needs no threat"
 
 : > "$GH_LOG"
 start t3b --box air --brief "$T/experiment.md" --no-agent

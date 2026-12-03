@@ -185,7 +185,7 @@ git config -f "$R" devbox.default r7
 
 L="$T/laptop"; mkdir -p "$L/scripts/devenv"
 cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" \
-  "$HERE/box_launch.py" "$L/scripts/devenv/"
+  "$HERE/box_launch.py" "$HERE/dod.py" "$L/scripts/devenv/"
 cat > "$L/scripts/devenv/devenv.sh" <<'EOF'
 #!/bin/bash
 set -e

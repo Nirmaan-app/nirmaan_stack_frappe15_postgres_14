@@ -696,6 +696,9 @@ case "$CMD" in
       || die "the brief's first line names no issue: write '# Task: … #<issue> …' (file the issue first), or '# Task: experiment: …'"
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/brief_skills.py" "$BRIEF" "${DEVBOX_CLAUDE_HOME:-$HOME/.claude}" >&2 \
       || die "the brief names a skill only a person can start (above): the box agent's Skill tool refuses it. Name the steps it should take instead"
+    # Only a threat from an attacker runs the bypass hunt (#1834: #1806's hunt chased an accident's guard pass after
+    # pass), so a blocker brief says which threat it guards against. dod.py reads the same lines when the task ends.
+    [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/dod.py" brief "$BRIEF" || die "the brief's Blocker section (above): fix it first"
     # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
     # brief alone, and review found what only the ticket said). Read it here, before anything changes.
     TICKET_NO="" TICKET_MD=""

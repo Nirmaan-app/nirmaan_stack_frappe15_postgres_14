@@ -4,6 +4,8 @@
     dod.py start [--base <ref>]      in a task's worktree: turn the check on (base = HEAD unless given) and write the
                                      report template; prints the report's path
     dod.py check                     list what the task still lacks; exit 1 if anything is missing
+    dod.py brief <file>              exit 1, saying why, when a brief says Blocker: yes without a known Threat
+                                     (task.sh start runs it before anything changes)
     dod.py base                      print the task's base commit (for devenv.sh test --affected)
     dod.py stop                      turn the check off for this worktree (the owner ends or abandons the task)
     dod.py hook                      the Stop hook (.claude/settings.json): reads the hook input on stdin
@@ -43,10 +45,10 @@ REQUIRED_SKILLS = {
                    "in-scope findings",
 }
 # Lines of the report's Review that a DONE report must show as finished: label, its shape, whether only a blocker owes
-# it (the brief says `Blocker: yes`), and what to do before writing it. "finished" is a positive word because word
-# lists of "pending" and the like both missed and blocked honest text (#1699's fix round said DONE with its review
-# "pending ... is running"). The bypass hunt: in #1702, #1705 and #1698 the briefs listed the bad cases, the builder
-# refused exactly those, and each laptop review found one more hole, over three rounds each.
+# it (the brief says `Blocker: yes`, and not `Threat: accident`), and what to do before writing it. "finished" is a
+# positive word because word lists of "pending" and the like both missed and blocked honest text (#1699's fix round
+# said DONE with its review "pending ... is running"). The bypass hunt: in #1702, #1705 and #1698 the briefs listed the
+# bad cases, the builder refused exactly those, and each laptop review found one more hole, over three rounds each.
 # Each line: label, its shape, whether only a blocker brief owes it, how to finish it, and the pattern its value must
 # start with. Own code-review needs only the positive word "finished" (so "pending" and "running" fail); Bypass hunt
 # needs `finished, ` and then its passes, so a bare "finished" or "finished." names no pass and fails.
@@ -54,7 +56,8 @@ FINISHED_LINES = (
     ("Own code-review", "finished, <result>, against <base commit>", False,
      "once your code-review has finished, write it", r"[\s*_`]*finished\b"),
     ("Bypass hunt", "finished, <each pass and what it found>", True,
-     "the brief says Blocker: yes, so run its bypass hunt until a fresh hunter's pass finds nothing, then write it",
+     "the brief says Blocker: yes with Threat: attacker, so run its bypass hunt (at most 3 passes) until a fresh "
+     "hunter's pass finds nothing, then write it",
      r"[\s*_`]*finished[*_`]*,.*\bpass(?:es)?\b"),
 )
 
@@ -163,15 +166,38 @@ def skills_loaded(wt: Path, since: str) -> set[str]:
     return {name.rsplit(":", 1)[-1] for name in found}
 
 
-def brief_is_blocker(path: Path) -> bool:
-    """Whether the task's brief says it builds a blocker. Every answer other than `no` counts as yes; a brief with no
-    `Blocker:` line (older than the field) or no brief at all counts as no."""
+THREATS = ("accident", "attacker")
+
+
+def brief_fields(path: Path) -> tuple[bool, str | None]:
+    """What the task's brief says about its blocker: whether it builds one, and its `Threat:` (the value's first word,
+    lower case; None with no line). Every `Blocker:` answer other than `no` counts as yes; a brief with no `Blocker:`
+    line (older than the field) or no brief at all counts as no."""
     try:
         text = path.read_text(errors="replace")
     except OSError:
-        return False
+        return False, None
     answers = re.findall(r"^[ \t>*_`-]*Blocker:[ \t*_`]*(.*)$", text, re.M)
-    return any(not re.match(r"no\b", a.strip(), re.I) for a in answers)
+    threat = re.search(r"^[ \t>*_`-]*Threat:[ \t*_`]*(.*)$", text, re.M)
+    word = re.match(r"\w*", threat.group(1).strip()).group(0).lower() if threat else None
+    return any(not re.match(r"no\b", a.strip(), re.I) for a in answers), word
+
+
+def brief_owes_hunt(path: Path) -> bool:
+    """A blocker owes a bypass hunt unless its brief says `Threat: accident` (#1834: a guard against a mistake needs
+    no one hunting it like an attacker). A blocker brief with no known threat, written before the line, keeps it."""
+    blocker, threat = brief_fields(path)
+    return blocker and threat != "accident"
+
+
+def brief_problem(path: Path) -> str | None:
+    """Why task.sh start must refuse the brief, or None: a blocker brief must name its threat."""
+    blocker, threat = brief_fields(path)
+    if not blocker or threat in THREATS:
+        return None
+    said = "has no 'Threat:' line" if threat is None else f"says 'Threat: {threat}'"
+    return (f"the brief says Blocker: yes but {said}: write 'Threat: accident' (the check stops a mistake) or "
+            f"'Threat: attacker' (it must hold against someone trying to get past it; only this runs the bypass hunt)")
 
 
 def report_problems(path: Path, head_short: str, blocker: bool = False) -> tuple[list[str], str | None]:
@@ -229,7 +255,7 @@ def check(wt: Path) -> list[str] | None:
 
     # task.sh start puts the brief beside the report (~/claude-artifacts/dod/box-<name>/).
     report_path = Path(task["report"])
-    report, status = report_problems(report_path, head[:9], brief_is_blocker(report_path.with_name("BRIEF.md")))
+    report, status = report_problems(report_path, head[:9], brief_owes_hunt(report_path.with_name("BRIEF.md")))
     missing += report
     if status == "BLOCKED":
         return missing  # the report explains why; no proofs are owed for work that could not be done
@@ -294,7 +320,7 @@ TODO: the data the env ran on (devenv.sh up prints its backup date)
 
 ## Review
 Own code-review: TODO: once it has finished, "finished, " then its result (fixed findings, what was left and why), against the task's base commit
-Bypass hunt: TODO: "not a blocker" when the brief says Blocker: no; else, once a pass found nothing, "finished, " then each pass and what it found
+Bypass hunt: TODO: "not a blocker" when the brief says Blocker: no, "not owed, Threat: accident" when it says so; else, once a pass found nothing (at most 3 passes), "finished, " then each pass and what it found
 Separate review: pending
 
 ## Open questions
@@ -371,6 +397,11 @@ def main() -> int:
     cmd, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 1 else ("", [])
     if cmd == "start":
         return cmd_start(args)
+    if cmd == "brief" and len(args) == 1:
+        why = brief_problem(Path(args[0]))
+        if why:
+            print(why, file=sys.stderr)
+        return 1 if why else 0
     if cmd == "check":
         return cmd_check(args)
     if cmd == "hook":
