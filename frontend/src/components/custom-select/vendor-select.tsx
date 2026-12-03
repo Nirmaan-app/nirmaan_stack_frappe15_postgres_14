@@ -1,5 +1,6 @@
 import { FuzzySearchSelect, FuzzyOptionType, TokenSearchConfig } from "@/components/ui/fuzzy-search-select";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
+import { OrderPicker, orderVendorFilters } from "@/utils/orderVendorTypes";
 import { useFrappeGetDocList } from "frappe-react-sdk";
 import { useMemo } from "react";
 import { StylesConfig } from "react-select";
@@ -33,6 +34,8 @@ interface VendorSelectProps {
      *  passing the id as the label renders the chip as `VEN-0042` instead of the vendor. */
     value?: string | null;
     placeholder?: string;
+    /** The order this picker starts: offer only the Vendor types offered for it. Unset offers every Vendor. */
+    offeredFor?: OrderPicker;
 }
 
 // Vendor name is what people search by; the id is a weaker secondary, exactly as
@@ -57,15 +60,18 @@ export default function VendorSelect({
     disabled = false,
     value,
     placeholder = "Select a vendor or 'Others'...",
+    offeredFor,
 }: VendorSelectProps) {
     const { data, isLoading: loading, error } = useFrappeGetDocList<Vendors>("Vendors", {
         fields: ['name', 'vendor_name', 'vendor_city', 'vendor_state'],
+        // Unset, the request is the one every other VendorSelect (the New Expense Request dialog) sends.
+        ...(offeredFor ? { filters: orderVendorFilters(offeredFor) } : {}),
         limit: 0,
         orderBy: { field: 'vendor_name', order: 'asc' },
     },
         // Stable SWR key so every VendorSelect in the app shares ONE cache entry instead of
         // each mount refetching the whole vendor list -- the same dedupe `ProjectSelect` does.
-        "VendorSelect Vendors"
+        offeredFor ? `VendorSelect Vendors for ${offeredFor}` : "VendorSelect Vendors"
     );
 
     const options: SelectOptions[] = useMemo(() => {

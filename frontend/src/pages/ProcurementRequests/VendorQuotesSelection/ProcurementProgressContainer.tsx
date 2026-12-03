@@ -8,6 +8,7 @@ import { ProcurementProgressView } from './ProcurementProgressView';
 import { useUserData } from '@/hooks/useUserData';
 import { ProgressDocument } from './types';
 import { useVendorsList } from './hooks/useVendorsList';
+import { orderVendorTypes } from '@/utils/orderVendorTypes';
 import LoadingFallback from '@/components/layout/loaders/LoadingFallback';
 import { SentBackCategory } from '@/types/NirmaanStack/SentBackCategory';
 import { useCEOHoldGuard } from '@/hooks/useCEOHoldGuard';
@@ -38,7 +39,7 @@ export const ProcurementProgressContainer: React.FC = () => {
         vendorOptionsForSelect,
         isLoading: vendorsLoading,
         error: vendorsError
-    } = useVendorsList();
+    } = useVendorsList({ vendorTypes: orderVendorTypes("Purchase Order") });
 
     // CEO Hold check - must be called unconditionally before any early returns
     const { isCEOHold } = useCEOHoldGuard(initialDoc?.project);
