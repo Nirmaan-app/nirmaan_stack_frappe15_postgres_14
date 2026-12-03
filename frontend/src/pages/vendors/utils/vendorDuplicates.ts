@@ -1,4 +1,5 @@
 import { Vendors } from "@/types/NirmaanStack/Vendors";
+import { isExpenseVendor } from "@/utils/vendorTypes";
 
 /**
  * Duplicate lookups shared by the new-vendor and edit-vendor forms: GST is a HARD
@@ -23,6 +24,19 @@ export const findVendorByGst = (
     const wanted = normalizeGstin(gst);
     if (!wanted) return undefined;
     return (existingVendors ?? []).find((vendor) => normalizeGstin(vendor.vendor_gst) === wanted);
+};
+
+/**
+ * The Expense Vendor holding this GST, which Add Vendor offers to promote into an ordinary Vendor
+ * (#1821, spec #1812): the same record and ID. `undefined` when the GST is free or an ordinary
+ * Vendor holds it (that one is refused).
+ */
+export const promotableVendor = (
+    existingVendors: Vendors[] | undefined,
+    gst?: string | null
+): Vendors | undefined => {
+    const holder = findVendorByGst(existingVendors, gst);
+    return holder && isExpenseVendor(holder.vendor_type) ? holder : undefined;
 };
 
 /**
