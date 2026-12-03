@@ -23,7 +23,7 @@ person approved before it was read (an approver's replace on Payment Done, #1643
 and date, total, base, GST and supplier they gave; the result is recorded beside them.
 
 Every read bill with no Vendor links the Vendor that holds its supplier GSTIN, of any type; when none does and the
-bill read Matched (and nobody decided it), an Expense Vendor is created with its supplier name (`_link_vendor`, the
+bill read Matched (and nobody decided it), an Expense Vendor is created with its supplier name (`link_vendor`, the
 one rule in `services/vendor_by_gstin`, spec #1812 #1819).
 """
 
@@ -233,9 +233,7 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
     # (`put_vendor`, #1823). A retired bill's Expense may be gone (`receive.retire_bills`).
     expense = frappe.get_doc(head.expense_doctype, head.expense, for_update=True) if head.is_latest else None
     doc = frappe.get_doc(BILL_DOCTYPE, bill, for_update=True)
-    # A bill the system approved on arrival (the Cashbook import's copy, #1755) is filled as a Pending one is: no
-    # person has decided it.
-    undecided = doc.status == PENDING or (doc.status == APPROVED and doc.approved_by == SYSTEM_APPROVER)
+    undecided = nobody_decided(doc)
     auto_approve = verdict.auto_approves and doc.status == PENDING
     doc.update(read_fields(reading))
     doc.bill_check = verdict.result
@@ -246,19 +244,26 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
         fill_from_reading(doc, verdict)
     if auto_approve:
         doc.update(system_approval())
-    _link_vendor(doc, trusted=verdict.matched and undecided)
+    link_vendor(doc, trusted=verdict.matched and undecided)
     doc.save(ignore_permissions=True)
     if undecided and verdict.matched and doc.is_latest and expense is not None:
         _fill_expense(expense, doc, verdict)
 
 
-def _link_vendor(bill, trusted: bool) -> None:
+def nobody_decided(bill) -> bool:
+    """Has no person decided bill `bill`? Pending, or approved on arrival by the system (the Cashbook import's copy,
+    #1755): such a bill is filled from its reading as a Pending one is (`bill_details.fill_from_reading`)."""
+    return bill.status == PENDING or (bill.status == APPROVED and bill.approved_by == SYSTEM_APPROVER)
+
+
+def link_vendor(bill, trusted: bool) -> None:
     """The Vendor of bill `bill`'s supplier GSTIN onto it (unsaved), when it has none (spec #1812, #1819): the GSTIN
     its Vendor follows (`bill_details.vendor_gstin_of`: its own, else the one read while no person gave its details;
     once one did, a bill they left with no GSTIN has no Vendor, #1820). A Vendor of any type that holds it is
     linked; when none does, an Expense Vendor is created only when `trusted` (a Matched read of a bill nobody
-    decided), named with the bill's supplier name. Otherwise the bill keeps its supplier name and GSTIN and waits
-    (`vendor_by_gstin`)."""
+    decided, `nobody_decided`), named with the bill's supplier name. Otherwise the bill keeps its supplier name and
+    GSTIN and waits (`vendor_by_gstin`). The reading and the backfill of old bills
+    (`patches/v3_0/backfill_expense_bill_suppliers`, #1825) both link through here."""
     if bill.vendor:
         return
     vendor = resolve_vendor(
