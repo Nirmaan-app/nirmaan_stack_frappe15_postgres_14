@@ -16,6 +16,8 @@ paid by bank, #1818). One row per Expense bill, latest and history, with:
 * `details_missing`: 1 when the bill is in Details missing (`bill_details.details_missing_sql`, #1816), else 0;
   `vendor_not_confirmed`: 1 when it is listed there because its Vendor is not confirmed (#1820), else 0;
 * `vendor` / `vendor_name`: the Vendor the bill links (#1819, #1820), else NULL;
+* `invoice_amount` / `invoice_base_amount` / `invoice_gst_amount`: the bill's own total, base and GST (0 when not
+  given, `bill_details`), as the Vendor page's Expense Bills tab shows them (#1824);
 * `paid_by`: the card holder, or the wallet holder on the statement line (else a Project Expense's own Paid by, as on
   an ordinary expense).
 """
@@ -71,7 +73,7 @@ _ROWS_SQL = f"""
            b.uploaded_by, u.full_name AS uploaded_by_name, b.bill_file, b.creation,
            CASE WHEN {DETAILS_MISSING_SQL} THEN 1 ELSE 0 END AS details_missing,
            CASE WHEN {DETAILS_MISSING_SQL} AND {VENDOR_NOT_CONFIRMED_SQL} THEN 1 ELSE 0 END AS vendor_not_confirmed,
-           b.vendor, v.vendor_name
+           b.vendor, v.vendor_name, b.invoice_amount, b.invoice_base_amount, b.invoice_gst_amount
     FROM "tab{BILL_DOCTYPE}" b
     JOIN "tab{{doctype}}" e ON e.name = b.expense
     LEFT JOIN "tabOutflow Import Row" r ON r.name = b.statement_line
@@ -90,10 +92,22 @@ def bill_rows_sql(kind: str) -> tuple[str, dict]:
     `approved_by`, `approved_by_name`, `approved_on`, `rejected_by`, `rejected_by_name`, `rejected_on` (who decided it,
     their full name and when; "System", with no name, on an auto-approved one), `rejection_reason`, `is_latest`,
     `project`, `project_name`, `uploaded_by`, `uploaded_by_name`, `bill_file`, `creation`, `details_missing`,
-    `vendor_not_confirmed`, `vendor`, `vendor_name`. The ledger names are this module's constants, never input."""
+    `vendor_not_confirmed`, `vendor`, `vendor_name`, `invoice_amount`, `invoice_base_amount`, `invoice_gst_amount`.
+    The ledger names are this module's constants, never input."""
     if kind not in KINDS:
         raise ValueError(f"'{kind}' is not a pill of expense bills.")
     parts = [_ledger_rows_sql(kind, doctype) for doctype in KINDS[kind].ledgers]
+    return " UNION ALL ".join(parts), {"stopped_before": stopped_before()}
+
+
+def vendor_bill_rows_sql() -> tuple[str, dict]:
+    """(the SQL of every Expense bill, on any pill, that links the Vendor `%(vendor)s`; its parameters without
+    `vendor`, which the caller adds). The columns are `bill_rows_sql`'s: the Vendor page's Expense Bills tab (#1824)."""
+    parts = [
+        f"{_ledger_rows_sql(kind, doctype)} AND b.vendor = %(vendor)s"
+        for kind, pill in KINDS.items()
+        for doctype in pill.ledgers
+    ]
     return " UNION ALL ".join(parts), {"stopped_before": stopped_before()}
 
 
