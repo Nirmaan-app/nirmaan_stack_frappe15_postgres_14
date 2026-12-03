@@ -11,7 +11,8 @@ would have had to fix.
     docker exec -e FRAPPE_STREAM_LOGGING=1 frappe_docker_devcontainer-frappe-1 \
         /workspace/development/frappe-bench/env/bin/python -I <this file> score --data DIR --out result.json
 
-Split is by BoQ (70% train, 30% test, by hash), so quirks of one workbook never sit on both sides.
+Split is by project (about 70% train, 30% test, by hash), so revisions and renamed copies of one workbook, and one
+client's house style, never sit on both sides.
 """
 
 from __future__ import annotations
@@ -54,8 +55,28 @@ COPY (
 """
 
 
-def split_of(boq: str) -> str:
-    return "test" if int(hashlib.sha1(boq.encode()).hexdigest(), 16) % 10 < 3 else "train"
+def split_of(boq: str, project: str | None) -> str:
+    """Train or test, by a hash of the project (the BoQ name when it has none). Revisions of one BoQ share a
+    project, so they always land on the same side."""
+    key = project or boq
+    return "test" if int(hashlib.sha1(key.encode()).hexdigest(), 16) % 10 < 3 else "train"
+
+
+def row_verdict(t: dict, g: tuple | None, frozen_label: bool | None = None,
+                frozen_parent: bool | None = None) -> tuple[bool, bool, bool, bool]:
+    """(label_unseen, parent_unseen, label_ok, parent_ok) for one truth row `t` against the replay's
+    (label, parent, ...) `g`. An answer the replay now gives differently, where the reviewer left the stored
+    answer alone, is unseen: the reviewer never judged the new answer, so it counts as right. `frozen_*` (from
+    the baseline) replace the unseen test, so a later change cannot unfreeze a row by matching it."""
+    if g is None:
+        return False, False, False, False
+    if frozen_label is None:
+        frozen_label = g[0] != t["stored_label"] and t["stored_label"] == t["final_label"] and not t["copied"]
+    if frozen_parent is None:
+        frozen_parent = (g[1] != t["stored_parent"] and t["stored_parent"] == t["final_parent"]
+                         and not t["copied"])
+    return (frozen_label, frozen_parent, frozen_label or g[0] == t["final_label"],
+            frozen_parent or g[1] == t["final_parent"])
 
 
 def _prod_csv(sql: str) -> list[dict]:
@@ -84,7 +105,7 @@ def fetch(data: Path) -> None:
         b = boqs.setdefault(s["boq"], {
             "project": s["project"], "boq_name": s["boq_name"], "version": int(s["version"] or 1),
             "tax_treatment": s["tax_treatment"] or "Pre-tax", "source_file_url": s["source_file_url"],
-            "split": split_of(s["boq"]), "sheets": {},
+            "split": split_of(s["boq"], s["project"]), "sheets": {},
         })
         sheet_rows = by_sheet[key]
         excel_of = {int(r["row_index"]): int(r["excel_row"]) for r in sheet_rows}
@@ -224,7 +245,7 @@ def _replay_boq(args: tuple[str, dict, str]) -> dict:
 
 
 def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None, freeze: bool,
-          all_rows: bool = False) -> None:
+          all_rows: bool = False, replay=None) -> dict:
     """Truth is only trusted where the reviewer saw what today's parser gives, or chose an answer themselves.
     A row the parser now answers differently, whose old answer the reviewer left alone, is unscored. The
     unscored rows and the sheets whose replay reads other rows are frozen at the baseline (--freeze), so a
@@ -240,11 +261,15 @@ def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None
     new_frozen = {"skip_sheets": [], "unseen_label": [], "unseen_parent": []}
     results = []
     started = time.monotonic()
-    with ProcessPoolExecutor(max_workers=workers) as pool:
-        for res in pool.map(_replay_boq, [(n, b, str(data)) for n, b in sorted(boqs.items())], chunksize=1):
-            results.append(res)
-            if len(results) % 25 == 0:
-                print(f"  {len(results)}/{len(boqs)} BoQs, {time.monotonic() - started:.0f}s", flush=True)
+    jobs = [(n, b, str(data)) for n, b in sorted(boqs.items())]
+    if workers <= 1:
+        results = [(replay or _replay_boq)(j) for j in jobs]
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as pool:
+            for res in pool.map(replay or _replay_boq, jobs, chunksize=1):
+                results.append(res)
+                if len(results) % 25 == 0:
+                    print(f"  {len(results)}/{len(boqs)} BoQs, {time.monotonic() - started:.0f}s", flush=True)
 
     tally = {sp: Counter() for sp in ("train", "test")}
     confusion = {sp: Counter() for sp in ("train", "test")}
@@ -255,7 +280,7 @@ def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None
     diff_rows = []
     for res in results:
         b = boqs[res["boq"]]
-        sp = b["split"]
+        sp = split_of(res["boq"], b["project"])
         if res["error"]:
             errors.append((res["boq"], res["error"]))
         for sheet_name, s in b["sheets"].items():
@@ -292,20 +317,15 @@ def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None
                     c["parent wrong"] += 1
                     continue
                 row_key = f"{sheet_key}|{t['excel_row']}"
-                if frozen:
-                    label_unseen, parent_unseen = row_key in frozen["unseen_label"], row_key in frozen["unseen_parent"]
-                else:
-                    label_unseen = g[0] != t["stored_label"] and t["stored_label"] == t["final_label"] and not t["copied"]
-                    parent_unseen = (g[1] != t["stored_parent"] and t["stored_parent"] == t["final_parent"]
-                                     and not t["copied"])
+                label_unseen, parent_unseen, label_ok, parent_ok = row_verdict(
+                    t, g, *((row_key in frozen["unseen_label"], row_key in frozen["unseen_parent"]) if frozen
+                            else (None, None)))
                 if label_unseen:
                     new_frozen["unseen_label"].append(row_key)
                     c["label unscored"] += 1
                 if parent_unseen:
                     new_frozen["unseen_parent"].append(row_key)
                     c["parent unscored"] += 1
-                label_ok = label_unseen or g[0] == t["final_label"]
-                parent_ok = parent_unseen or g[1] == t["final_parent"]
                 c["label wrong"] += not label_ok
                 c["parent wrong"] += not parent_ok
                 if not label_ok:
@@ -351,6 +371,7 @@ def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None
             w = csv.DictWriter(fh, fieldnames=list(diff_rows[0]) if diff_rows else ["split"])
             w.writeheader()
             w.writerows(diff_rows)
+    return summary
 
 
 def main() -> None:
