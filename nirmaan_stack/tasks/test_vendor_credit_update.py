@@ -45,6 +45,17 @@ class TestCreditJobSkipsExpenseVendors(FrappeTestCase):
     def _ledger_rows(self, name) -> int:
         return frappe.db.count("Vendor Credit Ledger", {"parent": name, "parenttype": "Vendors"})
 
+    def test_a_new_expense_vendor_has_no_credit_limit_and_no_hold(self):
+        """Never ordered from, it gets no credit limit (#1817); its status is the one a vendor the job never
+        touched keeps: Active, not On-Hold."""
+        expense = self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)
+
+        credit = self._credit(expense)
+        self.assertEqual(
+            (credit.credit_limit, credit.credit_used, credit.available_credit, credit.vendor_status),
+            (0, 0, 0, "Active"),
+        )
+
     def test_the_job_leaves_an_expense_vendor_alone_and_recalculates_an_ordinary_one(self):
         expense = self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)
         ordinary = self._vendor(vendor_type="Material")

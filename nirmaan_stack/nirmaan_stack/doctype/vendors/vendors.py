@@ -134,13 +134,23 @@ class Vendors(Document):
 	def _expense_vendor_defaults(self):
 		"""An Expense Vendor (spec #1812) takes its PAN from its GSTIN when it is created or its GSTIN
 		changes, before the TDS rule below reads the PAN. It starts with an empty category list:
-		the `after_insert` hook reads `vendor_category["categories"]`."""
+		the `after_insert` hook reads `vendor_category["categories"]`.
+
+		It is never ordered from, so it starts with no credit (#1817): a credit limit of 0, not the
+		doctype's 50,000, and the status a vendor the daily credit job never touched keeps, Active
+		(no hold; `tasks/vendor_credit_update` skips it). A promotion gives it the opening credit of
+		a new vendor (`api/create_vendor_and_address._fill_vendor`)."""
 		if self.vendor_type != EXPENSE_VENDOR:
 			return
 		if self.is_new() or self.has_value_changed("vendor_gst"):
 			self.vendor_pan = pan_from_gstin(self.vendor_gst) or self.vendor_pan
-		if self.is_new() and not self.vendor_category:
-			self.vendor_category = {"categories": []}
+		if self.is_new():
+			if not self.vendor_category:
+				self.vendor_category = {"categories": []}
+			self.credit_limit = 0
+			self.credit_used = 0
+			self.available_credit = 0
+			self.vendor_status = "Active"
 
 	def _validate_msme(self):
 		"""MSME ID and certificate: optional, but they come together (owner, 2026-11-19), and the ID
