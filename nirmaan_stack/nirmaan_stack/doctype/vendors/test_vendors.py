@@ -136,3 +136,53 @@ class TestVendorTdsRateFromPan(FrappeTestCase):
 		name = self._insert(INDIVIDUAL_PAN)
 		self._edit(name, vendor_pan=None, tds_deduction_percentage=2)
 		self.assertEqual(self._rate(name), 2)
+
+
+# Made-up GSTINs with a correct check digit; no real business holds them.
+GSTIN_A = "27ZQXCV7319R1ZD"
+GSTIN_B = "29ZQXCV7319R1Z9"
+GSTIN_VENDOR_NAME = "_Test One-GSTIN Vendor"
+
+
+class TestOneVendorPerGstin(FrappeTestCase):
+	"""No two Vendors share a GSTIN (#1815): the save refuses one another Vendor holds, whatever its case
+	or spacing. Rolled back after each test, like the TDS cases above."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _vendor(self, gst, vendor_type="Material"):
+		return frappe.get_doc({
+			"doctype": "Vendors",
+			"vendor_name": GSTIN_VENDOR_NAME,
+			"vendor_type": vendor_type,
+			"vendor_gst": gst,
+			"vendor_category": {"categories": []},
+		})
+
+	def test_a_second_vendor_with_a_held_gstin_is_refused_whatever_its_case_or_spacing(self):
+		holder = self._vendor(GSTIN_A).insert(ignore_permissions=True)
+		for typed in (GSTIN_A, GSTIN_A.lower(), f" {GSTIN_A[:7]} {GSTIN_A[7:]} "):
+			with self.subTest(typed=typed):
+				with self.assertRaises(frappe.ValidationError) as refused:
+					self._vendor(typed, vendor_type="Service").insert(ignore_permissions=True)
+				self.assertIn(f"already registered to {GSTIN_VENDOR_NAME} ({holder.name})", str(refused.exception))
+
+	def test_editing_a_vendor_to_a_held_gstin_is_refused(self):
+		holder = self._vendor(GSTIN_A).insert(ignore_permissions=True)
+		other = self._vendor(GSTIN_B, vendor_type="Service").insert(ignore_permissions=True)
+		other.vendor_gst = GSTIN_A.lower()
+		with self.assertRaises(frappe.ValidationError) as refused:
+			other.save(ignore_permissions=True)
+		self.assertIn(f"({holder.name})", str(refused.exception))
+
+	def test_a_vendor_keeps_its_own_gstin_when_saved_again_in_another_case(self):
+		vendor = self._vendor(GSTIN_A).insert(ignore_permissions=True)
+		vendor.vendor_gst = GSTIN_A.lower()
+		vendor.save(ignore_permissions=True)
+		self.assertEqual(frappe.db.get_value("Vendors", vendor.name, "vendor_gst"), GSTIN_A.lower())
+
+	def test_vendors_without_a_gstin_are_not_refused(self):
+		for gst in (None, "", None):
+			with self.subTest(gst=gst):
+				self._vendor(gst, vendor_type="Service").insert(ignore_permissions=True)

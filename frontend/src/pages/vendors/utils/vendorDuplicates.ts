@@ -8,13 +8,21 @@ import { Vendors } from "@/types/NirmaanStack/Vendors";
  * refuses a duplicate Payee (ADR-0033).
  */
 
-/** The vendor already holding this GST, if any. */
+/**
+ * A GSTIN in the form two GSTINs are compared in: upper case, every space removed. Twin of the
+ * server's `services/vendor_gstin.normalize_gstin`, which the Vendor save and the database's
+ * one-Vendor-per-GSTIN rule use (#1815).
+ */
+const normalizeGstin = (gst?: string | null): string => (gst ?? "").replace(/\s+/g, "").toUpperCase();
+
+/** The vendor already holding this GST, if any, whatever the case or spacing either was saved in. */
 export const findVendorByGst = (
     existingVendors: Vendors[] | undefined,
     gst?: string | null
 ): Vendors | undefined => {
-    if (!gst) return undefined;
-    return (existingVendors ?? []).find((vendor) => vendor.vendor_gst === gst);
+    const wanted = normalizeGstin(gst);
+    if (!wanted) return undefined;
+    return (existingVendors ?? []).find((vendor) => normalizeGstin(vendor.vendor_gst) === wanted);
 };
 
 /**

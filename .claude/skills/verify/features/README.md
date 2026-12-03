@@ -122,7 +122,8 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   and Edit Vendor's MSME ID and certificate (#1731), walked by `BIN/walk_vendor_work_orders.py` and
   `BIN/walk_vendor_msme.py`; its Payments sub-tabs and its Cheques tab, read-only for PMO (#1732), walked by
   `BIN/walk_vendor_payments.py` and `BIN/walk_vendor_cheques.py`; the MSME certificate attached on Update only and
-  the Cheque Tracker's date header (#1736), walked by `BIN/walk_vendor_msme.py` and `BIN/walk_vendor_cheques.py`.
+  the Cheque Tracker's date header (#1736), walked by `BIN/walk_vendor_msme.py` and `BIN/walk_vendor_cheques.py`;
+  New and Edit Vendor refusing a GST number another Vendor holds (#1815), walked by `BIN/walk_vendor_gstin.py`.
 - [Customers](./customers.md): the customer list, a customer's page and edit form (as an Accountant), and creating
   and editing a customer (as the Admin), each held to its DB row. Walked end to end by `BIN/walk_customers.py`
   (`--part view` for the read-only Accountant steps). Live refresh of the list (#1670): `BIN/walk_live_refresh.py`
