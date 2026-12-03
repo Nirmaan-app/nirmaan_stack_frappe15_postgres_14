@@ -235,8 +235,11 @@ _SUBTOTAL_RE: list[re.Pattern] = [
 
 _AMOUNT_ROLES = frozenset({"amount_supply", "amount_install", "amount_total"})
 
-# Matches a bare cell reference like "A1" or "BC123" (uppercase only, no $ or sheet qualifier).
-_CELL_REF_RE = re.compile(r"^([A-Z]+)(\d+)$")
+# A cell reference inside a SUM argument ("A1", "$BC$123"); the group is its row. The look-arounds keep
+# a name or function that ends in digits (TOTAL20, LOG10) from reading as a cell.
+_CELL_REF_RE = re.compile(r"(?<![A-Z\d])\$?[A-Z]{1,3}\$?(\d+)(?![A-Z\d(])")
+# What may sit between the references of a SUM argument: ranges, lists, arithmetic and constants.
+_SUM_ARGUMENT_REST_RE = re.compile(r"[\s\d.,:+\-*/%()]*")
 
 # Maps rate_*_by_area ColumnRole → inner dict key used in rate_by_area_raw
 _RATE_ROLE_TO_KIND: dict[str, str] = {
@@ -361,7 +364,8 @@ def _is_cross_row_sum(formula: str, current_row: int) -> bool:
     """Return True iff the SUM() range references at least one cell in a row != current_row.
 
     Used to distinguish cross-row subtotals (genuine SUBTOTAL_MARKER) from same-row
-    inline aggregations (e.g. =SUM(K20:L20) combining supply + install amounts on row 20).
+    inline aggregations (e.g. =SUM(K20:L20) combining supply + install amounts on row 20,
+    or =SUM(H20*I20), the row's own qty times its own rate).
 
     Conservative default: if the formula cannot be parsed unambiguously, return True
     (treat as cross-row, preserving current behaviour and erring on the safe side).
@@ -372,36 +376,13 @@ def _is_cross_row_sum(formula: str, current_row: int) -> bool:
     paren_end = stripped.rfind(")")
     if paren_end < 5:
         return True  # no closing paren; malformed
-    inside = stripped[5:paren_end].strip()
-    if not inside:
-        return True  # empty: =SUM()
+    inside = stripped[5:paren_end]
     if "!" in inside:
         return True  # cross-sheet reference; conservative
-    all_same_row = True
-    found_any_ref = False
-    for token in inside.split(","):
-        token = token.strip().replace("$", "")
-        if not token:
-            continue
-        if ":" in token:
-            lo, _, hi = token.partition(":")
-            for part in (lo, hi):
-                m = _CELL_REF_RE.match(part)
-                if m is None:
-                    return True  # unparseable endpoint; conservative
-                found_any_ref = True
-                if int(m.group(2)) != current_row:
-                    all_same_row = False
-        else:
-            m = _CELL_REF_RE.match(token)
-            if m is None:
-                return True  # named range or unparseable; conservative
-            found_any_ref = True
-            if int(m.group(2)) != current_row:
-                all_same_row = False
-    if not found_any_ref:
-        return True  # no cell refs parsed; conservative
-    return not all_same_row
+    rows = [int(row) for row in _CELL_REF_RE.findall(inside)]
+    if not rows or not _SUM_ARGUMENT_REST_RE.fullmatch(_CELL_REF_RE.sub("", inside)):
+        return True  # no cell reference, or a name or function this cannot read; conservative
+    return any(row != current_row for row in rows)
 
 
 # ------------------------------------------------------------------
