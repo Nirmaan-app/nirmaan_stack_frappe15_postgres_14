@@ -497,7 +497,9 @@ if [ "${1:-}" = "_in" ]; then
       [ -d "$B/apps/nirmaan_stack" ] || die "worktree missing at $B/apps/nirmaan_stack"
       # create and up both come here. The pre-commit checks J1, L2 and D1 run Node scripts under frontend/scripts/,
       # which skip themselves without frontend/node_modules: link the master checkout's, as serve does (#1836).
-      ensure_node_modules "$B/apps/nirmaan_stack/frontend"
+      # Only those checks need it, so a missing one warns instead of stopping the env.
+      ( ensure_node_modules "$B/apps/nirmaan_stack/frontend" ) \
+        || echo "WARN  no frontend/node_modules linked: commits in this env will skip J1, L2 and D1" >&2
       mkdir -p "$B/sites/$SITE"/{public/files,private/files,locks,logs} "$B/logs" "$B/config/pids" "$B/sites/assets"
       for a in $SHARED_APPS; do ln -sfn "$M/apps/$a" "$B/apps/$a"; done
       ln -sfn "$M/env" "$B/env"

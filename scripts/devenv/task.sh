@@ -708,13 +708,16 @@ case "$CMD" in
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/dod.py" brief "$BRIEF" || die "the brief's Blocker section (above): fix it first"
     # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
     # brief alone, and review found what only the ticket said). Read it here, before anything changes.
-    # A title naming several tickets ("build tickets #A, #B") gets each one, in its order (#1835).
-    TICKET_NOS="" TICKET_MD=""
+    # A title naming several tickets ("build tickets #A, #B and #C") gets each one, in its order (#1835): the first
+    # list of issues in the title, so a parent spec named after it ("build ticket #A (spec #S)") is not read.
+    TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n'
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
-      for TICKET_NO in $(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}' | tr -d '#' | awk '!seen[$0]++'); do
+      for TICKET_NO in $(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}(( *,)? *(and +)?#[0-9]{3,})*' | head -n 1 \
+          | grep -Eo '[0-9]{3,}' | awk '!seen[$0]++'); do
         MD="$(ticket_md "$TICKET_NO")" \
           || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
-        TICKET_MD="$TICKET_MD${TICKET_MD:+$'\n\n---\n\n'}$MD"; TICKET_NOS="$TICKET_NOS${TICKET_NOS:+, }#$TICKET_NO"
+        [ -z "$TICKET_MD" ] || TICKET_MD="$TICKET_MD$SEP"   # bash 3.2 reads $'' inside "${:+}" literally
+        TICKET_MD="$TICKET_MD$MD"; TICKET_NOS="$TICKET_NOS${TICKET_NOS:+, }#$TICKET_NO"
       done
     fi
     case "$TICKET_NOS" in *,*) TICKETS_ARE="issues $TICKET_NOS" ;; *) TICKETS_ARE="issue $TICKET_NOS" ;; esac

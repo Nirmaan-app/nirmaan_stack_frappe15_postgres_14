@@ -19,6 +19,7 @@ rc_is() { [ "$RC" = "$1" ] || fail "$2 (exit $RC, want $1)"; pass "$2"; }
 has() { case "$OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (output lacks: $1)" ;; esac; }
 lacks() { case "$OUT" in *"$1"*) fail "$2 (output has: $1)" ;; *) pass "$2" ;; esac; }
 log_has() { grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log lacks: $1)"; pass "$2"; }
+log_lacks() { ! grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log has: $1)"; pass "$2"; }
 
 # ---- stubs. ssh and scp run the remote side locally, with $STUB_BOXES/<ssh target> as the box user's home.
 mkdir -p "$T/bin" "$T/boxes"
@@ -149,5 +150,17 @@ b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t5/BRIEF.md"
 [ "$(grep '^STUB TICKET [0-9]' "$b" | tr '\n' ' ')" = "STUB TICKET 1234 STUB TICKET 1235 STUB TICKET 1236 " ] \
   || fail "the box's brief ends with each ticket, in order ($(cat "$b"))"
 pass "the box's brief ends with each ticket, in order"
+[ "$(grep -c '^---$' "$b")" = 3 ] && ! grep -qF "\\n" "$b" \
+  || fail "a '---' line sets off the brief and each ticket, with no escape left in the text ($(cat "$b"))"
+pass "a '---' line sets off the brief and each ticket"
+
+# ---- only the title's list of tickets is read: a parent spec named after it is not a ticket of the task
+printf '# Task: build ticket #1237 (spec #1773, retro of #1240)\nBuild it.\n' > "$T/spec_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/spec_brief.md" start t6
+rc_is 0 "start with a brief naming its spec exits 0"
+log_has "gh issue view 1237 --repo" "the ticket is read"
+log_lacks "gh issue view 1773" "the spec it names is not read"
+log_lacks "gh issue view 1240" "nor a later issue the title names"
 
 echo; echo "all $N checks passed"

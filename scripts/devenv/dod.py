@@ -44,13 +44,13 @@ REQUIRED_SKILLS = {
     "code-review": "Call the Skill tool with mattpocock-skills:code-review against the task's base {base} and fix its "
                    "in-scope findings",
 }
-# Lines of the report's Review that a DONE report must show as finished: label, its shape, whether only a blocker owes
-# it (the brief says `Blocker: yes`, and not `Threat: accident`), and what to do before writing it. "finished" is a
+# Lines of the report's Review that a DONE report must show as finished: label, its shape, whether only a brief that
+# owes a hunt owes it (`Blocker: yes`, and not `Threat: accident`), and what to do before writing it. "finished" is a
 # positive word because word lists of "pending" and the like both missed and blocked honest text (#1699's fix round
 # said DONE with its review "pending ... is running"). The bypass hunt: in #1702, #1705 and #1698 the briefs listed the
 # bad cases, the builder refused exactly those, and each laptop review found one more hole, over three rounds each.
-# Each line: label, its shape, whether only a blocker brief owes it, how to finish it, and the pattern its value must
-# start with. Own code-review needs only the positive word "finished" (so "pending" and "running" fail); Bypass hunt
+# Each line: label, its shape, whether only a brief owing a hunt owes it, how to finish it, and the pattern its value
+# must start with. Own code-review needs only the positive word "finished" (so "pending" and "running" fail); Bypass hunt
 # needs `finished, ` and then its passes, so a bare "finished" or "finished." names no pass and fails.
 FINISHED_LINES = (
     ("Own code-review", "finished, <result>, against <base commit>", False,
@@ -200,7 +200,7 @@ def brief_problem(path: Path) -> str | None:
             f"'Threat: attacker' (it must hold against someone trying to get past it; only this runs the bypass hunt)")
 
 
-def report_problems(path: Path, head_short: str, blocker: bool = False) -> tuple[list[str], str | None]:
+def report_problems(path: Path, head_short: str, owes_hunt: bool = False) -> tuple[list[str], str | None]:
     """Problems with the report, and its Status (DONE, BLOCKED or None)."""
     if not path.exists():
         return [f"write the report at {path} (dod.py start made a template)"], None
@@ -223,8 +223,8 @@ def report_problems(path: Path, head_short: str, blocker: bool = False) -> tuple
     status = m.group(1).upper() if m else None
     if status not in ("DONE", "BLOCKED"):
         problems.append("'## Status' must start with DONE or BLOCKED")
-    for label, shape, blocker_only, how, finished in FINISHED_LINES if status == "DONE" else ():
-        if blocker_only and not blocker:
+    for label, shape, hunt_only, how, finished in FINISHED_LINES if status == "DONE" else ():
+        if hunt_only and not owes_hunt:
             continue
         line = re.search(rf"^[ \t>*_`-]*{re.escape(label)}:[ \t*_`]*(.*)$", text, re.M)
         if not line:
