@@ -22,6 +22,7 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 
+from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE
 from nirmaan_stack.services.expense_bills.bill_check import MATCHED, MISMATCHED, BillVerdict, money
 
 #: The bill's own fields a person gives (Approve) and a Matched reading fills, in the order a form shows them.
@@ -103,6 +104,35 @@ def read_split_fields(split: tuple[Decimal, Decimal] | None) -> dict:
 def has_split(base, gst) -> bool:
     """Were a base and GST given? Both 0 means not (the module docstring)."""
     return bool(money(base) or money(gst))
+
+
+def details_missing_sql(alias: str) -> str:
+    """SQL, true on Expense bill `alias` when it is in Details missing (GLOSSARY *Details missing*): its Expense's
+    latest bill, approved (by a person or the system), and lacking its total, or its base and GST (`has_split`'s
+    rule: both 0). The one rule the All Invoices filter and Confirm read. Each reason a bill is listed for is one
+    clause of `reasons`; Vendor not confirmed (#1820) joins them as one more."""
+    reasons = (
+        f"{alias}.invoice_amount = 0",
+        f"({alias}.invoice_base_amount = 0 AND {alias}.invoice_gst_amount = 0)",
+    )
+    return f"({alias}.is_latest = 1 AND {alias}.status = '{APPROVED}' AND ({' OR '.join(reasons)}))"
+
+
+def confirm_bill(name: str, details: BillDetails) -> None:
+    """Confirm (#1816): a person's `details` onto Expense bill `name`, which must be in Details missing; the bill
+    leaves the list. Its approval (status, who approved, when) stays as it is. Saved through the document layer (a
+    Version is kept); does not commit. Vendor not confirmed (#1820) adds its Vendor step here.
+
+    Locks the bill's Expense first, then the bill: THE ONE LOCK ORDER (the package docstring)."""
+    expense_doctype, expense = frappe.db.get_value(BILL_DOCTYPE, name, ["expense_doctype", "expense"]) or (None, None)
+    if not expense_doctype:
+        frappe.throw(f"Expense bill {name} not found.", frappe.DoesNotExistError)
+    frappe.get_doc(expense_doctype, expense, for_update=True)
+    bill = frappe.get_doc(BILL_DOCTYPE, name, for_update=True)
+    if not frappe.db.sql(f'SELECT 1 FROM "tab{BILL_DOCTYPE}" b WHERE b.name = %s AND {details_missing_sql("b")}', name):
+        frappe.throw(f"Expense bill {name} is not in Details missing; there is nothing to confirm.")
+    put_details(bill, details)
+    bill.save(ignore_permissions=True)
 
 
 def prefill_sql(alias: str) -> dict[str, str]:

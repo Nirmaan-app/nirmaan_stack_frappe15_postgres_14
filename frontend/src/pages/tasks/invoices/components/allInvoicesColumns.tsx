@@ -28,6 +28,8 @@ interface AllExpenseBillColumnOptions {
         /** The bill whose Read again is being sent, if any. */
         readingAgainBill: string | null;
     };
+    /** Opens Confirm on a bill in Details missing (#1816); the list's viewers are the ones who may confirm. */
+    onConfirm?: (row: AllExpenseBillRow) => void;
 }
 
 const decisionText = (row: AllExpenseBillRow): string => {
@@ -55,7 +57,7 @@ const readAgainColumn = ({ onReadAgain, readingAgainBill }: NonNullable<AllExpen
     meta: { excludeFromExport: true },
 });
 
-export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOptions): ColumnDef<AllExpenseBillRow>[] => [
+export const getAllExpenseBillColumns = ({ readAgain, onConfirm }: AllExpenseBillColumnOptions): ColumnDef<AllExpenseBillRow>[] => [
     {
         accessorKey: "payment_date",
         size: 120,
@@ -141,6 +143,28 @@ export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOpti
         cell: ({ row }) => (row.original.is_latest ? "Latest" : <span className="text-muted-foreground">Replaced</span>),
         enableSorting: false,
         meta: { exportHeaderName: "Bill", exportValue: (row: AllExpenseBillRow) => (row.is_latest ? "Latest" : "Replaced") },
+    },
+    {
+        // The Details missing filter's column (#1816): a listed bill says so and offers Confirm.
+        id: "details_missing",
+        accessorFn: (row) => String(row.details_missing),
+        size: 130,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Details" />,
+        cell: ({ row }) => !!row.original.details_missing && (
+            <div className="flex flex-col items-start gap-1">
+                <span className="text-xs font-medium text-amber-700">Details missing</span>
+                {onConfirm && (
+                    <Button size="sm" variant="outline" className="h-7" onClick={() => onConfirm(row.original)}>
+                        Confirm
+                    </Button>
+                )}
+            </div>
+        ),
+        enableSorting: false,
+        meta: {
+            exportHeaderName: "Details",
+            exportValue: (row: AllExpenseBillRow) => (row.details_missing ? "Details missing" : ""),
+        },
     },
     {
         accessorKey: "paid_by",

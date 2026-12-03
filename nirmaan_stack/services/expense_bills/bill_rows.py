@@ -13,6 +13,7 @@ paid by bank, #1818). One row per Expense bill, latest and history, with:
 * `read_total`: only on a compared bill (Matched or Mismatched), else NULL (the column holds 0 when nothing was read);
 * `invoice_no` / `invoice_date`: the bill's own; on the latest bill, else the ones typed on the Expense, which
   mirrors its latest bill;
+* `details_missing`: 1 when the bill is in Details missing (`bill_details.details_missing_sql`, #1816), else 0;
 * `paid_by`: the card holder, or the wallet holder on the statement line (else a Project Expense's own Paid by, as on
   an ordinary expense).
 """
@@ -24,10 +25,12 @@ from typing import NamedTuple
 from nirmaan_stack.services.card_invoices import CARD_SPEND_SQL, CASHBOOK_SPEND_SQL
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE
 from nirmaan_stack.services.expense_bills.bill_check import MATCHED, MISMATCHED
+from nirmaan_stack.services.expense_bills.bill_details import details_missing_sql
 from nirmaan_stack.services.expense_bills.bill_list import EXPENSE_DOCTYPES, LIST_FIELD_SQL, STOPPED_SQL
 from nirmaan_stack.services.expense_bills.reading import READING_STOPPED, stopped_before
 
 PROJECT_EXPENSE, NON_PROJECT_EXPENSE = EXPENSE_DOCTYPES
+DETAILS_MISSING_SQL = details_missing_sql("b")
 
 
 class Pill(NamedTuple):
@@ -62,7 +65,8 @@ _ROWS_SQL = f"""
            COALESCE(NULLIF(b.invoice_no, ''), CASE WHEN b.is_latest = 1 THEN e.invoice_ref END) AS invoice_no,
            COALESCE(b.invoice_date, CASE WHEN b.is_latest = 1 THEN e.invoice_date END) AS invoice_date,
            {{paid_by}} AS paid_by, {{project}} AS project, {{project_name}} AS project_name,
-           b.uploaded_by, u.full_name AS uploaded_by_name, b.bill_file, b.creation
+           b.uploaded_by, u.full_name AS uploaded_by_name, b.bill_file, b.creation,
+           CASE WHEN {DETAILS_MISSING_SQL} THEN 1 ELSE 0 END AS details_missing
     FROM "tab{BILL_DOCTYPE}" b
     JOIN "tab{{doctype}}" e ON e.name = b.expense
     LEFT JOIN "tabOutflow Import Row" r ON r.name = b.statement_line
@@ -79,7 +83,7 @@ def bill_rows_sql(kind: str) -> tuple[str, dict]:
     `name`, `expense`, `expense_doctype`, `payment_date` (the spend date), `line_amount`, `bill_check_reason`,
     `approved_by`, `approved_by_name`, `approved_on`, `rejected_by`, `rejected_by_name`, `rejected_on` (who decided it,
     their full name and when; "System", with no name, on an auto-approved one), `rejection_reason`, `is_latest`,
-    `project`, `project_name`, `uploaded_by`, `uploaded_by_name`, `bill_file`, `creation`. The ledger names are this module's constants, never input."""
+    `project`, `project_name`, `uploaded_by`, `uploaded_by_name`, `bill_file`, `creation`, `details_missing`. The ledger names are this module's constants, never input."""
     if kind not in KINDS:
         raise ValueError(f"'{kind}' is not a pill of expense bills.")
     parts = [_ledger_rows_sql(kind, doctype) for doctype in KINDS[kind].ledgers]

@@ -20,7 +20,9 @@ from nirmaan_stack.services.list_page import ListSpec, page, split_filters
 from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES
 
 SPEC = ListSpec(
-    filterable=frozenset({"bill_check", "approval", "is_latest", "expense", "expense_doctype", "uploaded_by"}),
+    filterable=frozenset(
+        {"bill_check", "approval", "is_latest", "expense", "expense_doctype", "uploaded_by", "details_missing"}
+    ),
     dates=frozenset({"payment_date", "invoice_date", "creation"}),
     searchable=("paid_by", "invoice_no", "expense", "project_name", "uploaded_by_name", "name"),
     sortable=frozenset({"line_amount", "read_total", "invoice_no", "paid_by", "project_name", "uploaded_by_name", "name"}),
@@ -50,7 +52,8 @@ def get_all_expense_bills(
     `rejected_on` (who decided it, their full name and when; "System", with no name, on an auto-approved one) and
     `rejection_reason`, `is_latest`, `invoice_no` and `invoice_date`,
     `paid_by`, `project` and `project_name`, `uploaded_by` and `uploaded_by_name` (who attached it), `bill_file`,
-    `creation`.
+    `creation`, and `details_missing` (1 when the bill is in Details missing: the filter
+    `["details_missing", "=", 1]`, #1816).
 
     Example: `filters=[["kind","=","card"],["bill_check","in",["Mismatched"]]]` ->
     `{"data": [{"name": "EB-2026-00042", "bill_check": "Mismatched", ...}], "total_count": 1, ...}`.

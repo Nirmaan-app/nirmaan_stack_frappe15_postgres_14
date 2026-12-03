@@ -169,6 +169,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   spec #1812): the Approve dialog shows them prefilled from the bill's own values, else the read ones, and refuses
   Approve without the total, base and GST (GST 0 and no GSTIN allowed). Walked by
   `BIN/walk_expense_bill_details.py`.
+- [Details missing](./details_missing.md): All Invoices -> Cashbook / Credit Card's Details filter lists the latest
+  approved Expense bills lacking their total, base or GST; Confirm (Admin, Accountants) shows the file beside the
+  prefilled figures and saves them, leaving the approval as it is (#1816, spec #1812). Walked by
+  `BIN/walk_details_missing.py`.
 - [Ordinary expense bills](./ordinary_expense_bills.md): every invoice put on a Project or Non Project Expense
   becomes an Expense bill (#1818, spec #1812), compared with the Expense's own amount; All Invoices and Pending
   Invoice Approvals list them under Other expenses. Walked by `BIN/walk_ordinary_expense_bills.py`.

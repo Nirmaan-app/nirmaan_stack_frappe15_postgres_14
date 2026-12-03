@@ -46,6 +46,9 @@ export interface AllExpenseBillRow {
     uploaded_by_name: string | null;
     bill_file: string;
     creation: string;
+    /** 1 when the bill is in Details missing (#1816): its Expense's latest, approved, and lacking its total, base or
+     *  GST (`services/expense_bills/bill_details.details_missing_sql`). */
+    details_missing: 0 | 1;
 }
 
 /** The approval as one line: a rejected bill's reason follows its status. */
@@ -76,6 +79,9 @@ export const BILL_HISTORY_OPTIONS = [
     { label: "Latest", value: "1" },
     { label: "Replaced", value: "0" },
 ];
+
+/** The Details missing filter (#1816, GLOSSARY *Details missing*): the bills an Admin or Accountant confirms. */
+export const DETAILS_MISSING_OPTIONS = [{ label: "Details missing", value: "1" }];
 
 /** A Porter Invoice's Validate result (its `validation_status`). */
 export const PORTER_VALIDATION_STATUSES = ["Queued", "Downloading", "Reading", "Comparing", "Passed", "Failed", "Error"] as const;
