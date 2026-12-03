@@ -104,8 +104,10 @@ class TestAddVendorPromotesAnExpenseVendor(FrappeTestCase):
         result = create_vendor_and_address(
             values=self._values(**values), vendorType=vendor_type, service=False, bank=bank, promote=promote,
         )
-        created = frappe.get_all("Vendors", filters={"vendor_name": self._values(**values)["vendor_name"]}, pluck="name")
-        self.vendors += [v for v in created if v not in self.vendors]
+        # Only the Vendor this call made or promoted is cleaned up, never another one that shares its name.
+        vendor = result.get("vendor")
+        if vendor and vendor not in self.vendors:
+            self.vendors.append(vendor)
         return result
 
     def test_promoting_an_expense_vendor_keeps_its_id_and_adds_type_address_contact_and_payee(self):

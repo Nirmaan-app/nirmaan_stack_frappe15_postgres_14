@@ -27,10 +27,16 @@ from nirmaan_stack.api.expense_requests.read import get_my_expense_requests
 from nirmaan_stack.api.expense_requests.review import approve_expense_request
 from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
 from nirmaan_stack.api.expenses.expense_bill_fixture import REQUEST_SUPPLIER_GSTIN, capture_jobs, purge_expense_bills
+from nirmaan_stack.api.payees.payee_fixture import clean_each
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
 from nirmaan_stack.services.expense_bills import approval
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
+
+def _delete_if_there(doctype: str, name: str) -> None:
+	if frappe.db.exists(doctype, name):
+		frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
+
 
 PM_USER = "exr_bill_pm@example.com"
 ADMIN_USER = "exr_bill_admin@example.com"
@@ -75,23 +81,28 @@ class TestTheRequestsInvoiceBecomesAnExpenseBill(ExpenseTypeFlagGuard, FrappeTes
 	@classmethod
 	def tearDownClass(cls):
 		frappe.set_user("Administrator")
-		for n in cls.granted_roles:
-			frappe.db.delete("Expense Type Role", {"name": n})
-		for r in frappe.get_all("Expense Request", filters={"owner": ["in", list(USERS)]}):
+		# Each scope in its own step, rolled back first and committed after (`payee_fixture.clean_each`): one failure
+		# strands nothing else, and is reported.
+		clean_each(cls._clean_up_steps())
+		super().tearDownClass()
+
+	@classmethod
+	def _clean_up_steps(cls):
+		"""The clean-up, one `(label, step)` per scope. A generator: what it reads, it reads after the rollback."""
+		yield "granted Expense Type Roles", lambda: frappe.db.delete("Expense Type Role", {"name": ["in", cls.granted_roles]})
+		for request in frappe.get_all("Expense Request", filters={"owner": ["in", list(USERS)]}, pluck="name"):
 			for dt in ("Project Expenses", "Non Project Expenses"):
-				expenses = frappe.get_all(dt, filters={"request_id": r.name}, pluck="name")
-				purge_expense_bills(expenses)
-				for e in expenses:
-					frappe.delete_doc(dt, e, force=True, ignore_permissions=True)
-			if frappe.db.exists("Expense Request", r.name):
-				frappe.db.delete("Nirmaan Notifications", {"document": "Expense Request", "docname": r.name})
-				frappe.delete_doc("Expense Request", r.name, force=True, ignore_permissions=True)
+				expenses = frappe.get_all(dt, filters={"request_id": request}, pluck="name")
+				yield f"bills of {request}'s {dt}", lambda e=expenses: purge_expense_bills(e)
+				for expense in expenses:
+					yield f"{dt} {expense}", lambda d=dt, n=expense: _delete_if_there(d, n)
+			yield f"Expense Request {request}", lambda n=request: (
+				frappe.db.delete("Nirmaan Notifications", {"document": "Expense Request", "docname": n}),
+				_delete_if_there("Expense Request", n),
+			)
 		for email in USERS:
 			for dt in ("Nirmaan Users", "User"):
-				if frappe.db.exists(dt, email):
-					frappe.delete_doc(dt, email, force=True, ignore_permissions=True)
-		frappe.db.commit()
-		super().tearDownClass()
+				yield f"{dt} {email}", lambda d=dt, n=email: _delete_if_there(d, n)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
