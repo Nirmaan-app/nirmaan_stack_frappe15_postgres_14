@@ -190,23 +190,43 @@ def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: i
           f"${est:.2f} in a batch (output not included) -> {out}")
 
 
-def submit(data: Path, run: str) -> None:
+def submit(data: Path, run: str, repeat: int) -> None:
     import anthropic
     out = data / "ai" / run
     requests = [json.loads(line) for line in open(out / "requests.jsonl")]
     batch = anthropic.Anthropic().messages.batches.create(requests=requests)
-    (out / "batch.json").write_text(json.dumps({"id": batch.id, "requests": len(requests)}))
-    print(f"submitted batch {batch.id} with {len(requests)} requests")
+    (out / f"batch{repeat}.json").write_text(json.dumps({"id": batch.id, "requests": len(requests)}))
+    print(f"submitted {run} repeat {repeat}: batch {batch.id} with {len(requests)} requests")
 
 
-def collect(data: Path, run: str, wait: bool) -> None:
+def smoke(data: Path, run: str) -> None:
+    """Send the run's smallest request directly (full price, a few cents) and parse the answer, before a batch."""
+    import anthropic
+    A, _ = _ai_modules()
+    out = data / "ai" / run
+    req = min((json.loads(line) for line in open(out / "requests.jsonl")),
+              key=lambda r: len(r["params"]["messages"][0]["content"]))
+    s, c = next((s, c) for s in json.loads((out / "sheets.json").read_text()) for c in s["chunks"]
+                if c["id"] == req["custom_id"])
+    with anthropic.Anthropic().messages.stream(**req["params"]) as stream:
+        msg = stream.get_final_message()
+    idx_map = {int(e): i for e, i in s["idx_map"].items()}
+    sug = A.parse_ai_response(A._safe_text(msg), idx_map, None if c["allowed"] is None else set(c["allowed"]))
+    cost = (msg.usage.input_tokens * PRICE_IN + msg.usage.output_tokens * PRICE_OUT) / 1e6
+    chars = len(req["params"]["messages"][0]["content"])
+    print(f"smoke ok: {req['custom_id']} ({s['boq']} / {s['sheet']}), {len(sug)} suggestions, stop {msg.stop_reason}, "
+          f"{msg.usage.input_tokens:,} in / {msg.usage.output_tokens:,} out = ${cost:.3f}; "
+          f"{chars / msg.usage.input_tokens:.2f} chars per input token")
+
+
+def collect(data: Path, run: str, repeat: int, wait: bool) -> None:
     import time
 
     import anthropic
     A, _ = _ai_modules()
     out = data / "ai" / run
     client = anthropic.Anthropic()
-    batch_id = json.loads((out / "batch.json").read_text())["id"]
+    batch_id = json.loads((out / f"batch{repeat}.json").read_text())["id"]
     while True:
         b = client.messages.batches.retrieve(batch_id)
         if b.processing_status == "ended" or not wait:
@@ -234,8 +254,9 @@ def collect(data: Path, run: str, wait: bool) -> None:
             answers[res.custom_id] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
             usage["unreadable"] += 1
     cost = (usage["input"] * PRICE_IN + usage["output"] * PRICE_OUT) / 1e6 * BATCH_FACTOR
-    (out / "answers.json").write_text(json.dumps({"usage": dict(usage), "cost": round(cost, 2), "answers": answers}))
-    print(f"collected {len(answers)} answers: {dict(usage)}; cost ${cost:.2f} (batch price)")
+    (out / f"answers{repeat}.json").write_text(json.dumps({"usage": dict(usage), "cost": round(cost, 2),
+                                                          "answers": answers}))
+    print(f"collected {run} repeat {repeat}: {len(answers)} answers, {dict(usage)}; cost ${cost:.2f} (batch price)")
 
 
 def apply_check(rows: list[dict], suggestions: list[dict]) -> dict:
@@ -270,11 +291,11 @@ def apply_check(rows: list[dict], suggestions: list[dict]) -> dict:
     return out
 
 
-def score_run(data: Path, run: str, no_claude: bool = False) -> Counter:
+def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) -> Counter:
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
     out = data / "ai" / run
-    answers = {} if no_claude else json.loads((out / "answers.json").read_text())["answers"]
+    answers = {} if no_claude else json.loads((out / f"answers{repeat}.json").read_text())["answers"]
     c = Counter()
     for s in json.loads((out / "sheets.json").read_text()):
         sug, failed = [], False
@@ -326,34 +347,45 @@ def _line(name: str, c: Counter) -> str:
 
 
 def score(data: Path, runs: list[str]) -> None:
+    """Every run with every repeat collected so far, then the median headline of each run's repeats."""
+    import statistics
     print(_line("no Claude", score_run(data, runs[0], no_claude=True)))
     results = {}
     for run in runs:
-        results[run] = c = score_run(data, run)
-        print(_line(run, c))
-        extra = {k: v for k, v in c.items() if k.startswith("sheets with") or k == "sure changes"}
-        if extra:
-            print(f"{'':16} {extra}")
+        repeats = sorted(int(f.stem[7:]) for f in (data / "ai" / run).glob("answers*.json"))
+        heads = []
+        for r in repeats:
+            results[f"{run}#{r}"] = c = score_run(data, run, repeat=r)
+            heads.append(c["headline"])
+            print(_line(f"{run}#{r}", c))
+            extra = {k: v for k, v in c.items() if k.startswith("sheets with") or k == "sure changes"}
+            if extra:
+                print(f"{'':16} {extra}")
+        if heads:
+            print(f"{run:16} median headline {statistics.median(heads):,} over {len(heads)} repeats {heads}")
     (data / "ai" / runs[0] / "score.json").write_text(json.dumps({r: dict(c) for r, c in results.items()}, indent=1))
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["prepare", "submit", "collect", "score"])
+    ap.add_argument("cmd", choices=["prepare", "smoke", "submit", "collect", "score"])
     ap.add_argument("--data", required=True, type=Path)
     ap.add_argument("--run", required=True, action="append")
     ap.add_argument("--split", choices=["train", "test"], default="test")
     ap.add_argument("--sample", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-wait", action="store_true")
+    ap.add_argument("--repeat", type=int, default=1, help="submit / collect: which repeat of the run")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     if a.cmd == "prepare":
         prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers)
+    elif a.cmd == "smoke":
+        smoke(a.data, a.run[0])
     elif a.cmd == "submit":
-        submit(a.data, a.run[0])
+        submit(a.data, a.run[0], a.repeat)
     elif a.cmd == "collect":
-        collect(a.data, a.run[0], not a.no_wait)
+        collect(a.data, a.run[0], a.repeat, not a.no_wait)
     else:
         score(a.data, a.run)
 
