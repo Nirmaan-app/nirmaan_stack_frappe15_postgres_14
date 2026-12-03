@@ -19,8 +19,8 @@
   "gst",
   "project_gst",
   "advance",
-  "invoice_no",
-  "invoice_date",
+  "legacy_print_invoice_no",
+  "legacy_print_invoice_date",
   "latest_payment_date",
   "service_request_totals_section",
   "total_amount",
@@ -98,16 +98,6 @@
    "fieldname": "project_gst",
    "fieldtype": "Data",
    "label": "Project GST"
-  },
-  {
-   "fieldname": "invoice_no",
-   "fieldtype": "Data",
-   "label": "Invoice Number"
-  },
-  {
-   "fieldname": "invoice_date",
-   "fieldtype": "Date",
-   "label": "Invoice Date"
   },
   {
    "fieldname": "latest_payment_date",
@@ -206,12 +196,24 @@
    "label": "Approved By",
    "no_copy": 1,
    "read_only": 1
+  },
+  {
+   "description": "The number the retired \"Generate Tax Invoice\" dialog saved for the old \"SR Invoice\" print. Nothing writes it now. An \"RA-n\" in it still counts towards the next RA number of a generated invoice.",
+   "fieldname": "legacy_print_invoice_no",
+   "fieldtype": "Data",
+   "label": "Legacy Print Invoice Number"
+  },
+  {
+   "description": "The date the retired \"Generate Tax Invoice\" dialog saved for the old \"SR Invoice\" print. Nothing writes it now.",
+   "fieldname": "legacy_print_invoice_date",
+   "fieldtype": "Date",
+   "label": "Legacy Print Invoice Date"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-22 01:27:15.833802",
+ "modified": "2026-12-03 13:54:08.557497",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Service Requests",

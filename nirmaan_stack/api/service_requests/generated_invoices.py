@@ -393,7 +393,7 @@ def _billing_state(sr) -> dict:
         "finals": sum(1 for r in records if r.invoice_type == gi.FINAL),
         "next_ra_number": gi.next_ra_number(
             [r.ra_number for r in records],
-            [sr.invoice_no] + [i.invoice_no for i in invoices if i.status in gi.BILLED_INVOICE_STATUSES],
+            [sr.legacy_print_invoice_no] + [i.invoice_no for i in invoices if i.status in gi.BILLED_INVOICE_STATUSES],
         ),
     }
 

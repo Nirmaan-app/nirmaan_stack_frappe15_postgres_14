@@ -51,7 +51,7 @@ def _finalized(**changes):
         "total_amount": 5900.0,
         "amount_paid": 0.0,
         "latest_payment_date": None,
-        "invoice_no": None,
+        "legacy_print_invoice_no": None,
     }
     doc.update(changes)
     return doc
@@ -106,7 +106,7 @@ class TestFinalizedLocksItsScope(unittest.TestCase):
     def test_payments_invoices_and_the_nirmaan_gst_stay_open(self):
         for changes in (
             {"latest_payment_date": "2026-10-22"},
-            {"invoice_no": "INV-1"},
+            {"legacy_print_invoice_no": "INV-1"},
             {"project_gst": "27ABFCS9095N1Z1"},
         ):
             with self.subTest(changes=list(changes)):
@@ -120,7 +120,7 @@ class TestFinalizedLocksItsScope(unittest.TestCase):
             service_category_list='{"list":[{"name":"Civil"}]}',
             work_order_items=[row],
             total_amount=5900,
-            invoice_no="",
+            legacy_print_invoice_no="",
         )
         self.assertIsNone(change_problem(_finalized(), desk, may_decide=False))
 
@@ -266,7 +266,7 @@ class TestAmendmentRules(unittest.TestCase):
     def test_saves_outside_an_amendment_are_not_held_to_these_rules(self):
         before = _approved(amount_paid=4000.0)
         self.assertIsNone(
-            self._problem(before, {**before, "invoice_no": "INV-1"}, open_payments=(("PAY-1", "Requested"),))
+            self._problem(before, {**before, "legacy_print_invoice_no": "INV-1"}, open_payments=(("PAY-1", "Requested"),))
         )
 
 

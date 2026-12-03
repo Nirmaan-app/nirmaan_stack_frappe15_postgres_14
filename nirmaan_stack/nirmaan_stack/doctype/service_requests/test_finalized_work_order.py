@@ -141,8 +141,8 @@ class TestLockedActions(_FinalizedCase):
 
 class TestWhatStaysOpen(_FinalizedCase):
     def test_a_desk_save_that_leaves_the_scope_alone_goes_through(self):
-        self._desk_save(self.admin, self.wo, invoice_no="INV-OLD-1")
-        self.assertEqual(frappe.db.get_value(SR, self.wo, "invoice_no"), "INV-OLD-1")
+        self._desk_save(self.admin, self.wo, legacy_print_invoice_no="INV-OLD-1")
+        self.assertEqual(frappe.db.get_value(SR, self.wo, "legacy_print_invoice_no"), "INV-OLD-1")
 
     def test_a_payment_request(self):
         out = json.loads(self._as(self.admin, create_payment_request_for_service,
