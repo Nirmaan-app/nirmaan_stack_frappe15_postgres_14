@@ -190,12 +190,22 @@ def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: i
           f"${est:.2f} in a batch (output not included) -> {out}")
 
 
-def submit(data: Path, run: str, repeat: int) -> None:
+def submit(data: Path, run: str, repeat: int, retry: bool = False) -> None:
+    """Send the run's requests as one batch; with retry, only those whose answer in answers{repeat}.json failed
+    (a request that errors, e.g. when the account runs out of credit, is not billed)."""
     import anthropic
     out = data / "ai" / run
     requests = [json.loads(line) for line in open(out / "requests.jsonl")]
+    if retry:
+        failed = {k for k, a in json.loads((out / f"answers{repeat}.json").read_text())["answers"].items()
+                  if "suggestions" not in a}
+        requests = [r for r in requests if r["custom_id"] in failed]
+        if not requests:
+            print(f"{run} repeat {repeat}: nothing failed")
+            return
     batch = anthropic.Anthropic().messages.batches.create(requests=requests)
-    (out / f"batch{repeat}.json").write_text(json.dumps({"id": batch.id, "requests": len(requests)}))
+    name = f"batch{repeat}-retry.json" if retry else f"batch{repeat}.json"
+    (out / name).write_text(json.dumps({"id": batch.id, "requests": len(requests)}))
     print(f"submitted {run} repeat {repeat}: batch {batch.id} with {len(requests)} requests")
 
 
@@ -219,14 +229,16 @@ def smoke(data: Path, run: str) -> None:
           f"{chars / msg.usage.input_tokens:.2f} chars per input token")
 
 
-def collect(data: Path, run: str, repeat: int, wait: bool) -> None:
+def collect(data: Path, run: str, repeat: int, wait: bool, retry: bool = False) -> None:
+    """Fetch a batch's answers into answers{repeat}.json; with retry, the retry batch's answers replace the
+    failed ones and the usage and cost add up."""
     import time
 
     import anthropic
     A, _ = _ai_modules()
     out = data / "ai" / run
     client = anthropic.Anthropic()
-    batch_id = json.loads((out / f"batch{repeat}.json").read_text())["id"]
+    batch_id = json.loads((out / (f"batch{repeat}-retry.json" if retry else f"batch{repeat}.json")).read_text())["id"]
     while True:
         b = client.messages.batches.retrieve(batch_id)
         if b.processing_status == "ended" or not wait:
@@ -236,11 +248,17 @@ def collect(data: Path, run: str, repeat: int, wait: bool) -> None:
     if b.processing_status != "ended":
         sys.exit(f"batch {batch_id} is {b.processing_status}: {b.request_counts}")
     plan = {c["id"]: (s, c) for s in json.loads((out / "sheets.json").read_text()) for c in s["chunks"]}
-    answers, usage = {}, Counter()
+    answers, usage, errors = {}, Counter(), Counter()
     for res in client.messages.batches.results(batch_id):
         s, c = plan[res.custom_id]
         if res.result.type != "succeeded":
-            answers[res.custom_id] = {"error": res.result.type}
+            detail = res.result.type
+            err = getattr(res.result, "error", None)
+            if err is not None:
+                inner = getattr(err, "error", err)
+                detail = f"{res.result.type}: {getattr(inner, 'type', '')}: {getattr(inner, 'message', '')}"[:200]
+            answers[res.custom_id] = {"error": detail}
+            errors[detail] += 1
             usage["errors"] += 1
             continue
         msg = res.result.message
@@ -254,9 +272,16 @@ def collect(data: Path, run: str, repeat: int, wait: bool) -> None:
             answers[res.custom_id] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
             usage["unreadable"] += 1
     cost = (usage["input"] * PRICE_IN + usage["output"] * PRICE_OUT) / 1e6 * BATCH_FACTOR
-    (out / f"answers{repeat}.json").write_text(json.dumps({"usage": dict(usage), "cost": round(cost, 2),
-                                                          "answers": answers}))
-    print(f"collected {run} repeat {repeat}: {len(answers)} answers, {dict(usage)}; cost ${cost:.2f} (batch price)")
+    path = out / f"answers{repeat}.json"
+    if retry:
+        old = json.loads(path.read_text())
+        answers = {**old["answers"], **answers}
+        usage = Counter(old["usage"]) + Counter({k: v for k, v in usage.items() if k != "errors"})
+        usage["errors"] = sum(1 for a in answers.values() if "suggestions" not in a)
+        cost += old["cost"]
+    path.write_text(json.dumps({"usage": dict(usage), "cost": round(cost, 2), "answers": answers}))
+    print(f"collected {run} repeat {repeat}{' retry' if retry else ''}: {len(answers)} answers, {dict(usage)}; "
+          f"cost ${cost:.2f} (batch price)" + (f"; errors {dict(errors)}" if errors else ""))
 
 
 def apply_check(rows: list[dict], suggestions: list[dict]) -> dict:
@@ -376,6 +401,7 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--repeat", type=int, default=1, help="submit / collect: which repeat of the run")
+    ap.add_argument("--retry", action="store_true", help="submit / collect: only the requests that failed")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     if a.cmd == "prepare":
@@ -383,9 +409,9 @@ def main() -> None:
     elif a.cmd == "smoke":
         smoke(a.data, a.run[0])
     elif a.cmd == "submit":
-        submit(a.data, a.run[0], a.repeat)
+        submit(a.data, a.run[0], a.repeat, a.retry)
     elif a.cmd == "collect":
-        collect(a.data, a.run[0], a.repeat, not a.no_wait)
+        collect(a.data, a.run[0], a.repeat, not a.no_wait, a.retry)
     else:
         score(a.data, a.run)
 
