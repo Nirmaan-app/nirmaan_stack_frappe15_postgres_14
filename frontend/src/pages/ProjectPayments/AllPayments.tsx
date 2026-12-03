@@ -652,7 +652,8 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
                     save={async (values) => {
                         await savePaidInvoice({ doctype: invoiceRow.doctype, expense: invoiceRow.name, ...values });
                     }}
-                    onSuccess={() => { mutateInvoiceExpenseDoc(); setInvoiceRow(null); refetch(); }}
+                    // Awaited: the dialog stays open until the row shows its new invoice, then closes itself.
+                    onSuccess={async () => { await Promise.all([mutateInvoiceExpenseDoc(), refetch()]); }}
                 />
             )}
 

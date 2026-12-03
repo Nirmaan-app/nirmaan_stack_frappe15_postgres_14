@@ -1,10 +1,10 @@
 // src/pages/non-project-expenses/components/UpdateInvoiceDetailsDialog.tsx
 
-import React, { useState, useEffect, useCallback } from "react";
-import { useFrappeUpdateDoc, useFrappeFileUpload } from "frappe-react-sdk";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useFrappeUpdateDoc } from "frappe-react-sdk";
 import { TailSpin } from "react-loader-spinner";
 import { formatDate as formatDateFns } from "date-fns";
-import { X, Paperclip, Download, AlertTriangle } from "lucide-react";
+import { X, Download, AlertTriangle } from "lucide-react";
 
 import {
     AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -13,13 +13,15 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CustomAttachment, AcceptedFileType } from "@/components/helpers/CustomAttachment";
 import { useToast } from "@/components/ui/use-toast";
 import { Separator } from "@/components/ui/separator";
 import { NonProjectExpenses } from "@/types/NirmaanStack/NonProjectExpenses";
 import { ProjectExpenses } from "@/types/NirmaanStack/ProjectExpenses";
 import SITEURL from "@/constants/siteURL";
 import { cn } from "@/lib/utils";
+import { InvoiceFilesPicker } from "@/components/common/InvoiceFilesPicker";
+import { useInvoiceFilesUpload } from "@/hooks/useInvoiceFilesUpload";
+import { joinedInvoicePlan } from "@/utils/expenses/joinedInvoice";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { invoiceAttachmentUrl } from "@/utils/porterExpense";
 
@@ -51,7 +53,9 @@ interface UpdateInvoiceDetailsDialogProps {
      * uploaded unattached, since the viewer (HR) may not write the expense; the server files it under it.
      */
     save?: (values: CardInvoiceValues) => Promise<void>;
-    onSuccess?: () => void;
+    /** After a save: the screen's refresh. When it returns a promise the dialog waits for it, spinner showing, and
+     *  closes only after it (owner, 2026-12-03). */
+    onSuccess?: () => void | Promise<unknown>;
 }
 
 /** What a card spend's invoice save sends (and the Payment Done tab's `save`). */
@@ -67,10 +71,16 @@ interface InvoiceFormState {
 }
 type InvoiceFormErrors = Partial<InvoiceFormState & { attachment: string }>;
 
-type AttachmentUpdateAction = "keep" | "replace" | "remove";
-const ATTACHMENT_ACCEPTED_TYPES: AcceptedFileType[] = ["image/*", "application/pdf", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
+/** What happens to the file already on the expense when no new file is picked. */
+type ExistingFileAction = "keep" | "remove";
 
 
+/**
+ * Upload / Edit Invoice, shared by Pending Invoices Upload (Credit Card, Cashbook), the Non Project Expenses page and
+ * Payments -> Payment Done. Up to 20 files are picked in `InvoiceFilesPicker` (owner, 2026-12-03): one is uploaded and
+ * saved as it is, as before; two or more are joined by the server into one PDF (`useInvoiceFilesUpload`), which is
+ * then saved exactly as one uploaded file would be. Each screen's own save and rules are unchanged.
+ */
 export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProps> = ({
     isOpen, setIsOpen, expense, doctype = "Non Project Expenses", requireAttachment = false, cardSave, save, onSuccess
 }) => {
@@ -78,12 +88,14 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     const fileRequired = requireAttachment || cardMode;
     const { toast } = useToast();
     const { updateDoc, loading: updateLoading } = useFrappeUpdateDoc();
-    const { upload, loading: uploadLoading } = useFrappeFileUpload();
+    const { uploadInvoiceFiles, uploading: uploadLoading } = useInvoiceFilesUpload();
 
     const [formState, setFormState] = useState<InvoiceFormState>({ invoice_date: "", invoice_ref: "" });
-    const [newAttachmentFile, setNewAttachmentFile] = useState<File | null>(null);
     const [existingAttachmentUrl, setExistingAttachmentUrl] = useState<string | undefined>(undefined);
-    const [attachmentAction, setAttachmentAction] = useState<AttachmentUpdateAction>("keep");
+    const [existingAction, setExistingAction] = useState<ExistingFileAction>("keep");
+    // The new files picked, in order. Any picked file replaces the one already on the expense.
+    const [pickedFiles, setPickedFiles] = useState<File[]>([]);
+    const joinPlan = useMemo(() => joinedInvoicePlan(pickedFiles.map((f) => f.name)), [pickedFiles]);
     const [formErrors, setFormErrors] = useState<InvoiceFormErrors>({});
     // The whole save, upload through callback: `upload`'s loading ends before a `save` / `cardSave` callback does.
     const [saving, setSaving] = useState(false);
@@ -95,8 +107,8 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                 invoice_ref: expense.invoice_ref || "",
             });
             setExistingAttachmentUrl(expense.invoice_attachment);
-            setNewAttachmentFile(null);
-            setAttachmentAction(expense.invoice_attachment ? "keep" : "remove");
+            setPickedFiles([]);
+            setExistingAction("keep");
             setFormErrors({});
         }
     }, [isOpen, expense, cardMode]);
@@ -109,26 +121,17 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
         }
     }, [formErrors]);
 
-    const handleNewFileSelected = (file: File | null) => {
-        setNewAttachmentFile(file);
-        setAttachmentAction(file ? "replace" : (existingAttachmentUrl ? "keep" : "remove"));
-        if (file) setFormErrors(prev => ({ ...prev, attachment: undefined }));
+    const handleFilesPicked = (next: File[]) => {
+        setPickedFiles(next);
+        setFormErrors(prev => ({ ...prev, attachment: undefined }));
     };
-
-    const handleRemoveExistingAttachment = () => {
-        setNewAttachmentFile(null);
-        setAttachmentAction("remove");
-    };
-
-    const handleAttachmentError = useCallback(({ message }: { type: "size" | "type", message: string }) => {
-        toast({ title: "Attachment Error", description: message, variant: "destructive" });
-    }, [toast]);
 
     // Edit when the expense already carries an invoice file, upload otherwise.
     const isEditMode = !!expense.invoice_attachment;
-    // An invoice attachment (kept existing or newly staged) requires an Invoice Ref -- the same rule
+    const keepsExisting = !!existingAttachmentUrl && existingAction === "keep";
+    // An invoice attachment (kept existing or newly picked) requires an Invoice Ref -- the same rule
     // every expense dialog applies.
-    const hasAttachment = !!newAttachmentFile || (attachmentAction !== "remove" && !!existingAttachmentUrl);
+    const hasAttachment = pickedFiles.length > 0 || keepsExisting;
     const refRequired = !cardMode && (requireAttachment || hasAttachment);
     // With `requireAttachment`, Save stays disabled until both the file and the ref are there -- an
     // invoice with neither is not an invoice. `validate` below repeats it as the backstop.
@@ -140,14 +143,24 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
         // `max` only limits the picker -- a typed date can still land past today.
         else if (formState.invoice_date > formatDateFns(new Date(), "yyyy-MM-dd")) errors.invoice_date = "Invoice date cannot be in the future.";
         if (fileRequired && !hasAttachment) errors.attachment = "Invoice file is required.";
+        else if (joinPlan.problem) errors.attachment = joinPlan.problem;
         if (refRequired && !formState.invoice_ref.trim()) errors.invoice_ref = "Invoice reference is required when an invoice is attached.";
         setFormErrors(errors);
-        return Object.keys(errors).length === 0;
+        // The first problem, for the pop-up: its real reason, not a generic line (owner, 2026-12-03).
+        return errors.attachment ?? errors.invoice_date ?? errors.invoice_ref ?? null;
     };
 
+    // The picked files as ONE file URL: against the expense, or loose for `save` (Payment Done), whose server files it
+    // under the expense.
+    const uploadPicked = () => uploadInvoiceFiles(
+        pickedFiles,
+        save ? undefined : { doctype, docname: expense.name, fieldname: "invoice_attachment" },
+    );
+
     const handleSubmit = async () => {
-        if (!validate()) {
-            toast({ title: "Validation Error", description: "Please check invoice details.", variant: "destructive" });
+        const problem = validate();
+        if (problem) {
+            toast({ title: "Can't save the invoice", description: problem, variant: "destructive" });
             return;
         }
 
@@ -158,15 +171,12 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
 
         setSaving(true);
         try {
-            if (attachmentAction === "replace" && newAttachmentFile) {
-                const uploadedFile = await upload(newAttachmentFile, save
-                    ? { isPrivate: true }
-                    : { doctype, docname: expense.name, fieldname: "invoice_attachment", isPrivate: true });
-                dataToUpdate.invoice_attachment = uploadedFile.file_url;
-            } else if (attachmentAction === "remove") {
+            if (pickedFiles.length > 0) {
+                dataToUpdate.invoice_attachment = await uploadPicked();
+            } else if (existingAttachmentUrl && existingAction === "remove") {
                 dataToUpdate.invoice_attachment = null;
             }
-            // If action is "keep", invoice_attachment is not added to dataToUpdate.
+            // Nothing picked and the existing file kept: invoice_attachment is not added to dataToUpdate.
 
             const viaCallback = cardSave ?? save;
             if (viaCallback) {
@@ -178,8 +188,15 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
             } else {
                 await updateDoc(doctype, expense.name, dataToUpdate);
             }
+            // The dialog stays open, spinner showing, until the screen has its fresh list (owner, 2026-12-03): it closes
+            // only once everything is done, so the saved row is already gone from the list behind it. The save itself
+            // has succeeded here, so a failed refresh is not reported as a failed save.
+            try {
+                await onSuccess?.();
+            } catch (refreshError) {
+                console.error("Invoice saved; refreshing the list failed:", refreshError);
+            }
             toast({ title: "Success", description: "Invoice details updated.", variant: "success" });
-            onSuccess?.();
             setIsOpen(false);
         } catch (error: any) {
             toast({ title: "Error", description: getFrappeError(error) || "Failed to update invoice details.", variant: "destructive" });
@@ -190,50 +207,42 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
 
     const isLoadingOverall = saving || updateLoading || uploadLoading;
 
-    let currentAttachmentDisplay: React.ReactNode = null;
-    const effectiveExistingUrl = (attachmentAction === "keep" || attachmentAction === "replace") && existingAttachmentUrl;
-
-    if (newAttachmentFile) {
-        currentAttachmentDisplay = (
-            <div className="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/30 rounded-md text-sm border border-blue-200 dark:border-blue-700">
-                <div className="flex items-center gap-2 min-w-0">
-                    <Paperclip className="h-4 w-4 text-blue-600 dark:text-blue-400 flex-shrink-0" />
-                    <span className="truncate" title={newAttachmentFile.name}>{newAttachmentFile.name}</span>
-                    <span className="text-xs text-blue-500 dark:text-blue-500 ml-1 whitespace-nowrap">(New)</span>
-                </div>
-                <Button variant="ghost" size="icon" onClick={() => handleNewFileSelected(null)} className="h-7 w-7 text-destructive hover:bg-destructive/10">
-                    <X className="h-4 w-4" />
-                    <span className="sr-only">Clear selected file</span>
-                </Button>
+    // The file already on the expense: kept (with a link and a remove button), replaced by what is picked, or removed.
+    let existingDisplay: React.ReactNode = null;
+    if (existingAttachmentUrl && pickedFiles.length > 0) {
+        existingDisplay = (
+            <div className="flex items-center gap-2 p-2 bg-amber-50 dark:bg-amber-900/30 rounded-md text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-700">
+                <AlertTriangle className="h-4 w-4 flex-shrink-0" />
+                <span>The current file will be replaced.</span>
             </div>
         );
-    } else if (effectiveExistingUrl) {
-        currentAttachmentDisplay = (
+    } else if (keepsExisting) {
+        existingDisplay = (
             <div className="flex items-center justify-between p-2 bg-muted/60 rounded-md text-sm">
                 <div className="flex items-center gap-2 min-w-0">
                     <Download className="h-4 w-4 text-primary flex-shrink-0" />
                     <a
                         href={
                             SITEURL +
-                            (invoiceAttachmentUrl(doctype, { ...expense, invoice_attachment: effectiveExistingUrl }) ??
-                                effectiveExistingUrl)
+                            (invoiceAttachmentUrl(doctype, { ...expense, invoice_attachment: existingAttachmentUrl }) ??
+                                existingAttachmentUrl)
                         }
                         target="_blank"
                         rel="noopener noreferrer"
                         className="truncate hover:underline"
-                        title={`View ${effectiveExistingUrl.split('/').pop()}`}
+                        title={`View ${existingAttachmentUrl.split('/').pop()}`}
                     >
-                        {effectiveExistingUrl.split('/').pop()}
+                        {existingAttachmentUrl.split('/').pop()}
                     </a>
                 </div>
-                <Button variant="ghost" size="icon" onClick={handleRemoveExistingAttachment} className="h-7 w-7 text-destructive hover:bg-destructive/10">
+                <Button variant="ghost" size="icon" onClick={() => setExistingAction("remove")} className="h-7 w-7 text-destructive hover:bg-destructive/10">
                     <X className="h-4 w-4" />
                     <span className="sr-only">Remove existing attachment</span>
                 </Button>
             </div>
         );
-    } else if (attachmentAction === "remove" && existingAttachmentUrl) {
-        currentAttachmentDisplay = (
+    } else if (existingAttachmentUrl) {
+        existingDisplay = (
             <div className="flex items-center gap-2 p-2 bg-amber-50 dark:bg-amber-900/30 rounded-md text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-700">
                 <AlertTriangle className="h-4 w-4 flex-shrink-0" />
                 <span>Attachment will be removed.</span>
@@ -245,7 +254,9 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
         // No closing mid-save (Escape / outside click): a host that unmounts the dialog on close
         // would drop the upload half-way.
         <AlertDialog open={isOpen} onOpenChange={(open) => { if (!isLoadingOverall) setIsOpen(open); }}>
-            <AlertDialogContent>
+            {/* Capped at the screen and scrolled, as the Raise Reimbursement dialog is: up to 20 picked files would
+                otherwise push Save Invoice off a phone screen with no way to scroll to it. */}
+            <AlertDialogContent className="max-h-[92vh] overflow-y-auto">
                 <AlertDialogHeader>
                     <AlertDialogTitle>{isEditMode ? "Edit Invoice" : "Upload Invoice"}</AlertDialogTitle>
                     <AlertDialogDescription>Expense ID: {expense.name}</AlertDialogDescription>
@@ -266,28 +277,14 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                     <div className="grid grid-cols-4 items-start gap-3">
                         <Label className="text-right col-span-1 pt-2">Invoice Attachment{fileRequired && <sup className="text-destructive"> *</sup>}</Label>
                         <div className="col-span-3 space-y-2">
-                            {currentAttachmentDisplay}
-                            {(!newAttachmentFile && (attachmentAction === "remove" || !existingAttachmentUrl)) && (
-                                <CustomAttachment
-                                    label="Upload New Attachment"
-                                    selectedFile={newAttachmentFile}
-                                    onFileSelect={handleNewFileSelected}
-                                    onError={handleAttachmentError}
-                                    maxFileSize={5 * 1024 * 1024}
-                                    acceptedTypes={ATTACHMENT_ACCEPTED_TYPES}
-                                />
-                            )}
-                            {!newAttachmentFile && existingAttachmentUrl && attachmentAction === "keep" && (
-                                <CustomAttachment
-                                    label="Replace Attachment"
-                                    selectedFile={null}
-                                    onFileSelect={handleNewFileSelected}
-                                    onError={handleAttachmentError}
-                                    maxFileSize={5 * 1024 * 1024}
-                                    acceptedTypes={ATTACHMENT_ACCEPTED_TYPES}
-                                />
-                            )}
-                            {formErrors.attachment && <p className="text-xs text-destructive">{formErrors.attachment}</p>}
+                            {existingDisplay}
+                            <InvoiceFilesPicker
+                                files={pickedFiles}
+                                onFilesChange={handleFilesPicked}
+                                label={keepsExisting ? "Replace with New Files" : "Upload Attachments"}
+                                disabled={isLoadingOverall}
+                                error={formErrors.attachment}
+                            />
                         </div>
                     </div>
                 </div>
