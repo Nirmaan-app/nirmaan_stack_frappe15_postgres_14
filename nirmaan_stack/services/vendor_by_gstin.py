@@ -33,6 +33,7 @@ from contextlib import contextmanager
 import frappe
 from psycopg2.errors import TransactionRollbackError
 
+from nirmaan_stack.services.expense_bills.expense_vendor import take_bill_vendor
 from nirmaan_stack.services.vendor_gstin import has_check_digit, normalize_gstin
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
@@ -78,10 +79,14 @@ def resolve_vendor(gstin, supplier_name, *, trusted: bool) -> str | None:
 
 def put_vendor(doc, vendor: str | None, fieldname: str = "vendor") -> None:
 	"""Set `doc.<fieldname>` (unsaved) to `vendor`, an answer of `resolve_vendor`. A Vendor the caller's transaction
-	cannot see (committed after its snapshot) exists all the same, so the save skips the link check."""
+	cannot see (committed after its snapshot) exists all the same, so the save skips the link check.
+
+	An Expense bill's Vendor is also taken by its Expense when that is a paid Project Expense with no vendor
+	(`expense_bills.expense_vendor.take_bill_vendor`, #1823): the caller locks the Expense before the bill."""
 	doc.set(fieldname, vendor)
 	if vendor and not frappe.db.exists("Vendors", vendor):
 		doc.flags.ignore_links = True
+	take_bill_vendor(doc)
 
 
 def _create_expense_vendor(gstin: str, name: str) -> str:
@@ -113,9 +118,16 @@ def _create_expense_vendor(gstin: str, name: str) -> str:
 				del frappe.local.message_log[messages:]
 
 
+#: The key of Frappe's naming-series table. Before the first Expense Vendor exists, two creates at once (the Porter
+#: invoice check's threads, #1822) both insert the `VEN-Expense-` row (`naming.getseries`); the loser's next try finds
+#: the row and takes the next number.
+_SERIES_KEY = "tabSeries_pkey"
+
+
 def _is_concurrent_refusal(exc: BaseException) -> bool:
-	"""A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock."""
-	return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError))
+	"""A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock, or a
+	lost race to start the series."""
+	return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or _SERIES_KEY in str(exc)
 
 
 @contextmanager

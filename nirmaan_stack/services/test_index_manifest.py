@@ -135,7 +135,8 @@ class TestTheManifestMatchesTheDeclarations(FrappeTestCase):
         # SRS-1: 110 -> 116, BoQ AI Suggest Row Record (project, category_id, run_record, run_date, question) + Run Record (run_id)
         # BCS-FX: 116 -> 117, BoQ Row Helper Edit's search_index field (boq) - the BCS branch's BCS-4, entered at BCS-FX
         # #1819: 117 -> 118, Expense Bill.vendor
-        self.assertEqual(len(_search_index_entries()), 118)
+        # #1822: 118 -> 119, Porter Invoice.vendor
+        self.assertEqual(len(_search_index_entries()), 119)
 
     def test_a_name_that_is_no_literal_constant_is_refused_by_name(self):
         # Negative half of the resolver: a bare name with no top-level literal behind it is refused,

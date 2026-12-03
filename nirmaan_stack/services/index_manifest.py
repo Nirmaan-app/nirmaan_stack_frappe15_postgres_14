@@ -169,6 +169,7 @@ INDEXES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ('PO Delivery Documents', ('vendor',), 'PO_Delivery_Documents_vendor_idx', False),
     ('Payee', ('normalized_account', 'ifsc'), 'payee_normalized_account_ifsc_unique', True),
     ('Porter Invoice', ('import_batch',), 'Porter_Invoice_import_batch_idx', False),
+    ('Porter Invoice', ('vendor',), 'Porter_Invoice_vendor_idx', False),
     ('Porter Order', ('import_row',), 'Porter_Order_import_row_idx', False),
     ('Porter Order', ('porter_invoice',), 'Porter_Order_porter_invoice_idx', False),
     ('Procurement Orders', ('procurement_request',), 'Procurement_Orders_procurement_request_idx', False),

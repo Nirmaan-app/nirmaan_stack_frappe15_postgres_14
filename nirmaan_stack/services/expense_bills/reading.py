@@ -228,13 +228,10 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
     (the Cashbook import's copy, `receive_bill(system_approve=True)`, #1755) keeps its approval and is filled as a
     Pending one."""
     head = frappe.db.get_value(BILL_DOCTYPE, bill, ["expense_doctype", "expense", "is_latest"], as_dict=True)
-    # The Expense before the bill: THE ONE LOCK ORDER (the package docstring). Taken only when a Matched result
-    # may fill the Expense; a retired bill's Expense may be gone (`receive.retire_bills`).
-    expense = (
-        frappe.get_doc(head.expense_doctype, head.expense, for_update=True)
-        if verdict.matched and head.is_latest
-        else None
-    )
+    # The Expense before the bill: THE ONE LOCK ORDER (the package docstring). Taken for a latest bill, whatever its
+    # result: a Matched one may fill the Expense, and any may link a Vendor a paid Project Expense takes
+    # (`put_vendor`, #1823). A retired bill's Expense may be gone (`receive.retire_bills`).
+    expense = frappe.get_doc(head.expense_doctype, head.expense, for_update=True) if head.is_latest else None
     doc = frappe.get_doc(BILL_DOCTYPE, bill, for_update=True)
     # A bill the system approved on arrival (the Cashbook import's copy, #1755) is filled as a Pending one is: no
     # person has decided it.

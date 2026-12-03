@@ -175,6 +175,15 @@ Both share one approval lifecycle and are entered/managed together in a single u
   (Paid / Rejected / un-Paid), once **Rejected it can't move to any other status**, and **deleting it (any status) deletes the claim too**, as a request's expense does
   (`integrations/controllers/reimbursement_expense.py`). Everything else on it may be edited. Detail:
   `.claude/context/domain/reimbursements.md`.
+- **A paid Project Expense with no vendor takes its Expense bill's Vendor** (spec #1812 stories 54-57, #1823),
+  recorded in `vendor_from_bill`. One module, `services/expense_bills/expense_vendor`: the take runs inside
+  `vendor_by_gstin.put_vendor` (every path that sets a bill's Vendor), only for the Expense's latest, not Rejected
+  bill and a paid (`PAID_STATUSES`) Project Expense with an empty vendor; rejecting the bill or a new bill replacing it
+  clears a bill-set vendor only. A person's vendor is never touched, and a save that changes a bill-set vendor makes
+  it the person's (flag cleared). An unpaid expense never gets one, so the pay-to fill never fires from a bill.
+  ⚠️ Both writes are raw with `modified` untouched, so a caller holding the Expense can still save it; the Project
+  Expense `validate` keeps a bill-set vendor a stale copy never saw (`keep_bill_vendor`). A caller that sets a bill's
+  Vendor locks the Expense before the bill. Non Project Expenses hold no vendor.
 
 ---
 
