@@ -17,3 +17,7 @@ therefore uses the Vendor Invoice's field names and statuses (`invoice_no`, `inv
 bill's own, with no Vendor Invoice counterpart: `rejected_by` and `rejected_on`, since a Vendor Invoice records
 no rejecter and the spec asks that every decision be traceable (story 35). A reader who finds two invoice
 records side by side should know it is a step on that road, not the end of it.
+
+2026-12-03 (spec #1812): the shape gap is being closed: an Expense bill gains `supplier_name`, `supplier_gstin`,
+`invoice_base_amount` and `invoice_gst_amount` (with the reader's `read_*` copies), named as on Vendor Invoices, and
+later its Vendor; the two records still live apart, and joining them stays a later step.

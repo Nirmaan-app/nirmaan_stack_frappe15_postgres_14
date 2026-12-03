@@ -11,6 +11,8 @@ import { z } from "zod";
 import { NOT_SET_FACET_VALUE } from "@/components/data-table/facetConfig";
 import type { BillCheck } from "@/types/NirmaanStack/ExpenseBill";
 
+import { type BillFigureField, billFiguresDefaults, billFiguresErrors } from "./billFigures";
+
 /** The two pills of expense bills; the value the list endpoint takes as `kind`. */
 export type ExpenseBillKind = "cashbook" | "card";
 
@@ -40,6 +42,15 @@ export interface PendingExpenseBillRow {
     uploaded_by: string | null;
     uploaded_by_name: string | null;
     bill_file: string;
+    /**
+     * The total, base, GST, supplier name and GSTIN to approve with (spec #1812): the bill's own, else what the reader
+     * read; null where neither has one.
+     */
+    invoice_amount: number | null;
+    invoice_base_amount: number | null;
+    invoice_gst_amount: number | null;
+    supplier_name: string | null;
+    supplier_gstin: string | null;
 }
 
 /** The Bill check as one sentence: the result, then its reason when it has one. */
@@ -47,19 +58,32 @@ export const billCheckText = (row: { bill_check: BillCheckResult; bill_check_rea
     row.bill_check_reason ? `${row.bill_check}: ${row.bill_check_reason}` : row.bill_check;
 
 /** What the approve form starts from; a person corrects it before approving. */
-export const approveFormDefaults = (row: Pick<PendingExpenseBillRow, "invoice_no" | "invoice_date">) => ({
+export const approveFormDefaults = (row: Pick<PendingExpenseBillRow, "invoice_no" | "invoice_date" | BillFigureField>) => ({
     invoice_no: row.invoice_no ?? "",
     invoice_date: row.invoice_date ?? "",
+    ...billFiguresDefaults(row),
 });
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The approve form: the number and date are optional; a date is a calendar date no later than `today` (yyyy-mm-dd). */
+/**
+ * The approve form: the number and date are optional; a date is a calendar date no later than `today` (yyyy-mm-dd).
+ * The total, base and GST are required, the supplier name and GSTIN optional (`billFigures`).
+ */
 export const approveBillSchema = (today: string) => z.object({
     invoice_no: z.string().trim(),
     invoice_date: z.string()
         .refine((v) => v === "" || (ISO_DATE.test(v) && !Number.isNaN(Date.parse(v))), "Give the date as a calendar date.")
         .refine((v) => !ISO_DATE.test(v) || v <= today, "The invoice date cannot be after today."),
+    invoice_amount: z.string(),
+    invoice_base_amount: z.string(),
+    invoice_gst_amount: z.string(),
+    supplier_name: z.string(),
+    supplier_gstin: z.string(),
+}).superRefine((values, ctx) => {
+    for (const [path, message] of Object.entries(billFiguresErrors(values))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    }
 });
 export type ApproveBillValues = z.infer<ReturnType<typeof approveBillSchema>>;
 

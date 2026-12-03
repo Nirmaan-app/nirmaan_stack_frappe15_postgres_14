@@ -9,7 +9,8 @@ still being read), or its reading stopped (`reading.reading_stopped`; decided as
 save both through the document layer (`doc_events` run, `track_changes` keeps a Version). Neither commits.
 
 * Approve: the number and date (a person's correction, else the bill's own, else what the Accountant typed on the
-  Expense) go on the bill and are mirrored onto the Expense.
+  Expense) go on the bill and are mirrored onto the Expense. The total, base and GST are required, the supplier name
+  and GSTIN optional (`bill_details.require_details`, spec #1812); they are the bill's own from then on.
 * Reject: the reason stays on the bill; the Expense's invoice attachment, ref and date are cleared, so it waits
   in its Pending Invoices Upload tab again, where the latest rejection's reason shows.
 """
@@ -22,13 +23,17 @@ from frappe.utils import getdate, now_datetime, nowdate
 from nirmaan_stack.services.card_invoices import FUTURE_INVOICE_DATE
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, REJECTED
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING, NOT_READ
+from nirmaan_stack.services.expense_bills.bill_details import BillDetails, put_details
 from nirmaan_stack.services.expense_bills.reading import READING_STOPPED, reading_stopped
 
 REASON_REQUIRED = "Type the reason this bill is rejected."
 
 
-def approve_bill(name: str, invoice_no: str | None, invoice_date: str | None, user: str) -> None:
-    """Approve waiting bill `name` as `user`, with an optional corrected `invoice_no` and `invoice_date` (ISO)."""
+def approve_bill(
+    name: str, invoice_no: str | None, invoice_date: str | None, details: BillDetails, user: str
+) -> None:
+    """Approve waiting bill `name` as `user`, with an optional corrected `invoice_no` and `invoice_date` (ISO) and the
+    approver's `details` (total, base, GST, supplier; `bill_details.require_details` checked them)."""
     bill, expense = _lock_waiting(name)
     number = (invoice_no or "").strip() or bill.invoice_no or expense.invoice_ref or None
     day = getdate(invoice_date) if invoice_date else (bill.invoice_date or expense.invoice_date or None)
@@ -36,6 +41,7 @@ def approve_bill(name: str, invoice_no: str | None, invoice_date: str | None, us
         frappe.throw(FUTURE_INVOICE_DATE)
     bill.invoice_no = number
     bill.invoice_date = day
+    put_details(bill, details)
     bill.status = APPROVED
     bill.approved_by = user
     bill.approved_on = now_datetime()

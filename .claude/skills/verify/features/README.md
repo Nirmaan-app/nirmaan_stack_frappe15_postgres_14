@@ -165,6 +165,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   `--part marker-patch` runs the #1649 patch on the env and walks the Cashbook pill before and after it).
   `BIN/walk_cashbook_bill_approval.py` walks #1755: the import's bills Approved on arrival, a person's upload alone
   on Pending Invoice Approvals -> Cashbook, and an import bill Mismatched and Auto-approved on All Invoices.
+- [Expense bill details](./expense_bill_details.md): an Expense bill's supplier name, GSTIN, base and GST (#1814,
+  spec #1812): the Approve dialog shows them prefilled from the bill's own values, else the read ones, and refuses
+  Approve without the total, base and GST (GST 0 and no GSTIN allowed). Walked by
+  `BIN/walk_expense_bill_details.py`.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber

@@ -14,9 +14,10 @@ checked here on the server, not only by the screen. Read again (#1645): Admin an
 
 import frappe
 
-from nirmaan_stack.services.expense_bills import PENDING
+from nirmaan_stack.services.expense_bills import BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.approval import approve_bill, reject_bill
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING
+from nirmaan_stack.services.expense_bills.bill_details import DETAIL_FIELDS, prefill_sql, require_details
 from nirmaan_stack.services.expense_bills.bill_rows import KINDS, bill_rows_sql
 from nirmaan_stack.services.expense_bills.reading import read_again
 from nirmaan_stack.services.expense_invoices import require_profile
@@ -33,7 +34,14 @@ _PENDING_COLUMNS = (
     "name", "expense", "expense_doctype", "payment_date", "line_amount", "read_total", "bill_check",
     "bill_check_reason", "invoice_no", "invoice_date", "paid_by", "project", "project_name", "uploaded_by",
     "uploaded_by_name", "bill_file", "approved_by", "approved_by_name", "approved_on", "rejected_by", "rejected_by_name",
-    "rejected_on",
+    "rejected_on", *DETAIL_FIELDS,
+)
+
+#: The waiting rows with the figures the Approve form starts from (`bill_details.prefill_sql`): the bill's own, else
+#: what was read.
+_PREFILL_SQL = "SELECT q.*, {prefill} FROM ({{rows}}) q JOIN \"tab{bill}\" pb ON pb.name = q.name".format(
+    prefill=", ".join(f"{sql} AS prefill_{column}" for column, sql in prefill_sql("pb").items()),
+    bill=BILL_DOCTYPE,
 )
 
 
@@ -47,8 +55,9 @@ def get_pending_expense_bills(kind: str) -> list[dict]:
 
     Each row: `name` (the Expense bill), `expense`, `expense_doctype`, `payment_date` (the spend date), `line_amount`, `read_total`
     (None unless the bill was compared: Matched or Mismatched), `bill_check` and `bill_check_reason`, `invoice_no` and `invoice_date` (to approve
-    with), `paid_by` (the wallet holder or the card holder), `project` and `project_name` (None on a Non-Project
-    spend), `uploaded_by` and `uploaded_by_name` (who attached it), `bill_file`, and the decision record
+    with), `invoice_amount`, `invoice_base_amount`, `invoice_gst_amount`, `supplier_name` and `supplier_gstin` (the
+    Approve form's start: the bill's own, else what was read; None where neither has one), `paid_by` (the wallet
+    holder or the card holder), `project` and `project_name` (None on a Non-Project spend), `uploaded_by` and `uploaded_by_name` (who attached it), `bill_file`, and the decision record
     `approved_by`, `approved_by_name`, `approved_on`, `rejected_by`, `rejected_by_name`, `rejected_on` (all None on
     a waiting bill).
 
@@ -60,22 +69,39 @@ def get_pending_expense_bills(kind: str) -> list[dict]:
     if kind not in KINDS:
         frappe.throw(f"'{kind}' is not a Pending Approval pill of expense bills.")
     rows_sql, params = bill_rows_sql(kind)
-    rows = frappe.db.sql(_PENDING_SQL.format(rows=rows_sql), params, as_dict=True)
+    rows = frappe.db.sql(_PREFILL_SQL.format(rows=_PENDING_SQL.format(rows=rows_sql)), params, as_dict=True)
     rows.sort(key=lambda r: (r["creation"], r["name"]), reverse=True)
+    for row in rows:
+        row.update({column: row[f"prefill_{column}"] for column in DETAIL_FIELDS})
     return [{column: row[column] for column in _PENDING_COLUMNS} for row in rows]
 
 
 @frappe.whitelist(methods=["POST"])
-def approve_expense_bill(bill: str, invoice_no: str | None = None, invoice_date: str | None = None) -> dict:
+def approve_expense_bill(
+    bill: str,
+    invoice_no: str | None = None,
+    invoice_date: str | None = None,
+    invoice_amount: str | None = None,
+    invoice_base_amount: str | None = None,
+    invoice_gst_amount: str | None = None,
+    supplier_name: str | None = None,
+    supplier_gstin: str | None = None,
+) -> dict:
     """Approve waiting Expense bill `bill` (Pending, latest, read). `invoice_no` and `invoice_date` (ISO, not in the
     future) are optional corrections; left out, the bill's own, else the ones typed on the Expense, are kept. Both
     are mirrored onto the Expense; `approved_by` and `approved_on` record who and when.
 
-    Example: `{"bill": "EB-2026-00042", "invoice_no": "INV-9A", "invoice_date": "2026-09-08"}` ->
+    `invoice_amount` (the total), `invoice_base_amount` and `invoice_gst_amount` are required (GST may be 0, but base
+    and GST not both 0); `supplier_name` and `supplier_gstin` are optional. They become the bill's own values, which
+    no later reading replaces (spec #1812).
+
+    Example: `{"bill": "EB-2026-00042", "invoice_no": "INV-9A", "invoice_date": "2026-09-08", "invoice_amount": 1180,
+    "invoice_base_amount": 1000, "invoice_gst_amount": 180, "supplier_name": "A Shop", "supplier_gstin": ""}` ->
     `{"name": "EB-2026-00042"}`.
     """
     user = _require_approver()
-    approve_bill(bill, invoice_no, invoice_date, user)
+    details = require_details(invoice_amount, invoice_base_amount, invoice_gst_amount, supplier_name, supplier_gstin)
+    approve_bill(bill, invoice_no, invoice_date, details, user)
     frappe.db.commit()
     return {"name": bill}
 

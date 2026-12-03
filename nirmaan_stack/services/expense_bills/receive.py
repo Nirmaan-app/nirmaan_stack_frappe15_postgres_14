@@ -23,6 +23,7 @@ from frappe.utils import now_datetime
 from nirmaan_stack.services.card_invoices import is_card_spend, is_cashbook_spend
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING, ReadFailed, check_bill, money
+from nirmaan_stack.services.expense_bills.bill_details import BillDetails, put_details
 from nirmaan_stack.services.expense_bills.reading import (
     Reading,
     queue_reading,
@@ -50,6 +51,7 @@ def receive_bill(
     bill_count: int = 1,
     *,
     approve: bool = False,
+    details: BillDetails | None = None,
     system_approve: bool = False,
     file_stays: bool = False,
 ) -> str:
@@ -65,7 +67,8 @@ def receive_bill(
     a Matched reading later fills only what is still empty (`reading.record_check`).
 
     `approve`: the bill is approved at once in `user`'s name (an approver replacing a paid Expense's bill on Payment
-    Done, #1643). Its Bill check still runs and is recorded, and never replaces that number or date.
+    Done, #1643), with the total, base, GST and supplier they gave (`details`, required with it, spec #1812). Its Bill
+    check still runs and is recorded, and never replaces that number, date or `details`.
 
     `system_approve`: the bill is approved at once by the system (auto-approved, `approved_by` "System"), as the
     Cashbook import's copy of a wallet bill is (#1755, spec #1753): only `cashbook_bills._attach_invoice` passes it.
@@ -112,6 +115,9 @@ def receive_bill(
         }
     )
     if approve:
+        if details is None:
+            raise ValueError("A bill approved at once needs its total, base and GST.")
+        put_details(bill, details)
         bill.update({"status": APPROVED, "approved_by": user, "approved_on": now_datetime()})
     elif system_approve:
         bill.update(system_approval())

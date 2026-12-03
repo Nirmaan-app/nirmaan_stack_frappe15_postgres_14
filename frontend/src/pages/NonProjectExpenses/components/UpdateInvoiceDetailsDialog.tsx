@@ -22,6 +22,9 @@ import SITEURL from "@/constants/siteURL";
 import { cn } from "@/lib/utils";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { invoiceAttachmentUrl } from "@/utils/porterExpense";
+import {
+    type BillFigureField, type BillFigures, BILL_FIGURE_FIELDS, billFiguresDefaults, billFiguresErrors, billFiguresPayload,
+} from "@/pages/tasks/invoices/utils/billFigures";
 
 /** The invoice form is the same on both expense ledgers — one dialog serves both. */
 type ExpenseDoctype = "Project Expenses" | "Non Project Expenses";
@@ -51,11 +54,18 @@ interface UpdateInvoiceDetailsDialogProps {
      * uploaded unattached, since the viewer (HR) may not write the expense; the server files it under it.
      */
     save?: (values: CardInvoiceValues) => Promise<void>;
+    /**
+     * A new file saved here becomes an Expense bill approved at once in the viewer's name (Payment Done, an Admin or
+     * Accountant Lead on a wallet spend or card spend: `api/expenses/paid_invoice.get_paid_invoice_form`), so the
+     * dialog also asks for the bill's total, base and GST (required) and supplier name and GSTIN (spec #1812), and
+     * hands them to `save`.
+     */
+    askBillFigures?: boolean;
     onSuccess?: () => void;
 }
 
 /** What a card spend's invoice save sends (and the Payment Done tab's `save`). */
-export interface CardInvoiceValues {
+export interface CardInvoiceValues extends Partial<Record<BillFigureField, string | null>> {
     invoice_attachment: string;
     invoice_ref: string | null;
     invoice_date: string | null;
@@ -65,14 +75,15 @@ interface InvoiceFormState {
     invoice_date: string;
     invoice_ref: string;
 }
-type InvoiceFormErrors = Partial<InvoiceFormState & { attachment: string }>;
+type InvoiceFormErrors = Partial<InvoiceFormState & { attachment: string } & Record<BillFigureField, string>>;
 
 type AttachmentUpdateAction = "keep" | "replace" | "remove";
 const ATTACHMENT_ACCEPTED_TYPES: AcceptedFileType[] = ["image/*", "application/pdf", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 
 
 export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProps> = ({
-    isOpen, setIsOpen, expense, doctype = "Non Project Expenses", requireAttachment = false, cardSave, save, onSuccess
+    isOpen, setIsOpen, expense, doctype = "Non Project Expenses", requireAttachment = false, cardSave, save, askBillFigures = false,
+    onSuccess
 }) => {
     const cardMode = !!cardSave;
     const fileRequired = requireAttachment || cardMode;
@@ -81,6 +92,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     const { upload, loading: uploadLoading } = useFrappeFileUpload();
 
     const [formState, setFormState] = useState<InvoiceFormState>({ invoice_date: "", invoice_ref: "" });
+    const [figures, setFigures] = useState<BillFigures>(billFiguresDefaults());
     const [newAttachmentFile, setNewAttachmentFile] = useState<File | null>(null);
     const [existingAttachmentUrl, setExistingAttachmentUrl] = useState<string | undefined>(undefined);
     const [attachmentAction, setAttachmentAction] = useState<AttachmentUpdateAction>("keep");
@@ -97,6 +109,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
             setExistingAttachmentUrl(expense.invoice_attachment);
             setNewAttachmentFile(null);
             setAttachmentAction(expense.invoice_attachment ? "keep" : "remove");
+            setFigures(billFiguresDefaults());
             setFormErrors({});
         }
     }, [isOpen, expense, cardMode]);
@@ -108,6 +121,11 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
             setFormErrors(prev => ({ ...prev, [name]: undefined }));
         }
     }, [formErrors]);
+
+    const handleFigureChange = (name: BillFigureField, value: string) => {
+        setFigures(prev => ({ ...prev, [name]: value }));
+        if (formErrors[name]) setFormErrors(prev => ({ ...prev, [name]: undefined }));
+    };
 
     const handleNewFileSelected = (file: File | null) => {
         setNewAttachmentFile(file);
@@ -133,6 +151,8 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     // With `requireAttachment`, Save stays disabled until both the file and the ref are there -- an
     // invoice with neither is not an invoice. `validate` below repeats it as the backstop.
     const missingRequired = fileRequired && (!hasAttachment || (refRequired && !formState.invoice_ref.trim()));
+    // Only a new file lands a new bill; keeping the file changes the number and date alone.
+    const showFigures = askBillFigures && !!newAttachmentFile;
 
     const validate = () => {
         const errors: InvoiceFormErrors = {};
@@ -141,6 +161,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
         else if (formState.invoice_date > formatDateFns(new Date(), "yyyy-MM-dd")) errors.invoice_date = "Invoice date cannot be in the future.";
         if (fileRequired && !hasAttachment) errors.attachment = "Invoice file is required.";
         if (refRequired && !formState.invoice_ref.trim()) errors.invoice_ref = "Invoice reference is required when an invoice is attached.";
+        if (showFigures) Object.assign(errors, billFiguresErrors(figures));
         setFormErrors(errors);
         return Object.keys(errors).length === 0;
     };
@@ -174,6 +195,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                     invoice_attachment: dataToUpdate.invoice_attachment ?? existingAttachmentUrl ?? "",
                     invoice_ref: dataToUpdate.invoice_ref,
                     invoice_date: dataToUpdate.invoice_date || null,
+                    ...(showFigures ? billFiguresPayload(figures) : {}),
                 });
             } else {
                 await updateDoc(doctype, expense.name, dataToUpdate);
@@ -290,6 +312,28 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                             {formErrors.attachment && <p className="text-xs text-destructive">{formErrors.attachment}</p>}
                         </div>
                     </div>
+                    {showFigures && (
+                        <>
+                            <p className="text-xs text-muted-foreground">
+                                This bill is approved in your name at once. Give its figures; GST may be 0 on a bill with no GST.
+                            </p>
+                            {BILL_FIGURE_FIELDS.map(({ name, label, required, amount }) => (
+                                <div key={name} className="grid grid-cols-4 items-center gap-4">
+                                    <Label htmlFor={`bill_figure_${name}`} className="text-right col-span-1">
+                                        {label}{required && <sup className="text-destructive"> *</sup>}
+                                    </Label>
+                                    <Input
+                                        id={`bill_figure_${name}`}
+                                        value={figures[name]}
+                                        inputMode={amount ? "decimal" : undefined}
+                                        onChange={(e) => handleFigureChange(name, e.target.value)}
+                                        className={cn("col-span-3", formErrors[name] && "border-destructive")}
+                                    />
+                                    {formErrors[name] && <p className="col-span-3 col-start-2 text-xs text-destructive mt-1">{formErrors[name]}</p>}
+                                </div>
+                            ))}
+                        </>
+                    )}
                 </div>
                 <AlertDialogFooter>
                     {isLoadingOverall ? <div className="flex justify-center w-full"><TailSpin color="#4f46e5" height={24} width={24} /></div> : (

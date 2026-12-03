@@ -55,6 +55,7 @@ from nirmaan_stack.services.approval_tiers import (
 from nirmaan_stack.services.caller_transaction import EXPENSE_DECIDING
 from nirmaan_stack.services.ceo_hold.core import CEO_HOLD_STATUS
 from nirmaan_stack.services.expense_bills.approval import correct_latest_bill
+from nirmaan_stack.services.expense_bills.bill_details import require_details
 from nirmaan_stack.services.expense_bills.receive import is_wallet_or_card_spend, receive_bill
 from nirmaan_stack.services.expense_statuses import (
     EXPENSE_APPROVED,
@@ -314,8 +315,21 @@ def save_raiser_invoice(doctype: str, name: str, invoice: dict) -> None:
     doc.save(ignore_permissions=True)
 
 
+def approves_paid_bill_at_once(doc, user: str) -> bool:
+    """Is a new bill `user` puts on paid Expense `doc` from Payment Done approved at once in their name (#1643)? Only
+    on a wallet spend or card spend, and only from `PAID_BILL_APPROVER_PROFILES`; the dialog then asks for the bill's
+    total, base and GST (spec #1812)."""
+    return is_wallet_or_card_spend(doc) and has_role_profile(user, PAID_BILL_APPROVER_PROFILES)
+
+
 def save_paid_invoice(
-    doctype: str, name: str, invoice_attachment: str, invoice_ref: str, invoice_date: str, user: str
+    doctype: str,
+    name: str,
+    invoice_attachment: str,
+    invoice_ref: str,
+    invoice_date: str,
+    user: str,
+    details: dict | None = None,
 ) -> None:
     """The Payment Done tab's Upload / Edit Inv (owner, 2026-10-31): a carve-out from `edit_access` like
     `save_raiser_invoice`, for `role_profiles.PAID_INVOICE_PROFILES` (`api/expenses/paid_invoice` checks who).
@@ -327,7 +341,9 @@ def save_paid_invoice(
     URL is refused, so this cannot put another record's file on an expense.
 
     A new file on a wallet spend or card spend goes through `expense_bills.receive_bill` as an Expense bill: approved
-    at once in `user`'s name when they hold `PAID_BILL_APPROVER_PROFILES`, else waiting like any other (#1643). A
+    at once in `user`'s name when they hold `PAID_BILL_APPROVER_PROFILES` (`approves_paid_bill_at_once`), with the
+    total, base and GST required in `details` (`bill_details.require_details`, spec #1812), else waiting like any other
+    (#1643); `details` is then not used. A
     changed number or date with the same file lands no new bill; from those same profiles it corrects the latest
     bill's own number and date too (`expense_bills.approval.correct_latest_bill`). Never commits."""
     if doctype not in EXPENSE_DOCTYPES:
@@ -352,11 +368,13 @@ def save_paid_invoice(
             name, doc.status or "blank"))
     replaced = values["invoice_attachment"] != (doc.invoice_attachment or "")
     new_file = _uploaded_invoice_file(doc, values["invoice_attachment"], user) if replaced else None
-    bill_approver = is_wallet_or_card_spend(doc) and has_role_profile(user, PAID_BILL_APPROVER_PROFILES)
+    bill_approver = approves_paid_bill_at_once(doc, user)
     if replaced and is_wallet_or_card_spend(doc):
-        # A new bill on a wallet spend or card spend is an Expense bill (#1643); an approver's is approved at once.
+        # A new bill on a wallet spend or card spend is an Expense bill (#1643); an approver's is approved at once,
+        # with the figures they gave.
+        given = require_details(**(details or {})) if bill_approver else None
         receive_bill(doc, values["invoice_attachment"], values["invoice_ref"], values["invoice_date"], user,
-                     approve=bill_approver)
+                     approve=bill_approver, details=given)
     else:
         doc.update(values)
         doc.save(ignore_permissions=True)
