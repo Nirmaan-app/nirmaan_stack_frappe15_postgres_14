@@ -16,8 +16,8 @@ import frappe
 from frappe.utils import add_days, nowdate
 
 from nirmaan_stack.api.approvals.expense_actions import decide_expenses
-from nirmaan_stack.api.expenses.expense_bill_approval import reject_expense_bill
-from nirmaan_stack.api.expenses.expense_bill_fixture import capture_jobs, purge_expense_bills
+from nirmaan_stack.api.expenses.expense_bill_approval import approve_expense_bill, reject_expense_bill
+from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, capture_jobs, purge_expense_bills
 from nirmaan_stack.api.expenses.expense_edit import save_expense_edit
 from nirmaan_stack.api.expenses.test_expense_bills import FakeReader, bills_of, run_reading
 from nirmaan_stack.api.expenses.test_paid_invoice import NPE, PE, PaidInvoiceCase
@@ -198,6 +198,54 @@ class TestRejectingOrReplacingTheBillClearsABillSetVendorOnly(ProjectExpenseVend
         self._upload_bill(expense)
 
         self.assertEqual(self._vendor_of(expense), (self.picked_vendor, 0))
+
+
+class TestABillThatChangesItsVendorMovesABillSetVendor(ProjectExpenseVendorCase):
+    """Approve re-matches a bill by the approver's GSTIN (#1820): a vendor the bill set on its paid Project Expense
+    follows it, to the new Vendor or to none; a vendor a person picked stays (#1812 review, #1823 x #1820)."""
+
+    def _approve(self, bill: str, gstin: str) -> None:
+        approver = self.users.make(ACCOUNTANT)
+        frappe.set_user(approver)
+        try:
+            approve_expense_bill(bill, **APPROVER_FIGURES, supplier_name="Test Godavari Suppliers",
+                                 supplier_gstin=gstin)
+        finally:
+            frappe.set_user("Administrator")
+
+    def _bill_set_vendor(self, expense: str) -> str:
+        bill = self._upload_bill(expense)
+        run_reading(bill, FakeReader(bill_read(split=False)))  # Matched, but waits for a person
+        self.assertEqual(self._vendor_of(expense), (self.bill_vendor, 1))
+        return bill
+
+    def test_approving_with_another_gstin_moves_the_bill_set_vendor_to_the_new_one(self):
+        expense = self._project_expense()
+        bill = self._bill_set_vendor(expense)
+
+        self._approve(bill, OTHER_GSTIN)
+
+        self.assertEqual(frappe.db.get_value("Expense Bill", bill, "vendor"), self.picked_vendor)
+        self.assertEqual(self._vendor_of(expense), (self.picked_vendor, 1))
+
+    def test_approving_with_no_gstin_clears_the_bill_set_vendor(self):
+        expense = self._project_expense()
+        bill = self._bill_set_vendor(expense)
+
+        self._approve(bill, "")
+
+        self.assertIsNone(frappe.db.get_value("Expense Bill", bill, "vendor"))
+        self.assertEqual(self._vendor_of(expense), (None, 0))
+
+    def test_approving_with_another_gstin_keeps_a_vendor_a_person_picked(self):
+        third = self._vendor(_gstin("24TPVXE4823K3Z"), "Test Narmada Stores")
+        expense = self._project_expense(vendor=third)
+        bill = self._upload_bill(expense)
+        run_reading(bill, FakeReader(bill_read(split=False)))
+
+        self._approve(bill, OTHER_GSTIN)
+
+        self.assertEqual(self._vendor_of(expense), (third, 0))
 
 
 class TestAnUnpaidProjectExpenseIsUntouchedByABill(ProjectExpenseVendorCase):

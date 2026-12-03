@@ -6,7 +6,10 @@
 * `take_bill_vendor(bill)`: when an Expense bill's Vendor is set (`vendor_by_gstin.put_vendor`, the one place, so
   every path: the reader, approve and confirm, the auto-link of waiting bills, the backfill), and the bill is its
   Expense's latest, not Rejected, and the Expense is a Project Expense that is paid (`PAID_STATUSES`) with no vendor,
-  the Expense takes the Vendor and `vendor_from_bill` records that a bill set it.
+  the Expense takes the Vendor and `vendor_from_bill` records that a bill set it. A bill re-matched to another
+  Vendor or to none (Approve, Confirm, #1820) moves a vendor it set with it.
+* `reread_bill_vendor(expense)`: a caller that holds the Expense and saves it after setting its bill's Vendor
+  (Approve) first takes what the bill wrote, so its save does not write the old vendor back.
 * `drop_bill_vendor(expense)`: rejecting the bill or a new bill replacing it clears a vendor a bill set, and only that.
 * `keep_bill_vendor` / `release_bill_vendor`: the Project Expense's own save (`ProjectExpenses.validate`). A person who
   picks another vendor (or clears it) makes it theirs (the flag clears); a save from a copy read before a bill set
@@ -36,21 +39,38 @@ FLAG = "vendor_from_bill"
 
 
 def take_bill_vendor(bill) -> None:
-    """Bill `bill`'s Vendor onto its Expense when it is a paid Project Expense with no vendor (the module docstring).
-    Raw: see the module docstring."""
+    """Bill `bill`'s Vendor onto its Expense when it is a paid Project Expense with no vendor, or with one a bill set
+    (the bill moved to another Vendor); a vendor a bill set is cleared when the bill now has none (the module
+    docstring). A person's vendor stays. Raw: see the module docstring."""
     if not (
         bill.doctype == BILL_DOCTYPE
-        and bill.get("vendor")
         and bill.get("expense_doctype") == PROJECT_EXPENSES
         and bill.get("is_latest")
         and bill.get("status") != REJECTED
     ):
         return
+    if not bill.get("vendor"):
+        frappe.db.sql(
+            f"""UPDATE "tab{PROJECT_EXPENSES}" SET vendor = NULL, {FLAG} = 0 WHERE name = %s AND {FLAG} = 1""",
+            (bill.expense,),
+        )
+        return
     frappe.db.sql(
         f"""UPDATE "tab{PROJECT_EXPENSES}" SET vendor = %s, {FLAG} = 1
-            WHERE name = %s AND COALESCE(vendor, '') = '' AND status IN %s""",
+            WHERE name = %s AND (COALESCE(vendor, '') = '' OR {FLAG} = 1) AND status IN %s""",
         (bill.vendor, bill.expense, tuple(PAID_STATUSES)),
     )
+
+
+def reread_bill_vendor(expense) -> None:
+    """Expense `expense` (held by the caller, read before its bill's Vendor was set) takes the vendor and flag its
+    bill wrote since, so the caller's save keeps them (`ProjectExpenses.validate` would otherwise read the old vendor
+    as a person's pick)."""
+    if expense.doctype != PROJECT_EXPENSES:
+        return
+    vendor, flag = frappe.db.get_value(PROJECT_EXPENSES, expense.name, ["vendor", FLAG])
+    expense.vendor = vendor
+    expense.set(FLAG, flag)
 
 
 def drop_bill_vendor(expense) -> None:

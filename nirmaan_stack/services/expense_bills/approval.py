@@ -25,7 +25,7 @@ from nirmaan_stack.services.card_invoices import FUTURE_INVOICE_DATE
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, REJECTED
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING, NOT_READ
 from nirmaan_stack.services.expense_bills.bill_details import BillDetails, put_details
-from nirmaan_stack.services.expense_bills.expense_vendor import drop_bill_vendor
+from nirmaan_stack.services.expense_bills.expense_vendor import drop_bill_vendor, reread_bill_vendor
 from nirmaan_stack.services.expense_bills.reading import READING_STOPPED, reading_stopped
 from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES, has_role_profile
 
@@ -56,6 +56,8 @@ def approve_bill(
     bill.approved_by = user
     bill.approved_on = now_datetime()
     bill.save(ignore_permissions=True)
+    # The bill's Vendor may have moved a vendor it set on the Expense (#1823): keep it through this save.
+    reread_bill_vendor(expense)
     expense.invoice_ref = number
     expense.invoice_date = day
     expense.save(ignore_permissions=True)
