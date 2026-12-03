@@ -19,16 +19,22 @@ export interface InvoiceUploadTarget {
     fieldname: string;
 }
 
+/** Loose uploads (no record to attach to) whose joined PDF is still named after an expense: `<expense>-invoice.pdf`. */
+export interface LooseNamedFor {
+    nameFor: string;
+}
+
 export function useInvoiceFilesUpload() {
     const { upload, loading } = useFrappeFileUpload();
     const { call: join, loading: joining } = useFrappePostCall<{ message: { file_url: string } }>(JOIN_API);
 
-    /** `nameFor` (loose only, no `target`): the expense a joined PDF is named after (`<expense>-invoice.pdf`). */
     const uploadInvoiceFiles = useCallback(async (
-        files: File[], target?: InvoiceUploadTarget, nameFor?: string,
+        files: File[], target?: InvoiceUploadTarget | LooseNamedFor,
     ): Promise<string> => {
+        const record = target && "docname" in target ? target : undefined;
+        const nameFor = target && "nameFor" in target ? target.nameFor : undefined;
         if (files.length === 1) {
-            const uploaded = await upload(files[0], target ? { ...target, isPrivate: true } : { isPrivate: true });
+            const uploaded = await upload(files[0], record ? { ...record, isPrivate: true } : { isPrivate: true });
             return uploaded.file_url as string;
         }
         const urls: string[] = [];
@@ -37,7 +43,8 @@ export function useInvoiceFilesUpload() {
         }
         const joined = await join({
             file_urls: urls,
-            ...(target ? { doctype: target.doctype, docname: target.docname } : nameFor ? { name_for: nameFor } : {}),
+            ...(record ? { doctype: record.doctype, docname: record.docname }
+                : nameFor ? { name_for: nameFor } : {}),
         });
         return joined.message.file_url;
     }, [upload, join]);

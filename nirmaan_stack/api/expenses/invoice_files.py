@@ -31,6 +31,8 @@ def join_invoice_files(
 
     `name_for` (Payment Done, whose user may not write the expense) only names a loose PDF `<expense>-invoice.pdf`,
     made safe for a file name: nothing is attached, so no permission is checked; its own save files it later.
+    Example: `{"file_urls": [...], "name_for": "NPE-0042"}` -> `{"file_url": "/private/files/NPE-0042-invoice.pdf"}`,
+    loose and the caller's.
 
     Example: `{"file_urls": ["/private/files/ticket.pdf", "/private/files/pass.jpg"], "doctype": "Non Project
     Expenses", "docname": "NPE-0042"}` -> `{"file_url": "/private/files/NPE-0042-invoice.pdf"}`.

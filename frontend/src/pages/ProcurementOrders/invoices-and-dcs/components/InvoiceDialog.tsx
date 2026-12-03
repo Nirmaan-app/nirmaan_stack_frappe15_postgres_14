@@ -245,11 +245,11 @@ export function InvoiceDialog<T extends DocumentType>({
   // "Goods returned? Yes" is offered only with lines matched to PO items; without them the answer
   // is price / discount (utils/invoiceCreditNote.settleCreditReason).
   const goodsReturnedOffered = offersGoodsReturned(lineMatch?.mappings);
-  const savedCreditReason =
+  const effectiveCreditReason =
     invoiceKind === "credit" ? settleCreditReason(creditReason, lineMatch?.mappings) : creditReason;
-  const creditSave = offersCreditNote ? creditNoteSave(invoiceKind, savedCreditReason) : null;
+  const creditSave = offersCreditNote ? creditNoteSave(invoiceKind, effectiveCreditReason) : null;
   // A Credit Note still waiting for its "Goods returned?" answer.
-  const creditReasonMissing = offersCreditNote && invoiceKind === "credit" && !savedCreditReason;
+  const creditReasonMissing = offersCreditNote && invoiceKind === "credit" && !effectiveCreditReason;
 
   // API hooks
   const { call: updateInvoiceApiCall, loading: updateInvoiceApiCallLoading } =
@@ -1267,7 +1267,7 @@ export function InvoiceDialog<T extends DocumentType>({
                       Goods returned? <span className="text-red-500">*</span>
                     </Label>
                     <RadioGroup
-                      value={savedCreditReason ?? ""}
+                      value={effectiveCreditReason ?? ""}
                       onValueChange={(value) => {
                         if (value === "returned" || value === "price") handleCreditReason(value);
                       }}
@@ -1285,7 +1285,7 @@ export function InvoiceDialog<T extends DocumentType>({
                           className={cn(
                             "flex items-start gap-2 rounded-md border px-3 py-2",
                             notOffered ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-                            savedCreditReason === reason && "border-primary bg-primary/5"
+                            effectiveCreditReason === reason && "border-primary bg-primary/5"
                           )}
                         >
                           <RadioGroupItem
@@ -1308,7 +1308,7 @@ export function InvoiceDialog<T extends DocumentType>({
                         saved as a price credit (Invoice Qty unchanged).
                       </p>
                     )}
-                    {goodsReturnedOffered && creditPick && creditReason === creditPick.reason && (
+                    {goodsReturnedOffered && creditPick && effectiveCreditReason === creditPick.reason && (
                       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                         <Sparkles className="h-3.5 w-3.5 flex-shrink-0 mt-px text-amber-700" />
                         <span>{creditPick.note} Change it if this is wrong.</span>
