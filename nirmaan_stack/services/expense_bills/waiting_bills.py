@@ -14,7 +14,7 @@ whatever a Vendor set on a bill runs (a Version, and any hook) runs for each.
 ⚠️ A BILL ANOTHER TRANSACTION HOLDS IS SKIPPED, NEVER WAITED FOR (`FOR UPDATE SKIP LOCKED`). An Expense Vendor is
 created on a connection of its own while its caller holds the bill it is for (`vendor_by_gstin._on_own_connection`):
 waiting for that bill would wait on the caller, which waits for the create. Whoever holds a bill sets its Vendor
-itself (Approve and Confirm through `bill_details.put_details`, a reading through `reading._link_vendor`). The
+itself (Approve and Confirm through `bill_details.put_details`, a reading through `reading.link_vendor`). The
 Expense is locked before its bill (THE ONE LOCK ORDER, the package docstring); a bill whose Expense is gone (a retired
 orphan, which no list shows) is skipped too.
 """
