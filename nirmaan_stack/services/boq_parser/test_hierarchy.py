@@ -1094,13 +1094,14 @@ class TestZeroChildrenPreambleDemotion(unittest.TestCase):
         from nirmaan_stack.services.boq_parser.hierarchy import _apply_zero_children_preamble_demotion_post_pass
         _apply_zero_children_preamble_demotion_post_pass(resolved_rows)
 
-    def _rp(self, idx, path, unit=None, rate_supply=None, rate_combined=None):
+    def _rp(self, idx, path, unit=None, rate_supply=None, rate_combined=None, qty=None):
         """Make a ResolvedRow wrapping a PREAMBLE ClassifiedRow."""
         from nirmaan_stack.services.boq_parser.hierarchy import ResolvedRow
         cr = _make_preamble(idx, str(idx))
         cr.unit = unit
         cr.rate_supply = rate_supply
         cr.rate_combined = rate_combined
+        cr.qty = qty
         return ResolvedRow(classified_row=cr, path=path)
 
     def _rl(self, idx, path):
@@ -1200,6 +1201,24 @@ class TestZeroChildrenPreambleDemotion(unittest.TestCase):
         self._run(rows)
         self.assertEqual(rows[0].classified_row.classification, RowClassification.LINE_ITEM)
         self.assertEqual(rows[1].classified_row.classification, RowClassification.PREAMBLE)
+
+    def test_leaf_preamble_with_a_quantity_above_zero_is_demoted_and_keeps_it(self):
+        rows = [self._rp(0, "1", qty=480.0)]
+        self._run(rows)
+        cr = rows[0].classified_row
+        self.assertEqual(cr.classification, RowClassification.LINE_ITEM)
+        self.assertEqual(cr.qty, 480.0)
+        self.assertFalse(cr.is_rate_only)
+
+    def test_leaf_preamble_with_a_zero_quantity_and_no_unit_or_rate_is_not_demoted(self):
+        rows = [self._rp(0, "1", qty=0.0)]
+        self._run(rows)
+        self.assertEqual(rows[0].classified_row.classification, RowClassification.PREAMBLE)
+
+    def test_preamble_with_children_and_a_quantity_is_not_demoted(self):
+        rows = [self._rp(0, "1", qty=20.0), self._rl(1, "1/2")]
+        self._run(rows)
+        self.assertEqual(rows[0].classified_row.classification, RowClassification.PREAMBLE)
 
 
 class TestPricedPreambleWithChildrenReviewFlag(unittest.TestCase):

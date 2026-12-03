@@ -836,13 +836,14 @@ def resolve_hierarchy(
 
 def _apply_zero_children_preamble_demotion_post_pass(resolved_rows: list[ResolvedRow]) -> None:
     """
-    Demote PREAMBLE rows that have zero tree children AND carry a unit or rate.
-    Real section-header preambles never have a unit or rate; if one does and it is
-    a leaf node in the resolved tree it was mis-classified and belongs as a
-    rate-only line item.
+    Demote PREAMBLE rows that have zero tree children AND carry a unit, a rate or a
+    quantity above zero. Real section-header preambles never have one; if one does and
+    it is a leaf node in the resolved tree it was mis-classified and belongs as a
+    line item.
     Must be called AFTER resolve_hierarchy() (needs path data) and BEFORE
     _apply_multi_area_post_pass().
-    Demoted rows: classification → LINE_ITEM, qty → 0.0, is_rate_only → True.
+    Demoted rows: classification → LINE_ITEM; one with no quantity above zero is
+    rate-only (qty → 0.0, is_rate_only → True), the other keeps its quantity.
     """
     # Step A: collect every path that is an ancestor of at least one other row
     paths_with_descendants: set[str] = set()
@@ -854,7 +855,7 @@ def _apply_zero_children_preamble_demotion_post_pass(resolved_rows: list[Resolve
         for i in range(1, len(segments)):
             paths_with_descendants.add("/".join(segments[:i]))
 
-    # Step B: demote leaf PREAMBLEs that have a unit or non-zero rate
+    # Step B: demote leaf PREAMBLEs that have a unit, a non-zero rate or a quantity above zero
     for row in resolved_rows:
         cr = row.classified_row
         if cr.classification != RowClassification.PREAMBLE:
@@ -871,11 +872,13 @@ def _apply_zero_children_preamble_demotion_post_pass(resolved_rows: list[Resolve
             or (cr.rate_install is not None and cr.rate_install > 0)
             or (cr.rate_combined is not None and cr.rate_combined > 0)
         )
-        if not (has_unit or has_rate):
+        has_qty = cr.qty is not None and cr.qty > 0
+        if not (has_unit or has_rate or has_qty):
             continue
         cr.classification = RowClassification.LINE_ITEM
-        cr.qty = 0.0
-        cr.is_rate_only = True
+        if not has_qty:
+            cr.qty = 0.0
+            cr.is_rate_only = True
         row.level = None
 
 
