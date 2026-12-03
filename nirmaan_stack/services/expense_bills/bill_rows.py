@@ -2,11 +2,11 @@
 # For license information, please see license.txt
 
 """The Expense bills of one pill, as Vendor Invoice Recon shows them (spec #1637, GLOSSARY *Expense bills*): the one
-SQL both screens read. All Invoices -> Cashbook / Credit Card lists every row (#1646); Pending Approval -> Cashbook /
-Credit Card lists the ones that wait for a person (#1644).
+SQL both screens read. All Invoices -> Cashbook / Credit Card / Other expenses lists every row (#1646, #1818); Pending
+Approval -> the same pills lists the ones that wait for a person (#1644).
 
-A pill is the Cashbook import's marker on the spend, or a card statement. One row per Expense bill, latest and
-history, with:
+A pill is the Cashbook import's marker on the spend, a card statement, or neither (Other expenses: an ordinary expense,
+paid by bank, #1818). One row per Expense bill, latest and history, with:
 
 * `bill_check`: a bill whose reading stopped shows Not read, with `reading.READING_STOPPED` as its reason (#1645);
 * `approval`: the bill's status, and Auto-approved for a Matched bill the system approved (`bill_list`);
@@ -14,7 +14,8 @@ history, with:
 * `invoice_no` / `invoice_date`: the bill's own; on the latest bill, else the ones typed on the Expense, which
   mirrors its latest bill;
 * `details_missing`: 1 when the bill is in Details missing (`bill_details.details_missing_sql`, #1816), else 0;
-* `paid_by`: the card holder, or the wallet holder on the statement line (else a Project Expense's own Paid by).
+* `paid_by`: the card holder, or the wallet holder on the statement line (else a Project Expense's own Paid by, as on
+  an ordinary expense).
 """
 
 from __future__ import annotations
@@ -39,11 +40,17 @@ class Pill(NamedTuple):
     condition: str
 
 
-#: The two pills: a wallet spend or a card spend (a refund of either needs no bill, #1673, #1709). Each is on either
-#: ledger: a card spend the import booked Non Project may be moved to a Won project (#1761, ADR-0039 Amendment F).
+#: An ordinary expense: neither the Cashbook marker nor a card statement (#1818). A refund of a wallet or card spend
+#: carries one of them, so it is never here (it needs no bill, #1673, #1709).
+OTHER_EXPENSE_SQL = "COALESCE(e.cashbook_batch, '') = '' AND COALESCE(e.credit_card_statement, '') = ''"
+
+#: The three pills: a wallet spend, a card spend (a refund of either needs no bill, #1673, #1709), and any other
+#: expense (#1818). Each is on either ledger: a card spend the import booked Non Project may be moved to a Won project
+#: (#1761, ADR-0039 Amendment F).
 KINDS = {
     "cashbook": Pill((PROJECT_EXPENSE, NON_PROJECT_EXPENSE), CASHBOOK_SPEND_SQL),
     "card": Pill((PROJECT_EXPENSE, NON_PROJECT_EXPENSE), CARD_SPEND_SQL),
+    "other": Pill((PROJECT_EXPENSE, NON_PROJECT_EXPENSE), OTHER_EXPENSE_SQL),
 }
 
 _ROWS_SQL = f"""

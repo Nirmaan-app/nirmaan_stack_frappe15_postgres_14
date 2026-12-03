@@ -25,8 +25,16 @@ from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING, NOT_READ
 from nirmaan_stack.services.expense_bills.bill_details import BillDetails, put_details
 from nirmaan_stack.services.expense_bills.reading import READING_STOPPED, reading_stopped
+from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES, has_role_profile
 
 REASON_REQUIRED = "Type the reason this bill is rejected."
+
+
+def is_bill_approver(user: str | None) -> bool:
+    """Does `user` approve Expense bills: the Vendor Invoice approvers (Admin, Accountant, Accountant Lead), as
+    `api/expenses/expense_bill_approval` checks? An Expense Request they approve carries its bill approved in their
+    name (#1818)."""
+    return bool(user) and has_role_profile(user, INVOICE_APPROVAL_PROFILES)
 
 
 def approve_bill(

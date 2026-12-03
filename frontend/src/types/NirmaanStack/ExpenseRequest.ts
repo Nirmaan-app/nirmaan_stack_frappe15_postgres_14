@@ -111,6 +111,10 @@ export interface ExpenseRequest {
    *  because it depends on the amount, the raiser and whether the caller is L1 (an Admin's review
    *  is the L1 step, #1499). Never re-derive it here. */
   target_status?: "Approved" | "Requested" | "CEO Pending";
+  /** Whether THIS caller approving it approves its invoice as an Expense bill in their name at once (#1818): the
+   *  request carries an invoice and the caller approves Expense bills. The approve dialog then asks for the bill's
+   *  total, base and GST. Server-computed (`convert.approves_bill_at_once`). */
+  approves_bill_at_once?: boolean;
   /** Who gets paid (ADR-0033, #1436): the request's own pay-to account, copied from the Payee picked
    *  or the vendor's Payee; approval copies it onto the Expense as it is. Null when it has none. */
   pay_to?: PayToAccount | null;

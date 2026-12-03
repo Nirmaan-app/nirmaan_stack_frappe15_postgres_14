@@ -45,7 +45,7 @@ export const ApproveBillDialog = ({ row, submitting, onSubmit, onClose }: BillDe
                 <DialogHeader>
                     <DialogTitle>Approve bill</DialogTitle>
                     <DialogDescription>
-                        {`${row.expense}, spent ${formatDate(row.payment_date)}. ${billCheckText(row)}`}
+                        {`${row.expense}, ${row.payment_date ? `spent ${formatDate(row.payment_date)}` : "not paid yet"}. ${billCheckText(row)}`}
                     </DialogDescription>
                 </DialogHeader>
                 <Form {...form}>

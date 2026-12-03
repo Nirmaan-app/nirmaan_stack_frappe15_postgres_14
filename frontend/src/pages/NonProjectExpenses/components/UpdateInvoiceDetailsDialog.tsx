@@ -1,7 +1,7 @@
 // src/pages/non-project-expenses/components/UpdateInvoiceDetailsDialog.tsx
 
 import React, { useState, useEffect, useCallback } from "react";
-import { useFrappeUpdateDoc, useFrappeFileUpload } from "frappe-react-sdk";
+import { useFrappeFileUpload } from "frappe-react-sdk";
 import { TailSpin } from "react-loader-spinner";
 import { formatDate as formatDateFns } from "date-fns";
 import { X, Paperclip, Download, AlertTriangle } from "lucide-react";
@@ -22,6 +22,7 @@ import SITEURL from "@/constants/siteURL";
 import { cn } from "@/lib/utils";
 import { getFrappeError } from "@/utils/frappeErrors";
 import { invoiceAttachmentUrl } from "@/utils/porterExpense";
+import { useSaveExpenseEdit } from "@/hooks/useExpenseDecision";
 import {
     type BillFigureField, type BillFigures, BILL_FIGURE_FIELDS, billFiguresDefaults, billFiguresErrors, billFiguresPayload,
 } from "@/pages/tasks/invoices/utils/billFigures";
@@ -88,7 +89,8 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     const cardMode = !!cardSave;
     const fileRequired = requireAttachment || cardMode;
     const { toast } = useToast();
-    const { updateDoc, loading: updateLoading } = useFrappeUpdateDoc();
+    // A new invoice file becomes the Expense's Expense bill on the server (#1818).
+    const { save: saveEdit, loading: updateLoading } = useSaveExpenseEdit(doctype);
     const { upload, loading: uploadLoading } = useFrappeFileUpload();
 
     const [formState, setFormState] = useState<InvoiceFormState>({ invoice_date: "", invoice_ref: "" });
@@ -198,7 +200,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                     ...(showFigures ? billFiguresPayload(figures) : {}),
                 });
             } else {
-                await updateDoc(doctype, expense.name, dataToUpdate);
+                await saveEdit(expense.name, dataToUpdate);
             }
             toast({ title: "Success", description: "Invoice details updated.", variant: "success" });
             onSuccess?.();

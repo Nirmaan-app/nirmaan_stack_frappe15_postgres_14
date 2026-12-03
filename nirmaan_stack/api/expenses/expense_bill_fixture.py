@@ -31,3 +31,27 @@ def purge_expense_bills(expenses: list[str]) -> None:
     bills = frappe.get_all(BILL_DOCTYPE, filters={"expense": ["in", expenses]}, pluck="name") if expenses else []
     if bills:
         purge_records(BILL_DOCTYPE, bills)
+
+
+#: An approver's figures for a bill: the total, base and GST an approval that approves a bill at once requires (spec
+#: #1812, #1814). Passing them where no bill is approved at once changes nothing.
+APPROVER_FIGURES = {"invoice_amount": "1180", "invoice_base_amount": "1000", "invoice_gst_amount": "180"}
+
+
+def purge_request_bills(case, request_filters: dict) -> None:
+    """For the rest of `case`'s test: capture the queue (`capture_jobs`), and after it purge the Expense bills of the
+    Expenses made from the Expense Requests `request_filters` finds. An Expense Request's invoice becomes its Expense's
+    bill (#1818), and a deleted Expense keeps its bills, so a suite that deletes the Expenses purges them first."""
+    capture_jobs(case)
+
+    def purge():
+        frappe.db.rollback()
+        requests = frappe.get_all("Expense Request", filters=request_filters, pluck="name")
+        expenses = [
+            name
+            for doctype in ("Project Expenses", "Non Project Expenses")
+            for name in (frappe.get_all(doctype, filters={"request_id": ["in", requests]}, pluck="name") if requests else [])
+        ]
+        purge_expense_bills(expenses)
+
+    case.addCleanup(purge)

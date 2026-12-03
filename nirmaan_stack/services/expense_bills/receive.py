@@ -1,7 +1,9 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and contributors
 # For license information, please see license.txt
 
-"""THE ONE ENTRY POINT for a bill landing on a wallet spend or a card spend (#1639, spec #1637, ADR-0045).
+"""THE ONE ENTRY POINT for a bill landing on an Expense (#1639, spec #1637, ADR-0045): a wallet spend, a card spend,
+or since #1818 (spec #1812) an ordinary expense, paid by bank. A card or wallet refund and a Porter expense take no
+Expense bill (`takes_expense_bill`).
 
 `receive_bill` mirrors the file (and any number and date a person typed) onto the Expense, records the Expense
 bill as Checking -- the previous one of that Expense stays as history, no longer latest -- and queues its reading
@@ -9,7 +11,7 @@ bill as Checking -- the previous one of that Expense stays as history, no longer
 recorded Not checked at once, its total the line amount, and is never read. It never refuses a bill and never waits for the reading
 (GLOSSARY *Bill check*: a Bill check never stops a bill from being attached).
 
-Every code path that writes `invoice_attachment` on a wallet spend or a card spend must come through here;
+Every code path that writes `invoice_attachment` on an Expense that takes a bill must come through here;
 `services/expense_bills/test_bill_writers.py` proves it, and names every other writer of the field with its reason.
 """
 
@@ -35,11 +37,21 @@ from nirmaan_stack.services.outflow_import.expense_links import list_expense_lin
 
 
 def is_wallet_or_card_spend(doc) -> bool:
-    """Is Expense `doc` a wallet spend or a card spend, the only Expenses whose bill is an Expense bill? A card refund
+    """Is Expense `doc` a wallet spend or a card spend, whose bill is compared with its statement line? A card refund
     (#1673) or a wallet refund (#1709) is neither: it needs no bill (`card_invoices`)."""
     return is_cashbook_spend(doc.get("cashbook_batch"), doc.get("amount")) or is_card_spend(
         doc.get("credit_card_statement"), doc.get("amount")
     )
+
+
+def takes_expense_bill(doc) -> bool:
+    """Does an invoice put on Expense `doc` become an Expense bill (GLOSSARY *Expense bill*, #1818)? Every Expense's
+    does, but a card or wallet refund's (it needs no bill: it carries the statement or the Cashbook marker at minus its
+    amount) and a Porter expense's (its invoice is the shared Porter Invoice, spec #1812 story 53)."""
+    if doc.get("porter_order"):
+        return False
+    refund = doc.get("cashbook_batch") or doc.get("credit_card_statement")
+    return not refund or is_wallet_or_card_spend(doc)
 
 
 def receive_bill(
@@ -54,6 +66,7 @@ def receive_bill(
     details: BillDetails | None = None,
     system_approve: bool = False,
     file_stays: bool = False,
+    uploaded_by: str | None = None,
 ) -> str:
     """File `file_url` as Expense `doc`'s bill (`doc` read `FOR UPDATE` by the caller) and record it; returns the
     Expense bill's name. Saves `doc` through the document layer (its `doc_events` run). Never commits: the caller
@@ -75,6 +88,9 @@ def receive_bill(
     Its Bill check still runs and records its verdict, remark and read figures, and a Matched one still fills the
     number and date as on a Pending bill (`reading.record_check`).
 
+    `uploaded_by` is who attached the file when that is not `user` (an Expense Request's raiser, whose bill its
+    approver approves, #1818); `user` by default.
+
     `file_stays` keeps the file's one `File` where it is (an open Collect payment's bill stored on its line before
     #1708 stays there; `patches/v3_0/create_open_collect_payment_expenses`): the URL is
     written after the save, raw, so Frappe's attach-on-save hook mints no `File` on the Expense sharing its stored
@@ -94,7 +110,9 @@ def receive_bill(
         frappe.db.set_value(doc.doctype, doc.name, "invoice_attachment", url, update_modified=False)
         doc.invoice_attachment = url
 
-    line, line_amount = statement_line_of(doc.doctype, doc.name, doc.amount)
+    line, line_amount = (
+        statement_line_of(doc.doctype, doc.name, doc.amount) if is_wallet_or_card_spend(doc) else (None, money(doc.amount))
+    )
     retire_bills(doc.doctype, doc.name)
     merged = Reading(ReadFailed("A merged file is not read.")) if bill_count > 1 else None
     verdict = check_bill(merged.read, line_amount, bill_count) if merged is not None else None
@@ -105,7 +123,7 @@ def receive_bill(
             "expense": doc.name,
             "is_latest": 1,
             "bill_file": url,
-            "uploaded_by": user,
+            "uploaded_by": uploaded_by or user,
             "status": PENDING,
             "statement_line": line,
             "line_amount": float(line_amount),
@@ -127,6 +145,37 @@ def receive_bill(
     else:
         record_check(bill.name, merged, verdict)
     return bill.name
+
+
+INVOICE_FIELDS = ("invoice_date", "invoice_ref", "invoice_attachment")
+
+
+def put_invoice(
+    doc, invoice: dict, user: str, *, approve: bool = False, details: BillDetails | None = None
+) -> str | None:
+    """Put `invoice` on Expense `doc` (read `FOR UPDATE` by the caller) and save it elevated: the one way a person's
+    invoice reaches an Expense (#1818: Mark as Paid, the Payment Done upload, the raiser adding it later, the edit
+    dialogs). Returns the new Expense bill's name, or None when no bill landed.
+
+    `invoice` holds any of `INVOICE_FIELDS`: a field given replaces the stored one, a blank one clears it, a field
+    left out keeps it. A new file on an Expense that takes a bill (`takes_expense_bill`) is filed by `receive_bill` as
+    its Expense bill, with `approve` and `details` as there; anything else (the number or date alone, a cleared file, a
+    refund's or Porter expense's file) is written as given. Never commits."""
+    for field in INVOICE_FIELDS:
+        if field in invoice:
+            value = invoice[field]
+            invoice = {**invoice, field: (value.strip() if isinstance(value, str) else value) or None}
+    if "invoice_ref" in invoice:
+        doc.invoice_ref = invoice["invoice_ref"]
+    if "invoice_date" in invoice:
+        doc.invoice_date = invoice["invoice_date"]
+    new_file = invoice.get("invoice_attachment")
+    if new_file and new_file != (doc.invoice_attachment or "") and takes_expense_bill(doc):
+        return receive_bill(doc, new_file, doc.invoice_ref, doc.invoice_date, user, approve=approve, details=details)
+    if "invoice_attachment" in invoice:
+        doc.invoice_attachment = new_file
+    doc.save(ignore_permissions=True)
+    return None
 
 
 def retire_bills(doctype: str, expense: str) -> None:
@@ -179,8 +228,9 @@ def move_bills(old_doctype: str, old: str, new_doctype: str, new: str) -> None:
 
 
 def statement_line_of(doctype: str, expense: str, expense_amount) -> tuple[str | None, Decimal]:
-    """The statement line that recorded the spend and that line's amount, read through the one live-link read
-    (`outflow_import.expense_links.list_expense_lines`).
+    """The statement line that recorded a wallet spend or a card spend and that line's amount, read through the one
+    live-link read (`outflow_import.expense_links.list_expense_lines`). An ordinary expense's bill is never compared
+    with a line (bank lines that settle it may be many, ADR-0027): `receive_bill` compares it with its own amount.
 
     A wallet spend or a card spend is made from exactly one line, its amount equal to the line's at creation, so its
     one line is the one. Should it carry several, the latest is taken. An Expense with no line (none is expected),

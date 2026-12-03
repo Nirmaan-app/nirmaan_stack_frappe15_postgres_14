@@ -24,6 +24,7 @@ from nirmaan_stack.api.expense_requests.create import create_expense_request
 from nirmaan_stack.api.expense_requests.read import get_expense_request, get_my_expense_requests
 from nirmaan_stack.api.expense_requests.review import approve_expense_request
 from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
+from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_request_bills
 from nirmaan_stack.api.expense_requests.update import update_expense_request
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
@@ -82,6 +83,8 @@ class TestARequestReadsAgainstItsOwnForm(ExpenseTypeFlagGuard, FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		routing.clear_cache()
+		# Approved by the Administrator, a bill approver, a request's bill is an Expense bill approved at once (#1818).
+		purge_request_bills(self, {"owner": PM_USER})
 		self.expense_type = self._make_type(BEFORE)
 
 	def tearDown(self):
@@ -129,7 +132,7 @@ class TestARequestReadsAgainstItsOwnForm(ExpenseTypeFlagGuard, FrappeTestCase):
 		frappe.db.commit()
 
 	def _expense(self, name):
-		created = approve_expense_request(name)["created_expense"]
+		created = approve_expense_request(name, **APPROVER_FIGURES)["created_expense"]
 		return frappe.db.get_value("Non Project Expenses", created,
 		                           ["description", "invoice_attachment"], as_dict=True)
 

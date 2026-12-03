@@ -1,7 +1,7 @@
 // src/pages/ProjectExpenses/components/EditProjectExpenseDialog.tsx
 
 import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { useFrappeUpdateDoc, useFrappeFileUpload, useFrappeGetDocList } from "frappe-react-sdk";
+import { useFrappeFileUpload, useFrappeGetDocList } from "frappe-react-sdk";
 import { TailSpin } from "react-loader-spinner";
 import { formatDate as formatDateFns } from "date-fns";
 import { Check, ChevronsUpDown, Download } from "lucide-react";
@@ -36,7 +36,7 @@ import { parseNumber } from "@/utils/parseNumber";
 import { useDialogStore } from "@/zustand/useDialogStore";
 import { queryKeys, getProjectExpenseTypeListOptions } from "@/config/queryKeys";
 import { useCEOHoldGuard } from "@/hooks/useCEOHoldGuard";
-import { useExpenseFieldAccess } from "@/hooks/useExpenseDecision";
+import { useExpenseFieldAccess, useSaveExpenseEdit } from "@/hooks/useExpenseDecision";
 import { mayEditExpenseField } from "@/utils/expenses/expenseDecision";
 import { isPaidExpense } from "@/pages/ProjectPayments/config/queueRowActions";
 import SITEURL from "@/constants/siteURL";
@@ -134,7 +134,8 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
     const [expenseTypePopoverOpen, setExpenseTypePopoverOpen] = useState(false);
     const commandListRef = useRef<HTMLDivElement>(null);
 
-    const { updateDoc, loading } = useFrappeUpdateDoc();
+    // A new invoice file becomes the Expense's Expense bill on the server (#1818).
+    const { save: saveEdit, loading } = useSaveExpenseEdit(DOCTYPE);
     const { upload, loading: uploadLoading } = useFrappeFileUpload();
     const { data: vendorsData, isLoading: vendorsLoading } = useFrappeGetDocList<Vendors>("Vendors", { fields: ["name", "vendor_name"], limit: 0 });
     const { data: projectsData, isLoading: projectsLoading } = useFrappeGetDocList<Projects>("Projects", {
@@ -259,7 +260,7 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
             // Only what the server lets this caller change (the payment date / ref are never sent).
             const dataToUpdate = Object.fromEntries(Object.entries(changes).filter(([field]) => mayEdit(field)));
 
-            await updateDoc(DOCTYPE, expenseToEdit.name, dataToUpdate);
+            await saveEdit(expenseToEdit.name, dataToUpdate);
             await payTo.apply(payee);
             toast({ title: "Success", description: "Expense updated successfully.", variant: "success" });
             closeDialog();

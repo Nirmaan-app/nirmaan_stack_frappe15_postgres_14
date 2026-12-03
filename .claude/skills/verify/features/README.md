@@ -173,6 +173,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   approved Expense bills lacking their total, base or GST; Confirm (Admin, Accountants) shows the file beside the
   prefilled figures and saves them, leaving the approval as it is (#1816, spec #1812). Walked by
   `BIN/walk_details_missing.py`.
+- [Ordinary expense bills](./ordinary_expense_bills.md): every invoice put on a Project or Non Project Expense
+  becomes an Expense bill (#1818, spec #1812), compared with the Expense's own amount; All Invoices and Pending
+  Invoice Approvals list them under Other expenses. Walked by `BIN/walk_ordinary_expense_bills.py`.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber

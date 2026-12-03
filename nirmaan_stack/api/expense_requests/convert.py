@@ -29,6 +29,9 @@ from nirmaan_stack.api.expense_requests.flatten import (
 # `applicable_format` lives in `form_snapshot`; imported here too because the append-only patch
 # `v3_0.freeze_expense_request_forms` reads it from this module.
 from nirmaan_stack.api.expense_requests.form_snapshot import applicable_format, governing_form  # noqa: F401
+from nirmaan_stack.services.expense_bills.approval import is_bill_approver
+from nirmaan_stack.services.expense_bills.bill_details import require_details
+from nirmaan_stack.services.expense_bills.receive import receive_bill
 from nirmaan_stack.services.expense_decision import starting_status
 from nirmaan_stack.services.expense_statuses import REQUEST_APPROVED
 from nirmaan_stack.services.outflow_import.ledgers import (
@@ -106,7 +109,16 @@ def target_status(req, reviewer: str | None = None) -> str:
 	return starting_status(req.amount, req.get("owner"), reviewer).status
 
 
-def create_ledger_row(req):
+def approves_bill_at_once(req, reviewer: str | None) -> bool:
+	"""Does `reviewer` approving `req` approve its invoice as an Expense bill in their name at once (#1818, spec #1812
+	story 3)? When the request carries an invoice file and the reviewer approves Expense bills
+	(`expense_bills.approval.is_bill_approver`); the review dialog then asks for the bill's total, base and GST. An HR
+	reviewer's approval, or a request recorded without review, gives a Pending bill."""
+	return bool(reviewer) and is_bill_approver(reviewer) and bool(
+		request_invoice(req.get("source_data"), governing_form(req)).get("invoice_attachment"))
+
+
+def create_ledger_row(req, reviewer: str | None = None, figures: dict | None = None):
 	"""Write the ledger row for an approved request.
 
 	⚠️ `status` IS DELIBERATELY NOT SET (owner ruling, 2026-08-20, REVERSING the earlier
@@ -129,8 +141,16 @@ def create_ledger_row(req):
 	It needs the ledger's own Approve -- and that queue held 7 stranded rows when this shipped.
 	If nobody works it, a large approved request never gets paid. The old text said ₹5,000 and
 	"admin-only"; the threshold moved (10,000 -> 15,000) and L1 is the Admin profile (`expense_decision.is_l1`, #1497).
+
+	THE INVOICE BECOMES AN EXPENSE BILL (#1818): its file goes through the one bill writer
+	(`expense_bills.receive.receive_bill`), uploaded by the raiser; approved at once in `reviewer`'s name with their
+	`figures` (the total, base and GST required, `bill_details.require_details`) when `approves_bill_at_once`, else
+	Pending and read like any other bill. `figures` is not used otherwise.
 	"""
 	doctype = target_doctype(req)
+	at_once = approves_bill_at_once(req, reviewer)
+	# Checked before anything is written, so a missing figure refuses the approval whole.
+	details = require_details(**(figures or {})) if at_once else None
 	source_format = governing_form(req)
 
 	values = {
@@ -152,7 +172,9 @@ def create_ledger_row(req):
 	# invoice?", and carried under the native keys onto the Expense's own invoice columns.
 	# A request raised before that, against a form slot declaring
 	# `"maps_to": "invoice_attachment"`, still has its file carried from that slot.
-	values.update(request_invoice(req.source_data, source_format))
+	invoice = request_invoice(req.source_data, source_format)
+	bill_file = invoice.pop("invoice_attachment", None)
+	values.update(invoice)
 	if doctype == PROJECT_EXPENSE_DOCTYPE:
 		# `Non Project Expenses` has NEITHER of these columns, so both are project-only.
 		# ⚠️ The vendor is copied as a plain field, exactly like the project -- it reached the
@@ -169,6 +191,9 @@ def create_ledger_row(req):
 	# carried none (`services/payees/pay_to.fill_from_vendor`).
 	copy_pay_to(req, row)
 	row.insert(ignore_permissions=True)
+	if bill_file:
+		receive_bill(row, bill_file, row.invoice_ref, row.invoice_date, reviewer if at_once else req.owner,
+		             approve=at_once, details=details, uploaded_by=req.owner)
 	# The Expense is the RAISER's, not the reviewer's who approved it (spec #1494): "Raised by" and
 	# "Payment Raised By Me" read its `owner`, and Frappe stamps the session user on insert. Raw on
 	# purpose: no hook or rule reads an Expense's owner (the approval path reads the request's,
@@ -178,7 +203,7 @@ def create_ledger_row(req):
 	return row
 
 
-def approve_request(req, reviewer: str | None = None):
+def approve_request(req, reviewer: str | None = None, figures: dict | None = None):
 	"""Approve `req` and create its Expense; return the Expense. The ONE approve path, for a
 	Reviewer's approval (`review.approve_expense_request`, `reviewer` = the caller) and for approval
 	on submit (`create`, Records without review: no `reviewer`, `approved_on_submit` says why).
@@ -187,6 +212,9 @@ def approve_request(req, reviewer: str | None = None):
 	request's `reviewed_by` (`approval_raiser.expense_reviewer`), because an L1 review is the L1
 	step (`expense_decision.starting_status`, #1499). Never commits: the caller owns the
 	transaction, and a failure in the insert must take the request's approval back with it.
+
+	`figures` are the reviewer's total, base, GST and supplier for the request's bill when their approval approves it
+	at once (`approves_bill_at_once`, #1818).
 	"""
 	req.status = REQUEST_APPROVED
 	if reviewer:
@@ -195,4 +223,4 @@ def approve_request(req, reviewer: str | None = None):
 	else:
 		req.approved_on_submit = 1
 	req.save(ignore_permissions=True)
-	return create_ledger_row(req)
+	return create_ledger_row(req, reviewer, figures)

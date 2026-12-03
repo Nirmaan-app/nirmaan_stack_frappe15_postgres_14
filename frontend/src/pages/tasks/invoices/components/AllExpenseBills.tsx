@@ -1,5 +1,5 @@
 /**
- * All Invoices -> Cashbook / Credit Card (#1646, spec #1637, GLOSSARY *Expense bills*): every Expense bill of the
+ * All Invoices -> Cashbook / Credit Card / Other expenses (#1646, #1818, GLOSSARY *Expense bills*): every Expense bill of the
  * pill, latest and history, with its Bill check and approval. Server mode: paged, filtered, sorted and searched by
  * `api/expenses/all_expense_bills.get_all_expense_bills`; the pill rides as the filter `["kind", "=", <pill>]`.
  * Read again shows on a latest Not read bill that was not rejected, for whoever may read it again (`offersReadAgain`).
@@ -37,6 +37,12 @@ const FACETS = {
     approval: { title: "Approval", options: BILL_APPROVAL_STATUSES.map((v) => ({ label: v, value: v })) },
     is_latest: { title: "Bill", options: BILL_HISTORY_OPTIONS },
     details_missing: { title: "Details", options: DETAILS_MISSING_OPTIONS },
+};
+
+const EXPORT_FILE_NAMES: Record<ExpenseBillKind, string> = {
+    cashbook: "Cashbook_Bills",
+    card: "Credit_Card_Bills",
+    other: "Other_Expense_Bills",
 };
 
 interface AllExpenseBillsProps {
@@ -104,7 +110,7 @@ export const AllExpenseBills: React.FC<AllExpenseBillsProps> = ({ kind }) => {
                 onExport="default"
                 onExportAll={exportAllRows}
                 isExporting={isExporting}
-                exportFileName={kind === "card" ? "Credit_Card_Bills" : "Cashbook_Bills"}
+                exportFileName={EXPORT_FILE_NAMES[kind]}
                 showRowSelection={false}
             />
             {confirming && (

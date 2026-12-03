@@ -11,13 +11,13 @@ import { ColumnDef } from "@tanstack/react-table";
 import { TruncatedText } from "@/components/common/TruncatedText";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/utils/FormatDate";
 import { formatForReport } from "@/utils/FormatPrice";
 import { dateFilterFn, facetedFilterFn } from "@/utils/tableFilters";
 
 import { type PendingExpenseBillRow, billCheckText } from "../utils/expenseBillApprovalView";
 import {
     BillCheckResultCell, FileLinkCell, InvoiceNoDateCell, MoneyCell, invoiceNoDateText, rightAlignedHeader,
+    spendDate,
 } from "./ExpenseBillCells";
 
 interface ExpenseBillApprovalColumnOptions {
@@ -37,10 +37,10 @@ export const getExpenseBillApprovalColumns = ({
         accessorKey: "payment_date",
         size: 130,
         header: ({ column }) => <DataTableColumnHeader column={column} title="Spend date" />,
-        cell: ({ row }) => <div className="whitespace-nowrap">{formatDate(row.original.payment_date)}</div>,
+        cell: ({ row }) => <div className="whitespace-nowrap">{spendDate(row.original.payment_date)}</div>,
         filterFn: dateFilterFn,
         enableGlobalFilter: false,
-        meta: { exportHeaderName: "Spend date", exportValue: (row: PendingExpenseBillRow) => formatDate(row.payment_date) },
+        meta: { exportHeaderName: "Spend date", exportValue: (row: PendingExpenseBillRow) => spendDate(row.payment_date) },
     },
     {
         accessorKey: "line_amount",

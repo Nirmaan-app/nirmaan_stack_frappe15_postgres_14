@@ -29,6 +29,11 @@ NOT_CHECKED = "Not checked"
 #: difference (spec story 3).
 TOLERANCE = Decimal("1")
 
+#: What a bill's total is compared with, as the Mismatched reason names it: a wallet or card spend's statement line,
+#: or the expense's own amount when it has no line (an ordinary expense, #1818; GLOSSARY *Bill check*).
+STATEMENT_LINE = "the statement line"
+THE_EXPENSE = "the expense"
+
 
 def money(value) -> Decimal:
     """`value` as a Decimal in rupees, to the paisa (a Currency column, a float, a string; None as 0): the one
@@ -91,8 +96,11 @@ class BillVerdict:
         return self.matched and self.split is not None
 
 
-def check_bill(read: BillRead | ReadFailed, line_amount: Decimal, bill_count: int = 1) -> BillVerdict:
-    """The Bill check of one bill against `line_amount`, the amount of the statement line that recorded the spend.
+def check_bill(
+    read: BillRead | ReadFailed, line_amount: Decimal, bill_count: int = 1, against: str = STATEMENT_LINE
+) -> BillVerdict:
+    """The Bill check of one bill against `line_amount`, the amount of the statement line that recorded the spend, or
+    the expense's own amount when it has none (`against` names which, `THE_EXPENSE`, for the Mismatched reason).
 
     * Not checked -- the spend carries several bills (`bill_count` > 1): a merged file gives one guessed total, so
       the line amount is taken as its total and no number or date is filled. The reader's output is ignored.
@@ -114,7 +122,7 @@ def check_bill(read: BillRead | ReadFailed, line_amount: Decimal, bill_count: in
     if abs(read.total - line_amount) > TOLERANCE:
         return BillVerdict(
             MISMATCHED,
-            f"The bill's total is {rupees(read.total, paise=True)}; the statement line is "
+            f"The bill's total is {rupees(read.total, paise=True)}; {against} is "
             f"{rupees(line_amount, paise=True)}.",
         )
     return BillVerdict(

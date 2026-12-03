@@ -15,7 +15,8 @@ export interface AllExpenseBillRow {
     expense: string;
     expense_doctype: "Project Expenses" | "Non Project Expenses";
     /** The spend date. */
-    payment_date: string;
+    /** None on an Other expenses bill whose Expense is not paid yet (#1818). */
+    payment_date: string | null;
     /** The amount of the statement line the bill was compared against. */
     line_amount: number;
     /** The bill's total (incl. GST) the reader found; null unless the bill was compared (Matched / Mismatched). */

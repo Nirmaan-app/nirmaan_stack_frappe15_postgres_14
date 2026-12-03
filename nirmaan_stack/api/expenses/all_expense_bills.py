@@ -1,11 +1,12 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and contributors
 # For license information, please see license.txt
 
-"""Vendor Invoice Recon -> All Invoices -> Cashbook / Credit Card (#1646, spec #1637, GLOSSARY *Expense bills*):
+"""Vendor Invoice Recon -> All Invoices -> Cashbook / Credit Card / Other expenses (#1646, spec #1637, #1818,
+GLOSSARY *Expense bills*):
 every Expense bill of the pill, latest and history, paged, filtered and searched on the server.
 
 URL: /api/method/nirmaan_stack.api.expenses.all_expense_bills.get_all_expense_bills, in the data-table contract
-(`services/list_page.py`). The pill comes as the filter `["kind", "=", "cashbook" | "card"]` (the hook refetches on a
+(`services/list_page.py`). The pill comes as the filter `["kind", "=", "cashbook" | "card" | "other"]` (the hook refetches on a
 filter change). Rows are `services/expense_bills/bill_rows.py`'s, the ones Pending Approval reads too.
 
 Gate: the Vendor Invoice approvers (Admin, Accountant, Accountant Lead), as Pending Approval's pills.
@@ -42,7 +43,7 @@ def get_all_expense_bills(
     for_export=False,
     **kwargs,
 ) -> dict:
-    """One page of the Expense bills on the pill `filters` names (`["kind", "=", "cashbook" | "card"]`), newest bill
+    """One page of the Expense bills on the pill `filters` names (`["kind", "=", "cashbook" | "card" | "other"]`), newest bill
     first unless `order_by` says otherwise.
 
     Each row: `name` (the Expense bill), `expense`, `expense_doctype`, `payment_date` (the spend date), `line_amount`,

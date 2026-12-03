@@ -19,6 +19,7 @@ import {
     AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
     AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
@@ -33,6 +34,9 @@ import { PAYEE_RULE, asPayeeRule, noAccountReviewLine, payeeAccountLine } from "
 import { bankLine } from "@/utils/payees/payeeForm";
 import type { ExpenseRequest, StayDuplicate } from "@/types/NirmaanStack/ExpenseRequest";
 import DuplicateStayNote from "@/components/common/DuplicateStayNote";
+import {
+    type BillFigureField, type BillFigures, BILL_FIGURE_FIELDS, billFiguresDefaults, billFiguresErrors, billFiguresPayload,
+} from "@/pages/tasks/invoices/utils/billFigures";
 
 export type ReviewAction = "approve" | "reject";
 
@@ -67,13 +71,21 @@ export const ReviewActionDialog: React.FC<Props> = ({
     const { toast } = useToast();
     const [comment, setComment] = useState("");
     const [busy, setBusy] = useState(false);
+    // The bill's figures, asked when approving approves its invoice as an Expense bill at once (#1818).
+    const [figures, setFigures] = useState<BillFigures>(billFiguresDefaults());
+    const [figureErrors, setFigureErrors] = useState<Partial<Record<BillFigureField, string>>>({});
 
     const { call: approve } = useFrappePostCall(
         "nirmaan_stack.api.expense_requests.review.approve_expense_request");
     const { call: reject } = useFrappePostCall(
         "nirmaan_stack.api.expense_requests.review.reject_expense_request");
 
-    useEffect(() => { if (action) setComment(""); }, [action, request?.name]);
+    useEffect(() => {
+        if (!action) return;
+        setComment("");
+        setFigures(billFiguresDefaults());
+        setFigureErrors({});
+    }, [action, request?.name]);
 
     const isReject = action === "reject";
     const blocked = busy || (isReject && !comment.trim());
@@ -86,6 +98,7 @@ export const ReviewActionDialog: React.FC<Props> = ({
     const detail = enriched?.detail ?? [];
     const attachments = attachmentsFromSourceData(enriched?.source_data);
     const noAccountLine = noAccountReviewLine(r?.payee_rule, r?.type ?? "");
+    const askFigures = !isReject && !!enriched?.approves_bill_at_once;
 
     // Read-only, and fetched ONLY while the dialog is open -- the reviewer is the control
     // point, so this is where it earns its cost. `undefined` vs `null` as the swrKey is the
@@ -105,13 +118,18 @@ export const ReviewActionDialog: React.FC<Props> = ({
 
     const run = async () => {
         if (!request || !action || blocked) return;
+        if (askFigures) {
+            const errors = billFiguresErrors(figures);
+            setFigureErrors(errors);
+            if (Object.keys(errors).length > 0) return;
+        }
         setBusy(true);
         try {
             if (isReject) {
                 await reject({ name: request.name, comment: comment.trim() });
                 toast({ title: "Rejected", description: request.name, variant: "success" });
             } else {
-                const res = await approve({ name: request.name });
+                const res = await approve({ name: request.name, ...(askFigures ? billFiguresPayload(figures) : {}) });
                 const out = (res as any)?.message;
                 toast({
                     title: "Approved",
@@ -269,6 +287,35 @@ export const ReviewActionDialog: React.FC<Props> = ({
                                     ? `At ${formatToRoundedIndianRupee(TIER_AUTO_APPROVE_BELOW)} and above, an HR or Accounts approval is not the last one: the expense waits for an Admin in Approve Payments before it can be paid. Money moves at that step, not this one.`
                                     : `Above ${formatToRoundedIndianRupee(TIER_L2_ABOVE_EXPENSES)} the CEO approves the expense in Approve Payments before it can be paid. Money moves at that step, not this one.`}
                         </p>
+                    </div>
+                )}
+
+                {askFigures && (
+                    <div className="space-y-2">
+                        <p className="text-sm">
+                            Its invoice becomes an Expense bill approved in your name. Give the bill's figures; GST may be
+                            0 on a bill with no GST.
+                        </p>
+                        {BILL_FIGURE_FIELDS.map(({ name, label, required, amount }) => (
+                            <div key={name} className="grid grid-cols-[9rem_1fr] items-center gap-x-3">
+                                <Label htmlFor={`request_bill_${name}`}>
+                                    {label}{required && <span className="text-destructive"> *</span>}
+                                </Label>
+                                <Input
+                                    id={`request_bill_${name}`}
+                                    value={figures[name]}
+                                    inputMode={amount ? "decimal" : undefined}
+                                    onChange={(e) => {
+                                        const value = e.target.value;
+                                        setFigures((prev) => ({ ...prev, [name]: value }));
+                                        setFigureErrors((prev) => ({ ...prev, [name]: undefined }));
+                                    }}
+                                />
+                                {figureErrors[name] && (
+                                    <p className="col-start-2 text-xs text-destructive">{figureErrors[name]}</p>
+                                )}
+                            </div>
+                        ))}
                     </div>
                 )}
 
