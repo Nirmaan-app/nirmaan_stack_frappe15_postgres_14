@@ -160,6 +160,10 @@ ambiguous t11g 'build tickets #1801, #1813-25 & more' "a list ending in a shorte
 ambiguous t11h 'build tickets #1813 -- 1825' "a 'build tickets #A -- B' range" "names a range of tickets"
 ambiguous t11i 'build tickets #1813 ~ 1825' "a 'build tickets #A ~ B' range" "names a range of tickets"
 ambiguous t11j 'build ticket #1834 - 300 ms budget' "a number right after the list" "names a range of tickets"
+# 'and' joins the list, so a ticket after it with no '#' is refused too (each read the tickets before it alone and
+# went on to the box, dropping the last one with no note).
+ambiguous t11k 'build tickets #1813 and 1814' "a 'build tickets #A and B' list" "names a range of tickets"
+ambiguous t11l 'build tickets #1813, #1814, and 1815' "a 'build tickets #A, #B, and C' list" "names a range of tickets"
 # A ':' ends the list, so a number after it is the title's text.
 printf '# Task: build ticket #1834: 300 ms budget for the walk\n' > "$T/t12.md"; : > "$GH_LOG"
 start t12 --box air --brief "$T/t12.md" --no-agent

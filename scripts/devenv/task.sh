@@ -713,7 +713,8 @@ case "$CMD" in
     # A title with no such phrase reads its one issue ("fix #1655"); one naming more is refused, since start cannot
     # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"). The list is an allowed form: #N
     # joined by ',', '&' or 'and'. A digit after it, before the next word or a ':', is refused as a range, however
-    # it is joined ("#A to #B", "#A-B", "#A..B", "#A -- B"), so no spelling reads as one ticket. A ':' ends the list.
+    # it is joined ("#A to #B", "#A-B", "#A..B", "#A -- B"), so no spelling reads as one ticket. A ticket after the
+    # list's own 'and' with no '#' ("#A and B", "#A, #B, and C") is refused the same way, not dropped. A ':' ends the list.
     TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n' TICKETS=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
       TITLE="$(head -n 1 "$BRIEF")" LIST='#[0-9]{3,}(( *[,&])? *(and +)?#[0-9]{3,})*'
@@ -721,7 +722,7 @@ case "$CMD" in
       PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST" | head -n 1 || true)"
       if [ -n "$PHRASE" ]; then
         REST="${TITLE#*"$PHRASE"}" RANGE=""
-        printf '%s\n' "$REST" | grep -Eiq '^[^[:alpha:]:]*((to|through|thru|until)[^[:alpha:]:]*)?[0-9]' && RANGE=1
+        printf '%s\n' "$REST" | grep -Eiq '^[^[:alpha:]:]*((to|through|thru|until|and)[^[:alpha:]:]*)?[0-9]' && RANGE=1
         [ -z "$RANGE" ] \
           || die "the brief's title names a range of tickets ('$PHRASE'): name each one, '# Task: build tickets #A, #B, #C' (if it is no range, end the list with ':', as in 'build ticket #A: …')"
         TICKETS="$(printf '%s\n' "$PHRASE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
