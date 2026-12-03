@@ -42,6 +42,6 @@ It seeds a made-up card spend read Mismatched (`expense_bill_approval_seed.py`) 
 
 - The env's reader key is refused, so a real reading ends Not read: the read figures are seeded, never read.
 - The dialog's fields are labelled `Supplier name`, `Supplier GSTIN`, `Base amount`, `GST`, `Total (incl. GST)`;
-  match `GST` with `exact=True` or it also finds `Supplier GSTIN`.
+  a required one ends in ` *`, so match `^GST\s*\*?$`, or `GST` also finds `Supplier GSTIN`.
 - A Currency column holds 0, never NULL: a bill whose base and GST are both 0 has no split, and the dialog shows
   them blank.

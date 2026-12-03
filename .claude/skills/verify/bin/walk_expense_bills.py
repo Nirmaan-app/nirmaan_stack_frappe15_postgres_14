@@ -1194,8 +1194,8 @@ with session(a.task, a.accountant, a.password) as (page, out):
     number.fill(f"BK-FIX-{STAMP}")
     date.fill(corrected_date)
     # The bill's base and GST are required to approve (#1814); its total is prefilled from the read total.
-    dialog.get_by_label("Base amount", exact=True).fill("1059.32")
-    dialog.get_by_label("GST", exact=True).fill("190.68")
+    dialog.get_by_label(re.compile(r"^Base amount\s*\*?$")).fill("1059.32")
+    dialog.get_by_label(re.compile(r"^GST\s*\*?$")).fill("190.68")
     shot(page, out, "11-approve-corrected", "3-approve-corrected")
     dialog.get_by_role("button", name="Approve").click()
     gone(page, approval["holder"], "Credit Card: the approved bill left the list")

@@ -88,7 +88,7 @@ with session(a.task, a.accountant, a.password) as (page, out):
     row.first.get_by_role("button", name="Approve").scroll_into_view_if_needed()
     row.first.get_by_role("button", name="Approve").click()
     dialog = page.get_by_role("dialog")
-    field = {label: dialog.get_by_label(label, exact=True) for label in
+    field = {label: dialog.get_by_label(re.compile(rf"^{re.escape(label)}\s*\*?$")) for label in
              ("Supplier name", "Supplier GSTIN", "Base amount", "GST", "Total (incl. GST)")}
     field["Supplier name"].wait_for()
     shown = {label: box.input_value() for label, box in field.items()}
