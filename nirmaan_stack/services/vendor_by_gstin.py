@@ -47,75 +47,75 @@ _LOCK_TIMEOUT = "20s"
 
 
 def accepted_gstin(gstin) -> str:
-	"""`gstin` in normal form when a Vendor may be found or created by it (rule 1); `""` when not."""
-	normal = normalize_gstin(gstin)
-	if not normal or not has_check_digit(normal) or normal in own_gstins():
-		return ""
-	return normal
+    """`gstin` in normal form when a Vendor may be found or created by it (rule 1); `""` when not."""
+    normal = normalize_gstin(gstin)
+    if not normal or not has_check_digit(normal) or normal in own_gstins():
+        return ""
+    return normal
 
 
 def own_gstins() -> set[str]:
-	"""The company's own GSTINs, in normal form: every `Project GST` record."""
-	return {normalize_gstin(g) for g in frappe.get_all("Project GST", pluck="gstin")}
+    """The company's own GSTINs, in normal form: every `Project GST` record."""
+    return {normalize_gstin(g) for g in frappe.get_all("Project GST", pluck="gstin")}
 
 
 def resolve_vendor(gstin, supplier_name, *, trusted: bool) -> str | None:
-	"""The Vendor (its name) that holds `gstin`, created as an Expense Vendor named `supplier_name` when none does and
-	`trusted`; None when the GSTIN is not accepted, or none holds it and it is not trusted or the name is blank. The
-	module docstring's rules; a created Vendor is committed on its own connection."""
-	from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import vendor_holding_gstin
+    """The Vendor (its name) that holds `gstin`, created as an Expense Vendor named `supplier_name` when none does and
+    `trusted`; None when the GSTIN is not accepted, or none holds it and it is not trusted or the name is blank. The
+    module docstring's rules; a created Vendor is committed on its own connection."""
+    from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import vendor_holding_gstin
 
-	normal = accepted_gstin(gstin)
-	if not normal:
-		return None
-	holder = vendor_holding_gstin(normal)
-	if holder:
-		return holder.name
-	name = (supplier_name or "").strip()
-	if not trusted or not name:
-		return None
-	return _create_expense_vendor(normal, name)
+    normal = accepted_gstin(gstin)
+    if not normal:
+        return None
+    holder = vendor_holding_gstin(normal)
+    if holder:
+        return holder.name
+    name = (supplier_name or "").strip()
+    if not trusted or not name:
+        return None
+    return _create_expense_vendor(normal, name)
 
 
 def put_vendor(doc, vendor: str | None, fieldname: str = "vendor") -> None:
-	"""Set `doc.<fieldname>` (unsaved) to `vendor`, an answer of `resolve_vendor`. A Vendor the caller's transaction
-	cannot see (committed after its snapshot) exists all the same, so the save skips the link check.
+    """Set `doc.<fieldname>` (unsaved) to `vendor`, an answer of `resolve_vendor`. A Vendor the caller's transaction
+    cannot see (committed after its snapshot) exists all the same, so the save skips the link check.
 
-	An Expense bill's Vendor is also taken by its Expense when that is a paid Project Expense with no vendor
-	(`expense_bills.expense_vendor.take_bill_vendor`, #1823): the caller locks the Expense before the bill."""
-	doc.set(fieldname, vendor)
-	if vendor and not frappe.db.exists("Vendors", vendor):
-		doc.flags.ignore_links = True
-	take_bill_vendor(doc)
+    An Expense bill's Vendor is also taken by its Expense when that is a paid Project Expense with no vendor
+    (`expense_bills.expense_vendor.take_bill_vendor`, #1823): the caller locks the Expense before the bill."""
+    doc.set(fieldname, vendor)
+    if vendor and not frappe.db.exists("Vendors", vendor):
+        doc.flags.ignore_links = True
+    take_bill_vendor(doc)
 
 
 def _create_expense_vendor(gstin: str, name: str) -> str:
-	"""The Vendor holding `gstin` once this returns: a new Expense Vendor named `name`, or the one another writer
-	committed first. Each attempt is one committed transaction on the own connection."""
-	from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import is_gstin_taken, vendor_holding_gstin
+    """The Vendor holding `gstin` once this returns: a new Expense Vendor named `name`, or the one another writer
+    committed first. Each attempt is one committed transaction on the own connection."""
+    from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import is_gstin_taken, vendor_holding_gstin
 
-	messages = len(frappe.local.message_log or [])
-	with _on_own_connection() as own:
-		for attempt in range(_ATTEMPTS):
-			try:
-				holder = vendor_holding_gstin(gstin)
-				if holder:
-					own.rollback()
-					return holder.name
-				doc = frappe.get_doc({
-					"doctype": "Vendors",
-					"vendor_name": name,
-					"vendor_type": EXPENSE_VENDOR,
-					"vendor_gst": gstin,
-				}).insert(ignore_permissions=True)
-				own.commit()
-				return doc.name
-			except Exception as exc:
-				own.rollback()
-				if attempt + 1 == _ATTEMPTS or not (is_gstin_taken(exc) or _is_concurrent_refusal(exc)):
-					raise
-				# A lost race is no error: its refusal's message is not the caller's.
-				del frappe.local.message_log[messages:]
+    messages = len(frappe.local.message_log or [])
+    with _on_own_connection() as own:
+        for attempt in range(_ATTEMPTS):
+            try:
+                holder = vendor_holding_gstin(gstin)
+                if holder:
+                    own.rollback()
+                    return holder.name
+                doc = frappe.get_doc({
+                    "doctype": "Vendors",
+                    "vendor_name": name,
+                    "vendor_type": EXPENSE_VENDOR,
+                    "vendor_gst": gstin,
+                }).insert(ignore_permissions=True)
+                own.commit()
+                return doc.name
+            except Exception as exc:
+                own.rollback()
+                if attempt + 1 == _ATTEMPTS or not (is_gstin_taken(exc) or _is_concurrent_refusal(exc)):
+                    raise
+                # A lost race is no error: its refusal's message is not the caller's.
+                del frappe.local.message_log[messages:]
 
 
 #: The key of Frappe's naming-series table. Before the first Expense Vendor exists, two creates at once (the Porter
@@ -125,30 +125,30 @@ _SERIES_KEY = "tabSeries_pkey"
 
 
 def _is_concurrent_refusal(exc: BaseException) -> bool:
-	"""A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock, or a
-	lost race to start the series."""
-	return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or _SERIES_KEY in str(exc)
+    """A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock, or a
+    lost race to start the series."""
+    return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or _SERIES_KEY in str(exc)
 
 
 @contextmanager
 def _on_own_connection():
-	"""`frappe.db` is a new connection to the site's database for the block, then the caller's again. The block
-	commits or rolls back its own work; whatever it leaves open is rolled back."""
-	caller = frappe.local.db
-	conf = frappe.local.conf
-	own = frappe.database.get_db(
-		socket=conf.db_socket, host=conf.db_host, port=conf.db_port,
-		user=conf.db_name, password=conf.db_password, cur_db_name=conf.db_name,
-	)
-	own.connect()
-	frappe.local.db = own
-	try:
-		own.sql(f"SET lock_timeout = '{_LOCK_TIMEOUT}'")
-		own.commit()  # a session setting made in a transaction that rolls back is undone with it
-		yield own
-	finally:
-		try:
-			own.rollback()
-			own.close()
-		finally:
-			frappe.local.db = caller
+    """`frappe.db` is a new connection to the site's database for the block, then the caller's again. The block
+    commits or rolls back its own work; whatever it leaves open is rolled back."""
+    caller = frappe.local.db
+    conf = frappe.local.conf
+    own = frappe.database.get_db(
+        socket=conf.db_socket, host=conf.db_host, port=conf.db_port,
+        user=conf.db_name, password=conf.db_password, cur_db_name=conf.db_name,
+    )
+    own.connect()
+    frappe.local.db = own
+    try:
+        own.sql(f"SET lock_timeout = '{_LOCK_TIMEOUT}'")
+        own.commit()  # a session setting made in a transaction that rolls back is undone with it
+        yield own
+    finally:
+        try:
+            own.rollback()
+            own.close()
+        finally:
+            frappe.local.db = caller

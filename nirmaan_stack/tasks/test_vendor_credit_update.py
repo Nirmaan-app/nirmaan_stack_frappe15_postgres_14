@@ -24,35 +24,35 @@ GSTIN = "27AAFCQ4321M1Z8"
 
 
 class TestCreditJobSkipsExpenseVendors(FrappeTestCase):
-	def tearDown(self):
-		frappe.db.rollback()
+    def tearDown(self):
+        frappe.db.rollback()
 
-	def _vendor(self, **values) -> str:
-		doc = frappe.get_doc({
-			"doctype": "Vendors",
-			"vendor_name": "_Test Credit Job Vendor",
-			"vendor_category": {"categories": []},
-			**values,
-		})
-		doc.insert(ignore_permissions=True)
-		return doc.name
+    def _vendor(self, **values) -> str:
+        doc = frappe.get_doc({
+            "doctype": "Vendors",
+            "vendor_name": "_Test Credit Job Vendor",
+            "vendor_category": {"categories": []},
+            **values,
+        })
+        doc.insert(ignore_permissions=True)
+        return doc.name
 
-	def _credit(self, name):
-		return frappe.db.get_value(
-			"Vendors", name, ["credit_limit", "credit_used", "available_credit", "vendor_status"], as_dict=True
-		)
+    def _credit(self, name):
+        return frappe.db.get_value(
+            "Vendors", name, ["credit_limit", "credit_used", "available_credit", "vendor_status"], as_dict=True
+        )
 
-	def _ledger_rows(self, name) -> int:
-		return frappe.db.count("Vendor Credit Ledger", {"parent": name, "parenttype": "Vendors"})
+    def _ledger_rows(self, name) -> int:
+        return frappe.db.count("Vendor Credit Ledger", {"parent": name, "parenttype": "Vendors"})
 
-	def test_the_job_leaves_an_expense_vendor_alone_and_recalculates_an_ordinary_one(self):
-		expense = self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)
-		ordinary = self._vendor(vendor_type="Material")
-		expense_before = self._credit(expense)
+    def test_the_job_leaves_an_expense_vendor_alone_and_recalculates_an_ordinary_one(self):
+        expense = self._vendor(vendor_type="Expense Vendor", vendor_gst=GSTIN)
+        ordinary = self._vendor(vendor_type="Material")
+        expense_before = self._credit(expense)
 
-		with mock.patch.object(frappe.db, "commit"):
-			update_all_vendor_credits()
+        with mock.patch.object(frappe.db, "commit"):
+            update_all_vendor_credits()
 
-		self.assertEqual(self._credit(expense), expense_before)
-		self.assertEqual(self._ledger_rows(expense), 0)
-		self.assertEqual(self._ledger_rows(ordinary), 1)
+        self.assertEqual(self._credit(expense), expense_before)
+        self.assertEqual(self._ledger_rows(expense), 0)
+        self.assertEqual(self._ledger_rows(ordinary), 1)

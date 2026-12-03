@@ -24,8 +24,8 @@ from nirmaan_stack.api.expense_requests.create import create_expense_request
 from nirmaan_stack.api.expense_requests.read import get_expense_request, get_my_expense_requests
 from nirmaan_stack.api.expense_requests.review import approve_expense_request
 from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
-from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_request_bills
 from nirmaan_stack.api.expense_requests.update import update_expense_request
+from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_request_bills
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
 

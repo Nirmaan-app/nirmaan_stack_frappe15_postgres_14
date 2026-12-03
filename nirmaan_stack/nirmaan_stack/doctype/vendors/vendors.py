@@ -14,6 +14,7 @@ from nirmaan_stack.services.vendor_msme import UDYAM_EXAMPLE, is_valid_udyam, no
 from nirmaan_stack.services.vendor_tds import rate_to_store
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR, id_prefix, pan_from_gstin
 
+
 class VendorGSTExistError(frappe.ValidationError):
 	"""A Vendor save refused because another Vendor holds its GSTIN (#1815)."""
 
@@ -21,6 +22,8 @@ class VendorGSTExistError(frappe.ValidationError):
 # The database's one-Vendor-per-GSTIN rule (#1815). Its name ends in `_key`, so Frappe's insert reads a
 # violation of it as a unique-key one; `is_gstin_taken` recognises it by this name.
 GSTIN_UNIQUE_INDEX = "vendors_one_per_gstin_key"
+
+
 def normalized_gstin_sql(column: str) -> str:
 	"""A GSTIN `column` in its normal form, in SQL: upper case, every space removed. The twin of
 	`services/vendor_gstin.normalize_gstin`; change both together."""

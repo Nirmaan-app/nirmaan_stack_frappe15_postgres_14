@@ -68,9 +68,8 @@ from nirmaan_stack.services.outflow_import.porter_verdict import (
     judge_invoice,
     stored_warnings,
 )
-from nirmaan_stack.services.stored_files import delete_files
+from nirmaan_stack.services.stored_files import delete_files, store_file
 from nirmaan_stack.services.vendor_by_gstin import resolve_vendor
-from nirmaan_stack.services.stored_files import store_file
 
 #: How many invoices are worked on at once (spec #1442: a month's ten in minutes, not an hour).
 VALIDATION_CONCURRENCY = 3

@@ -34,12 +34,12 @@ def _load_pending(name: str):
 @frappe.whitelist(methods=["POST"])
 def approve_expense_request(
 	name: str,
-	invoice_amount=None,
-	invoice_base_amount=None,
-	invoice_gst_amount=None,
-	supplier_name=None,
-	supplier_gstin=None,
-):
+	invoice_amount: float | str | None = None,
+	invoice_base_amount: float | str | None = None,
+	invoice_gst_amount: float | str | None = None,
+	supplier_name: str | None = None,
+	supplier_gstin: str | None = None,
+) -> dict:
 	"""Approve a request and create its ledger row.
 
 	When the caller approves Expense bills and the request carries an invoice, its bill is approved at once in their

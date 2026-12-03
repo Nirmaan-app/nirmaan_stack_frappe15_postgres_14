@@ -24,11 +24,11 @@ _ID_PREFIX = {EXPENSE_VENDOR: "Expense"}
 
 
 def id_prefix(vendor_type: str | None) -> str:
-	"""The naming series a Vendor of `vendor_type` is numbered in: `VEN-<type>-`."""
-	return f"VEN-{_ID_PREFIX.get(vendor_type, vendor_type)}-"
+    """The naming series a Vendor of `vendor_type` is numbered in: `VEN-<type>-`."""
+    return f"VEN-{_ID_PREFIX.get(vendor_type, vendor_type)}-"
 
 
 def pan_from_gstin(gstin: str | None) -> str | None:
-	"""The PAN inside a GSTIN: its characters 3 to 12. None when the GSTIN is not 15 characters."""
-	clean = normalize_gstin(gstin)
-	return clean[2:12] if len(clean) == 15 else None
+    """The PAN inside a GSTIN: its characters 3 to 12. None when the GSTIN is not 15 characters."""
+    clean = normalize_gstin(gstin)
+    return clean[2:12] if len(clean) == 15 else None
