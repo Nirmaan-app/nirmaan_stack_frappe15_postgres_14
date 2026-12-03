@@ -186,3 +186,38 @@ class TestOneVendorPerGstin(FrappeTestCase):
 		for gst in (None, "", None):
 			with self.subTest(gst=gst):
 				self._vendor(gst, vendor_type="Service").insert(ignore_permissions=True)
+
+
+# A made-up GSTIN (state 33, PAN AAACZ9876K) with a correct check digit.
+EXPENSE_VENDOR_GSTIN = "33AAACZ9876K1ZL"
+
+
+class TestExpenseVendor(FrappeTestCase):
+	"""An Expense Vendor (spec #1812, #1817): its ID, its PAN from its GSTIN, its empty category list.
+	Rolled back after each test, like the class above."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _insert(self, **values):
+		doc = frappe.get_doc({"doctype": "Vendors", "vendor_name": "_Test Corner Hardware Shop", **values})
+		doc.insert(ignore_permissions=True)
+		return doc
+
+	def test_an_expense_vendor_is_named_ven_expense_and_takes_its_pan_from_its_gstin(self):
+		doc = self._insert(vendor_type="Expense Vendor", vendor_gst=EXPENSE_VENDOR_GSTIN)
+
+		self.assertRegex(doc.name, r"^VEN-Expense-\d{4}$")
+		self.assertEqual(frappe.db.get_value("Vendors", doc.name, "vendor_pan"), "AAACZ9876K")
+
+	def test_an_expense_vendor_starts_with_no_categories(self):
+		doc = self._insert(vendor_type="Expense Vendor", vendor_gst=EXPENSE_VENDOR_GSTIN)
+
+		stored = frappe.parse_json(frappe.db.get_value("Vendors", doc.name, "vendor_category"))
+		self.assertEqual(stored, {"categories": []})
+
+	def test_other_types_keep_their_prefixes(self):
+		for vendor_type in ("Material", "Service", "Material & Service"):
+			with self.subTest(vendor_type=vendor_type):
+				doc = self._insert(vendor_type=vendor_type, vendor_category={"categories": []})
+				self.assertRegex(doc.name, rf"^VEN-{vendor_type}-\d{{4}}$")

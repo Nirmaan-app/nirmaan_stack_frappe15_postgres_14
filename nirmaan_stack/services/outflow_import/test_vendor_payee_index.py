@@ -119,3 +119,23 @@ class TestTierOneReadsThePayToAccount(unittest.TestCase):
 
         self.assertNotEqual(result.tier, TIER_ACCOUNT)
         self.assertEqual(result.payment_groups, ())
+
+
+class TestExpenseVendorsAreNeverSuggested(unittest.TestCase):
+    """Bank-line vendor suggestions leave Expense Vendors out (spec #1812, #1817): a wallet or card
+    shop never shows as a match for a bank line; an ordinary vendor on the same account still does."""
+
+    def setUp(self):
+        self.payees = PayeeFixture.attach(self)
+
+    def test_a_line_to_an_account_an_expense_vendor_shares_suggests_only_the_ordinary_vendor(self):
+        shared = self.payees.payee()
+        ordinary = self.payees.vendor(shared, vendor_name="TESTPYE Lakeview Traders")
+        expense = self.payees.vendor(shared, vendor_name="TESTPYE Lakeview Traders", vendor_type="Expense Vendor")
+        line = _Line(*frappe.db.get_value("Payee", shared, ["account_number", "ifsc"]))
+        line.beneficiary_name = "TESTPYE Lakeview Traders"
+
+        suggested = [c.vendor.name for c in match_row(line, load_vendor_index(), ()).vendor.candidates]
+
+        self.assertIn(ordinary, suggested)
+        self.assertNotIn(expense, suggested)

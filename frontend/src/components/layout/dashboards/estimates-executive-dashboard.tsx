@@ -1,5 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCounts } from "@/hooks/useCounts";
+import { VENDOR_COUNT_SPECS, vendorCountSplit, vendorSplitLabel } from "@/utils/vendorTypes";
 import { CheckCircle2, Coins, FileText, HardHat, ShoppingCart, Store } from "lucide-react";
 import { TailSpin } from "react-loader-spinner";
 import { Link } from "react-router-dom";
@@ -23,7 +24,7 @@ export const EstimatesExecutive = () => {
             { key: "projects", doctype: "Projects" },
             { key: "approvedQuotes", doctype: "Approved Quotations" },
             { key: "purchaseOrders", doctype: "Procurement Orders", filters: [["status", "not in", ["Merged"]]] },
-            { key: "vendors", doctype: "Vendors" },
+            ...VENDOR_COUNT_SPECS,
             { key: "tds", doctype: "TDS Repository" },
             { key: "approvedWO", doctype: "Service Requests", filters: [["status", "=", "Approved"]] },
         ],
@@ -116,6 +117,7 @@ export const EstimatesExecutive = () => {
                                 {(isLoading) ? (<TailSpin visible={true} height="30" width="30" color="#D03B45" ariaLabel="tail-spin-loading" radius="1" wrapperStyle={{}} wrapperClass="" />)
                                     : (data?.message?.vendors as number)}
                             </div>
+                            <p className="text-xs text-muted-foreground">{vendorSplitLabel(vendorCountSplit(data?.message))}</p>
                         </CardContent>
                     </Link>
                 </Card>

@@ -3,6 +3,7 @@
  * @description Final, robust version with a fully client-side filtering and pagination model.
  */
 
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import { useMemo, useState, useCallback, useRef } from "react";
 import { rankByTokenScore } from "@/components/ui/fuzzy-search-select";
 import {
@@ -95,7 +96,7 @@ export default function AdminApprovedQuotationsTable({
     vendorOptionsForSelect,
     isLoading: vendorsLoading,
   } = useVendorsList({
-    vendorTypes: ["Service", "Material & Service", "Material"],
+    vendorTypes: [...VENDOR_TYPES],
   });
   const { data: poList, isLoading: poListLoading } =
     useFrappeGetDocList<ProcurementOrderType>(

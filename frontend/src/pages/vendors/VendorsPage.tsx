@@ -2,6 +2,7 @@ import { useCallback, useMemo } from "react";
 import { ColumnDef, Row } from "@tanstack/react-table";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
+import { isExpenseVendor } from "@/utils/vendorTypes";
 
 import { DataTable } from "@/components/data-table/new-data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
@@ -61,6 +62,8 @@ export default function VendorsPage() {
               ? "S"
               : vendor.vendor_type === "Material & Service"
               ? "MS"
+              : isExpenseVendor(vendor.vendor_type)
+              ? "E"
               : "V";
           return (
             <Link
@@ -111,9 +114,15 @@ export default function VendorsPage() {
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title="Type" />
         ),
-        cell: ({ row }) => (
-          <Badge variant="outline">{row.getValue("vendor_type")}</Badge>
-        ),
+        cell: ({ row }) => {
+          const vendorType = row.getValue("vendor_type") as string;
+          // An Expense Vendor (made from a bill's GSTIN, spec #1812) wears its own badge.
+          return isExpenseVendor(vendorType) ? (
+            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">{vendorType}</Badge>
+          ) : (
+            <Badge variant="outline">{vendorType}</Badge>
+          );
+        },
         size: 180,
         enableColumnFilter: true,
         meta: {

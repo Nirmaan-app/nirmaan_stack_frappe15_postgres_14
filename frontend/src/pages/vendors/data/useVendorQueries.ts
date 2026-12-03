@@ -33,7 +33,7 @@ export const vendorKeys = {
 
 // ─── Interfaces ──────────────────────────────────────────────
 interface VendorDoc {
-  vendor_type: "Material" | "Service" | "Material & Service";
+  vendor_type: "Material" | "Service" | "Material & Service" | "Expense Vendor";
   sr_amount_balance: number;
   po_amount_balance: number;
   invoice_balance: number;
