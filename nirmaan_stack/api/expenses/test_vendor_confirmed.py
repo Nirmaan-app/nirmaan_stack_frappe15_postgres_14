@@ -229,6 +229,23 @@ class TestAVendorThatComesToHoldAGstinLinksTheBillsWaitingWithIt(VendorNotConfir
         self.assertEqual(frappe.db.get_value(BILL, self.bill, "vendor"), created.name)
         self.assertEqual(self._row()["vendor_not_confirmed"], 0)  # still listed for its base and GST
 
+    def test_a_rejected_bill_and_a_replaced_bill_with_the_gstin_stay_unlinked(self):
+        """Only a waiting bill links (spec: "every waiting bill with that GSTIN and no Vendor"): one a person
+        rejected, or one a newer bill replaced, is a record of what happened and keeps no Vendor."""
+        for fields in ({"status": "Rejected"}, {"is_latest": 0}):
+            with self.subTest(fields=fields):
+                # Planted raw: the bill as a rejection or a replacing bill leaves it, nothing derived from either.
+                frappe.db.set_value(BILL, self.bill, fields, update_modified=False)
+                frappe.db.commit()
+
+                vendor = self._new_vendor(GSTIN)
+
+                self.assertIsNone(frappe.db.get_value(BILL, self.bill, "vendor"))
+                frappe.db.rollback()
+                purge_records("Vendors", [vendor])
+                frappe.db.set_value(BILL, self.bill, {"status": "Approved", "is_latest": 1}, update_modified=False)
+                frappe.db.commit()
+
     def test_a_bill_a_person_confirmed_with_no_gstin_stays_without_a_vendor(self):
         _as(self.accountant, confirm_expense_bill, self.bill, **CONFIRMED, supplier_name=SUPPLIER, supplier_gstin="")
 
