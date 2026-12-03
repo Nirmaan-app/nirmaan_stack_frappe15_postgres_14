@@ -24,6 +24,7 @@ nothing behind (the dialog uploads the files again on the next save).
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 
 import frappe
@@ -64,11 +65,26 @@ def joined_size_problem(size: int) -> str | None:
     return f"The joined PDF is {shown:.1f} MB. It must be 25 MB or less. Remove a few files and save again."
 
 
-def join_uploaded_files(file_urls: list[str], user: str, doctype: str | None = None, docname: str | None = None) -> str:
+def joined_invoice_name(expense: str | None) -> str | None:
+    """`<expense>-invoice.pdf`, the joined PDF's file name on every screen, with the expense name made safe for a file
+    name (any run of characters other than letters, digits, `_` and `-` becomes one `-`; at most 140 kept), or None
+    when nothing safe is left (the caller then names it generically)."""
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "-", expense or "").strip("-")[:140].strip("-")
+    return f"{safe}-invoice.pdf" if safe else None
+
+
+def join_uploaded_files(
+    file_urls: list[str],
+    user: str,
+    doctype: str | None = None,
+    docname: str | None = None,
+    name_for: str | None = None,
+) -> str:
     """Join `user`'s loose uploads at `file_urls`, in order, into one private PDF and return its URL; then delete the
     uploads. With `doctype` / `docname` (an expense) the PDF is filed under that expense's invoice field, as an upload
     made against it is; without, it stays loose and owned by `user`, as an upload made with no record is (the Payment
-    Done tab's, which its own save then files under the expense). The caller checks who may do which. Commits."""
+    Done tab's, which its own save then files under the expense). `name_for` names a loose PDF after its expense
+    (`joined_invoice_name`) and nothing more. The caller checks who may do which. Commits."""
     files = _uploaded_files(file_urls, user)
     content = b""
     problem = join_problem([f.file_name for f in files], is_mergeable)
@@ -86,7 +102,7 @@ def join_uploaded_files(file_urls: list[str], user: str, doctype: str | None = N
         _discard(files)
         frappe.throw(problem)
 
-    name = f"{docname}-invoice.pdf" if docname else f"invoice-{frappe.generate_hash(length=6)}.pdf"
+    name = joined_invoice_name(docname or name_for) or f"invoice-{frappe.generate_hash(length=6)}.pdf"
     saved = store_file(name, content, None, None, is_private=1)
     frappe.db.commit()
     if doctype and docname:

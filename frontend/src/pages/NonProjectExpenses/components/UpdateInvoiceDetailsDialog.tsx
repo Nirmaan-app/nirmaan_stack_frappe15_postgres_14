@@ -151,11 +151,10 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     };
 
     // The picked files as ONE file URL: against the expense, or loose for `save` (Payment Done), whose server files it
-    // under the expense.
-    const uploadPicked = () => uploadInvoiceFiles(
-        pickedFiles,
-        save ? undefined : { doctype, docname: expense.name, fieldname: "invoice_attachment" },
-    );
+    // under the expense. Loose, a joined PDF is still named after the expense (no write permission needed for that).
+    const uploadPicked = () => save
+        ? uploadInvoiceFiles(pickedFiles, undefined, expense.name)
+        : uploadInvoiceFiles(pickedFiles, { doctype, docname: expense.name, fieldname: "invoice_attachment" });
 
     const handleSubmit = async () => {
         const problem = validate();

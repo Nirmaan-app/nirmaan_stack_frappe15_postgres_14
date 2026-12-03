@@ -4,8 +4,8 @@
  * One file is uploaded as before: against the record `target` names, or loose when there is none (Payment Done's
  * Upload / Edit Inv, whose server files it under the expense). Two or more are uploaded loose, as the Reimbursements
  * Raise dialog uploads receipts, and the server joins them, in order, into one PDF filed the same way and deletes the
- * uploads (`api/expenses/invoice_files.join_invoice_files`). The caller then saves the URL exactly as it saved one
- * uploaded file.
+ * uploads (`api/expenses/invoice_files.join_invoice_files`); a loose join is still named after its expense when the
+ * caller passes `nameFor`. The caller then saves the URL exactly as it saved one uploaded file.
  */
 import { useCallback } from "react";
 import { useFrappeFileUpload, useFrappePostCall } from "@/lib/frappe";
@@ -23,7 +23,10 @@ export function useInvoiceFilesUpload() {
     const { upload, loading } = useFrappeFileUpload();
     const { call: join, loading: joining } = useFrappePostCall<{ message: { file_url: string } }>(JOIN_API);
 
-    const uploadInvoiceFiles = useCallback(async (files: File[], target?: InvoiceUploadTarget): Promise<string> => {
+    /** `nameFor` (loose only, no `target`): the expense a joined PDF is named after (`<expense>-invoice.pdf`). */
+    const uploadInvoiceFiles = useCallback(async (
+        files: File[], target?: InvoiceUploadTarget, nameFor?: string,
+    ): Promise<string> => {
         if (files.length === 1) {
             const uploaded = await upload(files[0], target ? { ...target, isPrivate: true } : { isPrivate: true });
             return uploaded.file_url as string;
@@ -34,7 +37,7 @@ export function useInvoiceFilesUpload() {
         }
         const joined = await join({
             file_urls: urls,
-            ...(target ? { doctype: target.doctype, docname: target.docname } : {}),
+            ...(target ? { doctype: target.doctype, docname: target.docname } : nameFor ? { name_for: nameFor } : {}),
         });
         return joined.message.file_url;
     }, [upload, join]);

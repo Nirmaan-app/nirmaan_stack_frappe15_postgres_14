@@ -24,7 +24,12 @@ from nirmaan_stack.api.expenses.test_card_invoices import NPE, PROCUREMENT, Card
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, OUTSIDER
 from nirmaan_stack.services import joined_invoice
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE
-from nirmaan_stack.services.joined_invoice import MAX_INVOICE_FILES, join_problem, joined_size_problem
+from nirmaan_stack.services.joined_invoice import (
+    MAX_INVOICE_FILES,
+    join_problem,
+    joined_invoice_name,
+    joined_size_problem,
+)
 from nirmaan_stack.services.reimbursements.receipts import is_mergeable
 
 MB = 1024 * 1024
@@ -191,6 +196,25 @@ class TestJoining(JoinCase):
         file = self._file(joined)
         self.assertEqual((file.attached_to_doctype, file.attached_to_name), (NPE, self.spend))
 
+    def test_payment_done_names_a_loose_joined_pdf_after_its_expense_without_write_permission(self):
+        # Payment Done's user (e.g. HR) may not write the expense: the name is only a name, so no write check runs,
+        # and the PDF stays loose and the caller's until the screen's own save files it.
+        user = self.users.make(OUTSIDER)
+        urls = self._loose(user, ("a.pdf", _pdf()), ("b.png", _png()))
+        joined = self._join(user, urls, name_for=self.spend)
+        file = self._file(joined)
+        self.assertEqual(
+            (file.file_name, file.owner, file.attached_to_doctype, file.attached_to_name),
+            (f"{self.spend}-invoice.pdf", user, None, None),
+        )
+        self.assertEqual(self._alive(urls), 0, "the uploads are deleted once the joined PDF is stored")
+
+    def test_a_bad_name_for_a_loose_join_is_made_safe(self):
+        user = self.users.make(ACCOUNTANT)
+        urls = self._loose(user, ("a.pdf", _pdf()), ("b.pdf", _pdf()))
+        joined = self._join(user, urls, name_for="../../private/x y")
+        self.assertEqual(self._file(joined).file_name, "private-x-y-invoice.pdf")
+
 
 class TestTheChecks(JoinCase):
     def _refused(self, pattern, urls, user="Administrator", exc=frappe.ValidationError, discarded=False, **target):
@@ -279,3 +303,11 @@ class TestTheRules(unittest.TestCase):
         self.assertIsNone(joined_size_problem(25 * MB))
         self.assertIn("is 25.1 MB", joined_size_problem(25 * MB + 1) or "")
         self.assertIn("is 27.4 MB", joined_size_problem(int(27.35 * MB)) or "")
+
+    def test_a_joined_invoice_is_named_after_its_expense_made_safe_for_a_file_name(self):
+        self.assertEqual(joined_invoice_name("NPE-0042"), "NPE-0042-invoice.pdf")
+        self.assertEqual(joined_invoice_name("PE/2026/0007"), "PE-2026-0007-invoice.pdf")
+        self.assertEqual(joined_invoice_name("../../etc/x y"), "etc-x-y-invoice.pdf")
+        self.assertEqual(len(joined_invoice_name("N" * 500) or ""), 140 + len("-invoice.pdf"))
+        for nothing in (None, "", "///", "..", "   "):
+            self.assertIsNone(joined_invoice_name(nothing), nothing)
