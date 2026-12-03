@@ -924,8 +924,20 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 - **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not say
   "provisional" or "in progress" anywhere in its Status section, in any case (the workflow state "In Progress" and the BoQ's "provisional
   sum" included). Only a final report makes the task *finished*; a DONE one also needs its Definition of Done to
-  pass. A report that is not final is a *draft*, whatever its first word. *Avoid*: finished
-  report, done report. (#1807, 2026-12-02.)
+  pass. A report that is not final is a *draft*, whatever its first word. A report written before the task's latest
+  **note from the laptop** is a draft too, until the agent writes it again. *Avoid*: finished report, done report.
+  (#1807, 2026-12-02; #1837, 2026-12-03.)
+
+- **Blocker** — a box task that builds a check refusing something: a lint ratchet, a CI gate, a privacy wrapper, a
+  hook. Its brief says so, and names its **threat**. *Avoid*: gate task, guard task. (#1834, 2026-12-03.)
+
+- **Threat** — what a **blocker**'s check stands against: an *accident* (a mistake, such as stale tools, a wrong path
+  or a forgotten step) or an *attacker* (someone trying to get past it, as a privacy wrapper or a permission rule
+  must hold). *Avoid*: risk, threat model. (#1834, 2026-12-03.)
+
+- **Bypass hunt** — fresh agents, who wrote none of the code, trying to get past an *attacker* **blocker**'s check,
+  pass after pass, until a pass finds nothing; at most 3 passes, after which a bypass still found makes the task
+  BLOCKED for the owner. An *accident* blocker has none. *Avoid*: red team, pen test. (#1834, 2026-12-03.)
 
 - **Note from the laptop** — text added to a running box task's brief after it started, under its own dated heading,
   so the brief stays the one place the agent takes instructions from. *Avoid*: message, ping. (#1807, 2026-12-02.)
