@@ -1,5 +1,6 @@
 import { ProcurementHeaderCard } from "@/components/helpers/ProcurementHeaderCard";
 import { VendorsReactSelect } from "@/components/helpers/VendorsReactSelect";
+import { orderVendorFilters } from "@/utils/orderVendorTypes";
 import { AlertDestructive } from "@/components/layout/alert-banner/error-alert";
 import LoadingFallback from "@/components/layout/loaders/LoadingFallback";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -301,7 +302,7 @@ export const SelectServiceVendorPage: React.FC<SelectServiceVendorPageProps> = (
     "Vendors",
     {
       fields: ["*"],
-      filters: [["vendor_type", "in", ["Service", "Material & Service"]]],
+      filters: orderVendorFilters("Work Order"),
       limit: 10000,
     },
     "Service Vendors"

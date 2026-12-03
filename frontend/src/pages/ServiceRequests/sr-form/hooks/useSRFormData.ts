@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useFrappeGetDoc, useFrappeGetDocList } from "frappe-react-sdk";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
+import { orderVendorFilters } from "@/utils/orderVendorTypes";
 import { Projects } from "@/types/NirmaanStack/Projects";
 import { useGstOptions } from "@/hooks/useGstOptions";
 
@@ -116,7 +117,7 @@ export function useSRFormData(projectId?: string): UseSRFormDataReturn {
         error: vendorsError,
     } = useFrappeGetDocList<Vendors>("Vendors", {
         fields: ["name", "vendor_name", "vendor_city", "vendor_state", "vendor_type", "vendor_gst"],
-        filters: [["vendor_type", "in", ["Service", "Material & Service"]]],
+        filters: orderVendorFilters("Work Order"),
         limit: 10000,
     }, "Service Vendors");
 
