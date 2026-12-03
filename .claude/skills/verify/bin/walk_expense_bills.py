@@ -450,6 +450,11 @@ def replace_on_payment_done(page, search: str, pdf: Path, ref: str, day: str, ou
     page.locator("#invoice_ref_update_id").fill(ref)
     page.locator("#invoice_date_update_id").fill(day)
     page.wait_for_timeout(500)
+    # A bill approved at once needs its total, base and GST (#1814): the dialog asks only then.
+    if page.locator("#bill_figure_invoice_amount").count():
+        page.locator("#bill_figure_invoice_amount").fill("1180")
+        page.locator("#bill_figure_invoice_base_amount").fill("1000")
+        page.locator("#bill_figure_invoice_gst_amount").fill("180")
     save(page, out, f"{step}a-dialog")
     dialog.get_by_role("button", name="Save Invoice").click()
     dialog.wait_for(state="hidden", timeout=60_000)
@@ -1188,6 +1193,9 @@ with session(a.task, a.accountant, a.password) as (page, out):
     corrected_date = (TODAY - datetime.timedelta(days=2)).isoformat()
     number.fill(f"BK-FIX-{STAMP}")
     date.fill(corrected_date)
+    # The bill's base and GST are required to approve (#1814); its total is prefilled from the read total.
+    dialog.get_by_label("Base amount", exact=True).fill("1059.32")
+    dialog.get_by_label("GST", exact=True).fill("190.68")
     shot(page, out, "11-approve-corrected", "3-approve-corrected")
     dialog.get_by_role("button", name="Approve").click()
     gone(page, approval["holder"], "Credit Card: the approved bill left the list")

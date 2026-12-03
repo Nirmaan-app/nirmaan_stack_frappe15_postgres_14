@@ -18,7 +18,14 @@ from nirmaan_stack.api.expenses.all_expense_bills import get_all_expense_bills
 from nirmaan_stack.api.expenses.cashbook_invoices import attach_cashbook_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import reject_expense_bill
 from nirmaan_stack.api.expenses.test_cashbook_invoices import PE, CashbookInvoiceCase
-from nirmaan_stack.api.expenses.test_expense_bills import NPE, CardBillCase, FakeReader, bills_of, run_reading
+from nirmaan_stack.api.expenses.test_expense_bills import (
+    NPE,
+    READ_SPLIT,
+    CardBillCase,
+    FakeReader,
+    bills_of,
+    run_reading,
+)
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, OUTSIDER
 from nirmaan_stack.cloud_file_fixture import cloud_url
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
@@ -43,7 +50,7 @@ class CardBillsCase(CardBillCase):
         run_reading(self.first, FakeReader(BillRead(Decimal("1250.00"), "INV-9", date(2026, 9, 9))))
         self._as(self.accountant, reject_expense_bill, self.first, reason="Bill of another shop")
         _, self.second = self._attach()
-        run_reading(self.second, FakeReader(BillRead(Decimal("1180.00"), "INV-10", date(2026, 9, 10))))
+        run_reading(self.second, FakeReader(BillRead(Decimal("1180.00"), "INV-10", date(2026, 9, 10), **READ_SPLIT)))
 
     def _rows(self, filters=(), **kwargs) -> dict:
         page = self._as(self.accountant, _list, "card", filters, **kwargs)

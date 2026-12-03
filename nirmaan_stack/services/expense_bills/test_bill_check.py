@@ -23,7 +23,11 @@ from nirmaan_stack.services.expense_bills.bill_check import (
 
 class TestBillCheck(unittest.TestCase):
     def test_a_total_exactly_one_rupee_off_is_matched_and_fills_number_date_and_total(self):
-        read = BillRead(total=Decimal("1181.00"), invoice_no="INV-77", invoice_date=date(2026, 10, 30))
+        read = BillRead(
+            total=Decimal("1181.00"), invoice_no="INV-77", invoice_date=date(2026, 10, 30),
+            supplier_name=" Test Shop ", supplier_gstin="29AAACZ1234Q1ZU",
+            base=Decimal("1000.85"), gst=Decimal("180.15"),
+        )
 
         verdict = check_bill(read, line_amount=Decimal("1180.00"))
 
@@ -31,7 +35,21 @@ class TestBillCheck(unittest.TestCase):
         self.assertEqual(verdict.invoice_no, "INV-77")
         self.assertEqual(verdict.invoice_date, date(2026, 10, 30))
         self.assertEqual(verdict.total, Decimal("1181.00"))
+        self.assertEqual(
+            (verdict.supplier_name, verdict.supplier_gstin, verdict.split),
+            ("Test Shop", "29AAACZ1234Q1ZU", (Decimal("1000.85"), Decimal("180.15"))),
+        )
         self.assertTrue(verdict.auto_approves)
+
+    def test_a_matched_total_without_its_base_or_gst_is_not_auto_approved(self):
+        # Spec #1812 story 19: the system never approves a bill without the split.
+        for read in (BillRead(total=Decimal("1180.00"), base=Decimal("1000")),
+                     BillRead(total=Decimal("1180.00"), gst=Decimal("180"))):
+            with self.subTest(read=read):
+                verdict = check_bill(read, line_amount=Decimal("1180.00"))
+
+                self.assertEqual((verdict.result, verdict.split), (MATCHED, None))
+                self.assertFalse(verdict.auto_approves)
 
     def test_a_total_one_paisa_over_the_rupee_is_mismatched_and_fills_nothing(self):
         read = BillRead(total=Decimal("1181.01"), invoice_no="INV-77", invoice_date=date(2026, 10, 30))

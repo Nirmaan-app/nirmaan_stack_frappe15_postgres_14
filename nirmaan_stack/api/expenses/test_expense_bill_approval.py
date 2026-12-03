@@ -23,7 +23,14 @@ from nirmaan_stack.api.expenses.expense_bill_approval import (
 )
 from nirmaan_stack.api.expenses.expense_bill_fixture import capture_jobs, purge_expense_bills
 from nirmaan_stack.api.expenses.test_cashbook_invoices import PE, CashbookInvoiceCase
-from nirmaan_stack.api.expenses.test_expense_bills import NPE, CardBillCase, FakeReader, bills_of, run_reading
+from nirmaan_stack.api.expenses.test_expense_bills import (
+    APPROVER_FIGURES,
+    NPE,
+    CardBillCase,
+    FakeReader,
+    bills_of,
+    run_reading,
+)
 from nirmaan_stack.api.outflow_import.test_cashbook_late_bills import LATE, LateBillsCase
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, ACCOUNTANT_LEAD, OUTSIDER, _Users
 from nirmaan_stack.cloud_file_fixture import cloud_url
@@ -61,7 +68,8 @@ class TestApprove(WaitingCardBillCase):
         accountant = self.users.make(ACCOUNTANT)
 
         with keeping_versions():
-            self._as(accountant, approve_expense_bill, self.bill, invoice_no=" INV-9A ", invoice_date="2026-09-08")
+            self._as(accountant, approve_expense_bill, self.bill, invoice_no=" INV-9A ", invoice_date="2026-09-08",
+                     **APPROVER_FIGURES)
 
         bill = frappe.get_doc(BILL, self.bill)
         self.assertEqual((bill.status, bill.auto_approved, bill.approved_by), ("Approved", 0, accountant))
@@ -79,7 +87,7 @@ class TestApprove(WaitingCardBillCase):
         _, typed = self._attach_typed("TYPED-7", "2026-09-05")
         run_reading(typed, FakeReader(ReadFailed("The reader timed out.")))
 
-        self._as(self.users.make(ACCOUNTANT), approve_expense_bill, typed)
+        self._as(self.users.make(ACCOUNTANT), approve_expense_bill, typed, **APPROVER_FIGURES)
 
         self.assertEqual(
             frappe.db.get_value(BILL, typed, ["status", "invoice_no", "invoice_date"]),
@@ -93,7 +101,7 @@ class TestApprove(WaitingCardBillCase):
         _, checking = self._attach_typed(None, None)
 
         with self.assertRaises(frappe.ValidationError):
-            self._as(self.users.make(ACCOUNTANT), approve_expense_bill, checking)
+            self._as(self.users.make(ACCOUNTANT), approve_expense_bill, checking, **APPROVER_FIGURES)
 
         self.assertEqual(frappe.db.get_value(BILL, checking, "status"), "Pending")
 
