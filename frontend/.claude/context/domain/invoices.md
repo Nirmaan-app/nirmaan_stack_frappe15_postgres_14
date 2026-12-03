@@ -14,7 +14,7 @@ Paths are as written in `frontend/CLAUDE.md`: relative to `frontend/` and to `sr
 
   | Surface | File | Frontend gate | Backend gate |
   |---|---|---|---|
-  | Add Invoice / **Add Credit** buttons | `invoices-and-dcs/DocumentAttachments.tsx` (PO); `service-request/SRAttachments.tsx` (SR, **no Add Credit**) | shown unless `isEstimatesExecutive` | `update_invoice_data` |
+  | Add Invoice / **Add Credit** buttons | `invoices-and-dcs/DocumentAttachments.tsx` (PO and WO; **no Add Credit** on a WO) | shown unless `isEstimatesExecutive` | `update_invoice_data` |
   | Edit invoice (pencil) | `DocumentAttachments.tsx` (`onEditEntry`) | `isAccountant` = Accountant · Accountant Lead · **Admin** | `update_invoice_data` |
   | Delete invoice (bin) | `DocumentAttachments.tsx` (`canDeleteInvoice`) → `InvoiceTable.tsx` confirm | Pending/Rejected: anyone shown it · **Approved: Admin only** (ADR-0014). A WO signed upload's invoice: the confirm adds "This also deletes generated invoice …" (`utils/generatedInvoices.generatedInvoiceDeleteNote`) | `delete_invoice_entry`; on_trash `delete_generated_invoice_with_it` deletes the generated invoice too (ADR-0040) |
   | WO **Generate Invoice** / Void / Upload signed / **Delete (Voided)** | `service-request/components/GeneratedInvoices.tsx`, opened from `DocumentAttachments.tsx` | Generate/Void/Upload: `can_generate` (Admin · PMO · Procurement · Project Lead); Delete: `can_delete` (**Admin**), Voided rows only | `api/service_requests/generated_invoices.py`; type by amount, RA never reused (ADR-0040) |

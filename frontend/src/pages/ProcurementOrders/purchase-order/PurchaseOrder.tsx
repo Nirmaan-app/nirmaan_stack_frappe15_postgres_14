@@ -80,7 +80,6 @@ import { TailSpin } from "react-loader-spinner";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DeliveryPivotTable, DELIVERY_EDIT_ROLES, RETURN_NOTE_ROLES } from "@/pages/DeliveryNotes/components/pivot-table";
 import { InvoiceDialog } from "../invoices-and-dcs/components/InvoiceDialog";
-import POAttachments from "./components/POAttachments";
 import POPaymentTermsCard from "./components/POPaymentTermsCard";
 import TransactionDetailsCard from "./components/TransactionDetailsCard";
 import { PoChequesCard } from "@/components/cheques/PoChequesCard";
@@ -1335,8 +1334,6 @@ export const PurchaseOrder = () => {
                   isProjectManager={isProjectManager}
                   isEstimatesExecutive={estimatesViewing}
                 />
-
-                {/* <POAttachments PO={PO} poMutate={poMutate} /> */}
               </AccordionContent>
             </AccordionItem>
           </Accordion>

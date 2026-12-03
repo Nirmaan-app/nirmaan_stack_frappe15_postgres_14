@@ -224,3 +224,5 @@ nirmaan_stack.patches.v3_0.card_statement_previous_balance_in_credit
 nirmaan_stack.patches.v3_0.outflow_match_one_expense_per_passbook_line
 nirmaan_stack.patches.v3_0.mark_merged_rows_on_committed_sheets
 nirmaan_stack.patches.v3_0.add_technology_department
+nirmaan_stack.patches.v3_0.rename_work_order_legacy_print_invoice_fields
+nirmaan_stack.patches.v3_0.drop_invoice_data

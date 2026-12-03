@@ -93,7 +93,6 @@ APP = Path(__file__).resolve().parents[1]
 BACKEND_PROFILE_STRING_ALLOWED = {
     "services/role_profiles.py": "defines ADMIN_PROFILE and DEVELOPER_PROFILE, the one place the strings live",
     "install.py": "the Administrator user's own Nirmaan Users row is given the Admin profile",
-    "api/tasks/update_task_status.py": "a stored label for a task assignee with no Nirmaan Users row, not a check",
 }
 
 #: Uses of Admin that may leave the developer out, by `file::function` (`<module>` for module level), each with why.

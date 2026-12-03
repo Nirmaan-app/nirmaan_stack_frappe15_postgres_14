@@ -56,8 +56,9 @@ export interface ServiceRequests {
 	/**	Project GST : Data	*/
 	project_gst?: string
 
-	invoice_no?: string
-	invoice_date?: string
+	/** Legacy Print Invoice No / Date : read-only; saved by the retired SR Invoice print flow, nothing writes them now (#1811) */
+	legacy_print_invoice_no?: string
+	legacy_print_invoice_date?: string
 	total_amount?: string
 	/** Amount Invoiced (Approved) : Currency — derived, sum of this SR's Approved Vendor Invoices */
 	amount_invoiced?: number

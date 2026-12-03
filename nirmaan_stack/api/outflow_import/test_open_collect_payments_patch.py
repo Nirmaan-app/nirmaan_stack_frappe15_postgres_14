@@ -12,6 +12,8 @@ Run: DEVENV test --module nirmaan_stack.api.outflow_import.test_open_collect_pay
 import frappe
 
 from nirmaan_stack.api.expenses.cashbook_invoices import get_cashbook_invoice_queue
+from nirmaan_stack.api.invoices.test_drop_invoice_data_patch import put_back_columns
+from nirmaan_stack.api.outflow_import.cashbook_lines import ROW_DOCTYPE
 from nirmaan_stack.api.outflow_import.test_cashbook_bills import PORTRAIT_JPEG
 from nirmaan_stack.api.outflow_import.test_cashbook_collect_payments import (
     COLLECT_NO_LINK,
@@ -28,6 +30,9 @@ HIGHLIGHT = "Shop-requested payment, check it."
 class OpenCollectPaymentCase(CollectPaymentCase):
     def setUp(self):
         super().setUp()
+        # `stored_bill` left the doctype (#1811). The patch runs only on a site from before #1708, which still has
+        # the column; a site set up since (CI's) gets it here, and loses it again after the test.
+        put_back_columns(self, [(f"tab{ROW_DOCTYPE}", "stored_bill", "text")], keep_existing=True)
         self.lines = [self._line(txn).name for txn in (COLLECT_WITH_LINK, COLLECT_NO_LINK)]
         for line in self.lines:
             # As the import left an open Collect payment before #1708 (`cashbook_lines.line_values`, ACTION_OPEN).
