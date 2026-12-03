@@ -21,6 +21,10 @@ the Cashbook import copied in was approved by the system on arrival (#1755): its
 one fills as above. A bill a
 person approved before it was read (an approver's replace on Payment Done, #1643) keeps its approval and the number
 and date, total, base, GST and supplier they gave; the result is recorded beside them.
+
+Every read bill with no Vendor links the Vendor that holds its supplier GSTIN, of any type; when none does and the
+bill read Matched (and nobody decided it), an Expense Vendor is created with its supplier name (`_link_vendor`, the
+one rule in `services/vendor_by_gstin`, spec #1812 #1819).
 """
 
 from __future__ import annotations
@@ -45,6 +49,7 @@ from nirmaan_stack.services.expense_bills.bill_check import (
     money,
 )
 from nirmaan_stack.services.expense_bills.bill_details import fill_from_reading, read_split_fields
+from nirmaan_stack.services.vendor_by_gstin import put_vendor, resolve_vendor
 
 _JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
 
@@ -244,9 +249,26 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
         fill_from_reading(doc, verdict)
     if auto_approve:
         doc.update(system_approval())
+    _link_vendor(doc, trusted=verdict.matched and undecided)
     doc.save(ignore_permissions=True)
     if undecided and verdict.matched and doc.is_latest and expense is not None:
         _fill_expense(expense, doc, verdict)
+
+
+def _link_vendor(bill, trusted: bool) -> None:
+    """The Vendor of bill `bill`'s supplier GSTIN onto it (unsaved), when it has none (spec #1812, #1819): its own
+    GSTIN (a Matched read filled it, or a person gave it), else the one read. A Vendor of any type that holds it is
+    linked; when none does, an Expense Vendor is created only when `trusted` (a Matched read of a bill nobody
+    decided), named with the bill's supplier name. Otherwise the bill keeps its supplier name and GSTIN and waits
+    (`vendor_by_gstin`)."""
+    if bill.vendor:
+        return
+    vendor = resolve_vendor(
+        bill.supplier_gstin or bill.read_supplier_gstin,
+        bill.supplier_name or bill.read_supplier_name,
+        trusted=trusted,
+    )
+    put_vendor(bill, vendor)
 
 
 def system_approval() -> dict:

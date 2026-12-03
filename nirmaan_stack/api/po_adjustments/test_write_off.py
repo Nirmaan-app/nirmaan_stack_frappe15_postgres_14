@@ -32,6 +32,7 @@ import unittest
 import frappe
 
 from nirmaan_stack.api.po_adjustments.adjustment_logic import write_off_adjustment
+from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
 
 PO_DOCTYPE = "Procurement Orders"
 ADJ_DOCTYPE = "PO Adjustments"
@@ -44,7 +45,7 @@ class WriteOffTests(unittest.TestCase):
         super().setUp()
         self.pos, self.adjustments = [], []
         self.project = frappe.db.get_value("Projects", {}, "name")
-        self.vendor = frappe.db.get_value("Vendors", {}, "name")
+        self.vendor = frappe.db.get_value("Vendors", ORDINARY_VENDOR, "name")
         frappe.set_user("Administrator")
 
     def tearDown(self):

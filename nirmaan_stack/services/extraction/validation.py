@@ -18,6 +18,8 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
+from nirmaan_stack.services.vendor_gstin import gstin_check_digit
+
 VALID = "valid"
 INVALID = "invalid"
 ABSENT = "absent"
@@ -25,8 +27,6 @@ ABSENT = "absent"
 # 15-char GSTIN: 2 state digits, 5 PAN letters, 4 PAN digits, 1 PAN letter,
 # 1 entity char, 'Z', 1 checksum char.
 _GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
-_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-_MOD = len(_ALPHABET)  # 36
 
 # Strings a generative model may emit for a field it couldn't find.
 _ABSENT_TOKENS = {"", "null", "none", "n/a", "na", "-", "--", "nil"}
@@ -65,23 +65,13 @@ def _line_gap(qty: float, rate: float, amt: float, discount) -> float:
     return min(candidates)
 
 
-def _gstin_check_digit(base14: str) -> str:
-    """Standard GSTIN mod-36 check digit over the first 14 characters."""
-    factor, total = 2, 0
-    for ch in reversed(base14):  # rightmost char first; factor alternates 2,1,2,1...
-        prod = _ALPHABET.index(ch) * factor
-        total += prod // _MOD + prod % _MOD
-        factor = 1 if factor == 2 else 2
-    return _ALPHABET[(_MOD - (total % _MOD)) % _MOD]
-
-
 def validate_gstin(value) -> dict:
     """Format regex + checksum. {state, value}."""
     if is_absent(value):
         return {"state": ABSENT, "value": ""}
     g = str(value).strip().upper()
     try:
-        ok = bool(_GSTIN_RE.match(g)) and g[14] == _gstin_check_digit(g[:14])
+        ok = bool(_GSTIN_RE.match(g)) and g[14] == gstin_check_digit(g[:14])
     except (ValueError, IndexError):
         ok = False
     return {"state": VALID if ok else INVALID, "value": g}

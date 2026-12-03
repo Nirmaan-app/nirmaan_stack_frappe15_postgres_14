@@ -10,6 +10,7 @@ import frappe
 
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE
+from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
 
 def capture_jobs(case) -> list:
@@ -28,9 +29,26 @@ def purge_expense_bills(expenses: list[str]) -> None:
     Expense's own file's URL). Rolls back first (a test may leave the transaction aborted); raw, committed, and a
     failure rolled back and reported (`purge_records`)."""
     frappe.db.rollback()
-    bills = frappe.get_all(BILL_DOCTYPE, filters={"expense": ["in", expenses]}, pluck="name") if expenses else []
+    bills = (
+        frappe.get_all(BILL_DOCTYPE, filters={"expense": ["in", expenses]}, fields=["name", "vendor"]) if expenses else []
+    )
     if bills:
-        purge_records(BILL_DOCTYPE, bills)
+        purge_records(BILL_DOCTYPE, [b.name for b in bills])
+        purge_bill_vendors({b.vendor for b in bills if b.vendor})
+
+
+def purge_bill_vendors(vendors: set[str]) -> None:
+    """The Expense Vendors among `vendors` that no Expense bill links any more: the ones a test's Matched reading created
+    from its made-up GSTIN (spec #1812, #1819). An ordinary Vendor is never removed. Raw (an Expense Vendor has no
+    categories, Payee or address), committed."""
+    orphans = [
+        name
+        for name in frappe.get_all(
+            "Vendors", filters={"name": ["in", list(vendors)], "vendor_type": EXPENSE_VENDOR}, pluck="name"
+        )
+        if not frappe.db.exists(BILL_DOCTYPE, {"vendor": name})
+    ] if vendors else []
+    purge_records("Vendors", orphans)
 
 
 #: An approver's figures for a bill: the total, base and GST an approval that approves a bill at once requires (spec

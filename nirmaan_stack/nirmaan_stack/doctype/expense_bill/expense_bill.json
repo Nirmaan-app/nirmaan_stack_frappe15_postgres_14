@@ -19,6 +19,7 @@
   "invoice_amount",
   "supplier_name",
   "supplier_gstin",
+  "vendor",
   "invoice_base_amount",
   "invoice_gst_amount",
   "sb_check",
@@ -280,12 +281,21 @@
    "fieldtype": "Currency",
    "label": "Read GST Amount",
    "read_only": 1
+  },
+  {
+   "description": "The Vendor that holds the supplier GSTIN (spec #1812).",
+   "fieldname": "vendor",
+   "fieldtype": "Link",
+   "label": "Vendor",
+   "options": "Vendors",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 23:14:44.398855",
+ "modified": "2026-12-04 00:57:08.462270",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Expense Bill",

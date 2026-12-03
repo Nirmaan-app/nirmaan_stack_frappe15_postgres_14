@@ -31,6 +31,7 @@ from nirmaan_stack.api.po_adjustments.refund_links import (
 from nirmaan_stack.api.po_revisions.revision_logic import on_approval_revision
 from nirmaan_stack.api.po_revisions.revision_po_check import check_po_in_pending_revisions
 from nirmaan_stack.services.vendor_refunds import RECEIVED, RECONCILIATION_PENDING
+from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
 
 RATE, TAX = 100.0, 18.0
 PO = "Procurement Orders"
@@ -49,7 +50,7 @@ class RefundLinkFixture(FrappeTestCase):
         super().setUp()
         frappe.set_user("Administrator")
         self.project = frappe.db.get_value("Projects", {}, "name")
-        self.vendor = frappe.db.get_value("Vendors", {}, "name")
+        self.vendor = frappe.db.get_value("Vendors", ORDINARY_VENDOR, "name")
         if not (self.project and self.vendor):
             self.skipTest("needs at least one Projects and one Vendors row")
 

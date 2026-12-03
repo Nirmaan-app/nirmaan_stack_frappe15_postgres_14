@@ -91,6 +91,7 @@ from nirmaan_stack.services.outflow_import.status import (
     settleable_candidates,
     sole_suggestion,
 )
+from nirmaan_stack.services.vendor_types import ORDINARY_VENDOR
 
 #: The five direction tabs (#1264), named out rather than read from `_SCOPE_STATUSES`: a test that
 #: iterates the map agrees with whatever the map says.
@@ -878,7 +879,7 @@ class TestSearchSettleableRecords(OutflowReviewFixture):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        vendor = frappe.db.get_value("Vendors", {}, ["name", "vendor_name"], as_dict=True)
+        vendor = frappe.db.get_value("Vendors", ORDINARY_VENDOR, ["name", "vendor_name"], as_dict=True)
         cls.vendor = vendor
         # ⚠️ AN EXISTING `Expense Type`, LOOKED UP RATHER THAN INVENTED. `Project Expenses.type` is
         # a Link, and this suite inserts raw -- so a made-up string would sit in the column as a
