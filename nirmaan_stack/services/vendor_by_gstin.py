@@ -33,6 +33,7 @@ from contextlib import contextmanager
 import frappe
 from psycopg2.errors import TransactionRollbackError
 
+from nirmaan_stack.services.data_field import fit_data_field
 from nirmaan_stack.services.expense_bills.expense_vendor import take_bill_vendor
 from nirmaan_stack.services.vendor_gstin import has_check_digit, normalize_gstin
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
@@ -71,7 +72,7 @@ def resolve_vendor(gstin, supplier_name, *, trusted: bool) -> str | None:
     holder = vendor_holding_gstin(normal)
     if holder:
         return holder.name
-    name = (supplier_name or "").strip()
+    name = fit_data_field(supplier_name)  # the Vendor's name, a Data field: a statement's or a reader's text
     if not trusted or not name:
         return None
     return _create_expense_vendor(normal, name)

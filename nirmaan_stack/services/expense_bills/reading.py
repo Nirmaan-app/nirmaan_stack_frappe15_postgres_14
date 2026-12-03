@@ -36,6 +36,7 @@ from decimal import Decimal, InvalidOperation
 import frappe
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
+from nirmaan_stack.services.data_field import fit_data_field
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, REJECTED, SYSTEM_APPROVER
 from nirmaan_stack.services.expense_bills.bill_check import (
     CHECKING,
@@ -351,7 +352,11 @@ def read_bill(file_url: str) -> Reading:
 def bill_read_from_entities(entities: list[dict]) -> BillRead:
     """What the shared invoice reader's `entities` say about a bill: its total, number, date, supplier name, supplier
     GSTIN, base (the net amount) and GST, derived as the PO invoice autofill derives it
-    (`invoice_autofill.gst_from_entities`); an unsure GST is no read, as the autofill leaves it blank."""
+    (`invoice_autofill.gst_from_entities`); an unsure GST is no read, as the autofill leaves it blank.
+
+    THE ONE PLACE A READING'S TEXT IS MADE FIT FOR THE BILL'S DATA FIELDS (`data_field.fit_data_field`): a NUL or a
+    value past 140 characters would make the bill's save fail and the bill end Not read. The reader's job and the
+    backfill (`patches/v3_0/backfill_expense_bill_suppliers`) both read through here."""
     from nirmaan_stack.api.invoice_autofill import (
         AMOUNT_KEYS,
         INVOICE_DATE_KEYS,
@@ -368,10 +373,10 @@ def bill_read_from_entities(entities: list[dict]) -> BillRead:
     gst = gst_from_entities(entities)
     return BillRead(
         total=_decimal(_pick(AMOUNT_KEYS, True)),
-        invoice_no=(_pick(INVOICE_NO_KEYS) or "").strip(),
+        invoice_no=fit_data_field(_pick(INVOICE_NO_KEYS)),
         invoice_date=getdate(read_date) if read_date else None,
-        supplier_name=(_pick(("supplier_name",)) or "").strip(),
-        supplier_gstin=(_pick(("supplier_gstin",)) or "").strip(),
+        supplier_name=fit_data_field(_pick(("supplier_name",))),
+        supplier_gstin=fit_data_field(_pick(("supplier_gstin",))),
         base=_decimal(_pick(NET_AMOUNT_KEYS, True)),
         gst=_decimal(gst["gst"]) if gst["confident"] else None,
     )

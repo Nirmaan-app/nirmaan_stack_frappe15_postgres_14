@@ -152,6 +152,43 @@ class TestNothingIsCreatedFromAnUntrustedOrUnfitGstin(BillVendorCase):
         self.addCleanup(lambda: (frappe.db.rollback(), purge_records("Project GST", [gstin])))
 
 
+def read_entities(supplier: str, gstin: str) -> BillRead:
+    """The card line's 1180 read from the shared reader's entities (`reading.bill_read_from_entities`, the boundary
+    where a reading becomes fields), with `supplier` and `gstin` exactly as the reader gave them."""
+    values = {"total_amount": "1180", "net_amount": "1000", "igst_amount": "180", "invoice_id": "INV-V2",
+              "invoice_date": "2026-09-09", "supplier_name": supplier, "supplier_gstin": gstin}
+    return reading.bill_read_from_entities(
+        [{"type": key, "mention_text": value, "normalized_text": value, "confidence": 1.0} for key, value in values.items()]
+    )
+
+
+class TestAnUnfitSupplierNameOrGstinStillRecordsTheReading(BillVendorCase):
+    """A NUL or a name past a Data field's 140 characters would make PostgreSQL refuse the save, and the bill end Not
+    read (#1812 review): the reading is cleaned where it becomes fields."""
+
+    def test_a_nul_in_the_supplier_name_and_gstin_still_records_matched_and_fills(self):
+        bill = self._read(read_entities("Test Neelgiri\x00 Paint House", NEW_GSTIN[:6] + "\x00" + NEW_GSTIN[6:]))
+
+        self.assertEqual(
+            frappe.db.get_value(BILL, bill, ["bill_check", "read_supplier_name", "supplier_name", "supplier_gstin"]),
+            ("Matched", SUPPLIER, SUPPLIER, NEW_GSTIN),
+        )
+        self.assertEqual([(v.vendor_name, v.vendor_type) for v in vendors_holding(NEW_GSTIN)],
+                         [(SUPPLIER, "Expense Vendor")])
+
+    def test_a_supplier_name_over_140_characters_still_records_matched_and_fills_cut_to_140(self):
+        long_name = "Test Neelgiri Paint House " + "and Hardware " * 20
+
+        bill = self._read(read_entities(long_name, NEW_GSTIN))
+
+        cut = long_name[:140].strip()
+        self.assertEqual(
+            frappe.db.get_value(BILL, bill, ["bill_check", "read_supplier_name", "supplier_name"]),
+            ("Matched", cut, cut),
+        )
+        self.assertEqual([v.vendor_name for v in vendors_holding(NEW_GSTIN)], [cut])
+
+
 def _read_on_own_connection(site, sites_path, bill, out):
     """The reading job for `bill` as a worker runs it: its own connection, its own commits."""
     frappe.init(site=site, sites_path=sites_path)
