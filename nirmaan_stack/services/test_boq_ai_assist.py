@@ -869,3 +869,25 @@ class TestProgressAndRetries(unittest.TestCase):
                 run_ai_pass("Electrical", _rows(), _SETTINGS, "fake-key")
         self.assertNotIn(shaped, log.call_args.kwargs["message"])
         self.assertIn("[key removed]", log.call_args.kwargs["message"])
+
+
+class TestDropImpossibleParents(unittest.TestCase):
+    def test_a_parent_answer_naming_a_total_blank_or_header_row_is_dropped_and_the_type_kept(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_impossible_parents
+
+        rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
+                {"row_index": 2, "classification": "spacer"}, {"row_index": 3, "classification": "header_repeat"},
+                {"row_index": 4, "classification": "line_item"}]
+        sug = [{"row_index": 4, "ai_suggested_parent": p, "ai_parent_confidence": "High",
+                "ai_suggested_classification": "note"} for p in (0, 1, 2, 3)]
+        out = drop_impossible_parents(sug, rows)
+        self.assertEqual([s["ai_suggested_parent"] for s in out], [0, None, None, None])
+        self.assertEqual([s["ai_parent_confidence"] for s in out], ["High", None, None, None])
+        self.assertEqual({s["ai_suggested_classification"] for s in out}, {"note"})
+
+    def test_a_root_answer_and_no_parent_answer_pass_through(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_impossible_parents
+
+        sug = [{"row_index": 0, "ai_suggested_parent": -1, "ai_suggested_is_root": True},
+               {"row_index": 0, "ai_suggested_parent": None}]
+        self.assertEqual(drop_impossible_parents(sug, [{"row_index": 0, "classification": "spacer"}]), sug)

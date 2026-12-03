@@ -61,6 +61,8 @@ _SPINE_MAX_OPEN = 40            # never list more than this many open preambles
 # Assignable classification targets (mirror review_screen._ASSIGNABLE_CLASSIFICATIONS):
 # subtotal_marker / header_repeat are parser-only detections, never AI targets.
 _ASSIGNABLE_CLASSIFICATIONS = frozenset({"line_item", "preamble", "note", "spacer"})
+# Rows that hold no children: a parent answer naming one is dropped (drop_impossible_parents).
+_NEVER_PARENT = frozenset({"subtotal_marker", "spacer", "header_repeat"})
 _CONFIDENCE_VALUES = frozenset({"High", "Medium", "Low"})
 
 # The sentinel the model uses to say "parent is correct, don't change it".
@@ -952,7 +954,21 @@ def run_ai_pass(
                 output_tokens=total_out)
 
     _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
-    return all_suggestions
+    return drop_impossible_parents(all_suggestions, review_rows)
+
+
+def drop_impossible_parents(suggestions: list, review_rows: list) -> list:
+    """Drop a parent answer that names a total, blank or repeated-header row: those rows hold no children, so the
+    answer can only be wrong (on the train evaluation: 30 wrong "Check parent" flags a run, none right). The
+    row's type answer, if any, is kept."""
+    kind = {_get(r, "row_index"): _effective_classification(r) for r in review_rows}
+    out = []
+    for s in suggestions:
+        p = s.get("ai_suggested_parent")
+        if p is not None and p >= 0 and kind.get(p) in _NEVER_PARENT:
+            s = {**s, "ai_suggested_parent": None, "ai_parent_confidence": None}
+        out.append(s)
+    return out
 
 
 def plan_chunks(review_rows: list) -> tuple[dict, list]:

@@ -338,11 +338,18 @@ def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) ->
         if failed:
             c["sheets with a failed chunk (scored without Claude)"] += 1
             sug = []
+        sug = _ai_modules()[0].drop_impossible_parents(sug, s["rows"])     # as run_ai_pass returns them
         view = apply_check(s["rows"], sug)
         excel_of = {r["row_index"]: r["source_row_number"] for r in s["rows"]}
         by_excel = {r["source_row_number"]: r["row_index"] for r in s["rows"]}
         sheet_key = f"{s['boq']}|{s['sheet']}"
-        for t in boqs[s["boq"]]["sheets"][s["sheet"]]["rows"]:
+        truth_rows = boqs[s["boq"]]["sheets"][s["sheet"]]["rows"]
+        final_label = {t["excel_row"]: t["final_label"] for t in truth_rows}
+        # A preamble Claude rightly retypes: accepting it opens the restructure modal on its children
+        # (review_screen.save_review_restructure), so a wrong parent under it is surfaced, not missed.
+        retyped_right = {i for i, v in view.items() if v[0] == "preamble" and v[4] != "preamble"
+                         and final_label.get(excel_of[i]) == v[4]}
+        for t in truth_rows:
             if t["skip"] or t["final_label"] in NO_STRUCTURE or t["excel_row"] not in by_excel:
                 continue
             label, par, tflag, pflag, c_label, c_par = view[by_excel[t["excel_row"]]]
@@ -362,6 +369,8 @@ def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) ->
                 elif flag:
                     c[f"{field} caught"] += 1
                     c[f"{field} caught, fix right"] += fix
+                elif field == "parent" and par in retyped_right:
+                    c["parent surfaced by a right retype"] += 1
                 else:
                     c[f"{field} missed"] += 1
         c["sure changes"] += sum(1 for r in s["rows"] if view[r["row_index"]][0] != r["classification"])
@@ -373,8 +382,9 @@ def _line(name: str, c: Counter) -> str:
     def part(f):
         wrong = c[f"{f} missed"] + c[f"{f} caught"]
         caught = f"{100 * c[f'{f} caught'] / wrong:.1f}%" if wrong else "-"
+        surfaced = f", surfaced {c['parent surfaced by a right retype']:,}" if f == "parent" else ""
         return (f"{f}: missed {c[f'{f} missed']:,}, wrong flags {c[f'{f} wrong flag']:,}, caught "
-                f"{c[f'{f} caught']:,}/{wrong:,} = {caught} (fix right {c[f'{f} caught, fix right']:,})")
+                f"{c[f'{f} caught']:,}/{wrong:,} = {caught} (fix right {c[f'{f} caught, fix right']:,}){surfaced}")
     return f"{name:16} HEADLINE {c['headline']:,} | {part('label')} | {part('parent')} | rows {c['rows']:,}"
 
 
