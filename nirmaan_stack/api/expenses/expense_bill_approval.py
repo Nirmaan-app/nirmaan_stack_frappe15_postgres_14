@@ -25,7 +25,12 @@ from nirmaan_stack.services.expense_bills.bill_details import (
     prefill_sql,
     require_details,
 )
-from nirmaan_stack.services.expense_bills.bill_rows import KINDS, bill_rows_sql
+from nirmaan_stack.services.expense_bills.bill_rows import (
+    DETAILS_MISSING_SQL,
+    KINDS,
+    VENDOR_NOT_CONFIRMED_SQL,
+    bill_rows_sql,
+)
 from nirmaan_stack.services.expense_bills.reading import read_again
 from nirmaan_stack.services.expense_invoices import require_profile
 from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES, READ_AGAIN_PROFILES
@@ -117,15 +122,24 @@ def approve_expense_bill(
 def get_expense_bill_to_confirm(bill: str) -> dict:
     """The Confirm view of Expense bill `bill` from Details missing (#1816): `name`, `bill_file`, and the values it
     starts from, `invoice_amount`, `invoice_base_amount`, `invoice_gst_amount`, `supplier_name` and `supplier_gstin`
-    (the bill's own, else what was read, as the Approve form; None where neither has one).
+    (the bill's own, else what was read, as the Approve form; None where neither has one); and the Vendor the bill
+    links, `vendor` and `vendor_name` (None when none), with `vendor_not_confirmed` (1 when the bill is listed because
+    its Vendor is not confirmed, #1820).
 
     Example: `{"bill": "EB-2026-00042"}` -> `{"name": "EB-2026-00042", "bill_file": "https://...", "invoice_amount":
-    1180.0, "invoice_base_amount": null, "invoice_gst_amount": null, "supplier_name": "A Shop", "supplier_gstin": null}`.
+    1180.0, "invoice_base_amount": null, "invoice_gst_amount": null, "supplier_name": "A Shop", "supplier_gstin": null,
+    "vendor": null, "vendor_name": null, "vendor_not_confirmed": 0}`.
     """
     _require_approver()
     columns = ", ".join(f"{sql} AS {column}" for column, sql in prefill_sql("b").items())
     rows = frappe.db.sql(
-        f'SELECT b.name, b.bill_file, {columns} FROM "tab{BILL_DOCTYPE}" b WHERE b.name = %s', bill, as_dict=True
+        f"""SELECT b.name, b.bill_file, {columns}, b.vendor, v.vendor_name,
+                   CASE WHEN {DETAILS_MISSING_SQL} AND {VENDOR_NOT_CONFIRMED_SQL} THEN 1 ELSE 0 END
+                       AS vendor_not_confirmed
+            FROM "tab{BILL_DOCTYPE}" b LEFT JOIN "tabVendors" v ON v.name = b.vendor
+            WHERE b.name = %s""",
+        bill,
+        as_dict=True,
     )
     if not rows:
         frappe.throw(f"Expense bill {bill} not found.", frappe.DoesNotExistError)

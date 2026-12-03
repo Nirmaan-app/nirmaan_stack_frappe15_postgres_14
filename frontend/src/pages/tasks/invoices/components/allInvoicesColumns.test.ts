@@ -16,7 +16,7 @@ const BILL: AllExpenseBillRow = {
     approved_on: null, rejected_by: "test-approver@example.com", rejected_by_name: "Test Approver", rejected_on: "2026-09-12 16:30:00", is_latest: 0, invoice_no: null, invoice_date: null,
     paid_by: "TEST HOLDER", project: null, project_name: null, uploaded_by: "walk-accountant@example.com",
     uploaded_by_name: "Walk Accountant", bill_file: "/private/files/bill.pdf", creation: "2026-09-11 10:00:00",
-    details_missing: 0,
+    details_missing: 0, vendor_not_confirmed: 0, vendor: null, vendor_name: null,
 };
 
 const PORTER: PorterInvoiceListRow = {
@@ -43,7 +43,7 @@ describe("All Invoices -> Cashbook / Credit Card columns", () => {
     it("show what the spec lists, each id a field the server sorts or filters by", () => {
         expect(columns.map(idOf)).toEqual([
             "payment_date", "expense", "line_amount", "read_total", "invoice_no", "bill_check", "approval", "decided", "is_latest",
-            "details_missing", "paid_by", "project_name", "uploaded_by_name", "creation", "bill_file",
+            "details_missing", "vendor_name", "paid_by", "project_name", "uploaded_by_name", "creation", "bill_file",
         ]);
     });
 
@@ -124,10 +124,27 @@ describe("Details missing on All Invoices -> Cashbook / Credit Card", () => {
         expect(cell.confirmed).toEqual(["EB-2026-00001"]);
     });
 
+    it("says a bill is listed because its Vendor is not confirmed", () => {
+        const cell = cellFor({ ...MISSING, vendor_not_confirmed: 1 });
+        expect(cell.text).toContain("Vendor not confirmed");
+        expect(cell.button?.textContent).toBe("Confirm");
+        expect(cellFor(MISSING).text).not.toContain("Vendor not confirmed");
+    });
+
     it("is blank on a bill that is not listed", () => {
         const cell = cellFor({ ...MISSING, details_missing: 0 });
         expect(cell.text).toBe("");
         expect(cell.button).toBeNull();
+    });
+});
+
+describe("The Vendor on All Invoices -> Cashbook / Credit Card", () => {
+    const columns = getAllExpenseBillColumns({}) as AnyColumn[];
+
+    it("names the Vendor a bill links, and shows a dash when it links none", () => {
+        expect(render(columns, "vendor_name", { ...BILL, vendor: "VEN-Expense-0001", vendor_name: "Test Kaveri Stores" })
+            .textContent).toBe("Test Kaveri Stores");
+        expect(render(columns, "vendor_name", BILL).textContent).toBe("--");
     });
 });
 

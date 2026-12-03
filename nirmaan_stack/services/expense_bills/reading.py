@@ -48,7 +48,7 @@ from nirmaan_stack.services.expense_bills.bill_check import (
     check_bill,
     money,
 )
-from nirmaan_stack.services.expense_bills.bill_details import fill_from_reading, read_split_fields
+from nirmaan_stack.services.expense_bills.bill_details import fill_from_reading, read_split_fields, vendor_gstin_of
 from nirmaan_stack.services.vendor_by_gstin import put_vendor, resolve_vendor
 
 _JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
@@ -256,15 +256,16 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
 
 
 def _link_vendor(bill, trusted: bool) -> None:
-    """The Vendor of bill `bill`'s supplier GSTIN onto it (unsaved), when it has none (spec #1812, #1819): its own
-    GSTIN (a Matched read filled it, or a person gave it), else the one read. A Vendor of any type that holds it is
+    """The Vendor of bill `bill`'s supplier GSTIN onto it (unsaved), when it has none (spec #1812, #1819): the GSTIN
+    its Vendor follows (`bill_details.vendor_gstin_of`: its own, else the one read while no person gave its details;
+    once one did, a bill they left with no GSTIN has no Vendor, #1820). A Vendor of any type that holds it is
     linked; when none does, an Expense Vendor is created only when `trusted` (a Matched read of a bill nobody
     decided), named with the bill's supplier name. Otherwise the bill keeps its supplier name and GSTIN and waits
     (`vendor_by_gstin`)."""
     if bill.vendor:
         return
     vendor = resolve_vendor(
-        bill.supplier_gstin or bill.read_supplier_gstin,
+        vendor_gstin_of(bill),
         bill.supplier_name or bill.read_supplier_name,
         trusted=trusted,
     )

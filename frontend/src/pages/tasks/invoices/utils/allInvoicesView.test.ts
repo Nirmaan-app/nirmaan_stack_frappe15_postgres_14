@@ -25,7 +25,7 @@ const BILL: AllExpenseBillRow = {
     rejected_by_name: "Test Approver",
     rejected_on: "2026-09-12 16:30:00",
     is_latest: 0,
-    details_missing: 0,
+    details_missing: 0, vendor_not_confirmed: 0, vendor: null, vendor_name: null,
     invoice_no: null,
     invoice_date: null,
     paid_by: "TEST HOLDER",

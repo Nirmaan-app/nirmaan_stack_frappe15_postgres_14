@@ -18,7 +18,11 @@ import frappe
 from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice, get_card_invoice_queue
 from nirmaan_stack.api.expenses.cashbook_invoices import attach_cashbook_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import approve_expense_bill
-from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_expense_bills  # noqa: F401
+from nirmaan_stack.api.expenses.expense_bill_fixture import (  # noqa: F401
+    APPROVER_FIGURES,
+    OTHER_SUPPLIER_GSTIN,
+    purge_expense_bills,
+)
 from nirmaan_stack.cloud_file_fixture import cloud_url
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
 from nirmaan_stack.api.expenses.test_card_invoices import CardInvoiceCase
@@ -398,3 +402,16 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
         )
 
         self.assertEqual(taken, [NPE, BILL])
+
+    def test_a_vendor_that_comes_to_hold_a_waiting_bills_gstin(self):
+        _, name = self._attach()
+        run_reading(name, FakeReader(BillRead(Decimal("1250.00"), "INV-9", date(2026, 9, 9),
+                                              supplier_name="Test Varuna Stores", supplier_gstin=OTHER_SUPPLIER_GSTIN)))
+        vendor = frappe.get_doc({"doctype": "Vendors", "vendor_name": "Test Varuna Stores",
+                                 "vendor_type": "Expense Vendor", "vendor_gst": OTHER_SUPPLIER_GSTIN})
+
+        taken = self._locks_taken(lambda: vendor.insert(ignore_permissions=True))
+        frappe.db.commit()
+
+        self.assertEqual(taken, [NPE, BILL])
+        self.assertEqual(frappe.db.get_value(BILL, name, "vendor"), vendor.name)

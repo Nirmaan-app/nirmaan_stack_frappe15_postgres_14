@@ -21,10 +21,15 @@ class VendorGSTExistError(frappe.ValidationError):
 # The database's one-Vendor-per-GSTIN rule (#1815). Its name ends in `_key`, so Frappe's insert reads a
 # violation of it as a unique-key one; `is_gstin_taken` recognises it by this name.
 GSTIN_UNIQUE_INDEX = "vendors_one_per_gstin_key"
-# A GSTIN in its normal form, in SQL: upper case, every space removed. The twin of
-# `services/vendor_gstin.normalize_gstin`; change both together. The unique index is on this
-# expression, so a lookup written with it uses the index.
-NORMALIZED_GSTIN_SQL = r"UPPER(REGEXP_REPLACE(vendor_gst, '\s', '', 'g'))"
+def normalized_gstin_sql(column: str) -> str:
+	"""A GSTIN `column` in its normal form, in SQL: upper case, every space removed. The twin of
+	`services/vendor_gstin.normalize_gstin`; change both together."""
+	return rf"UPPER(REGEXP_REPLACE({column}, '\s', '', 'g'))"
+
+
+# A Vendor's GSTIN in its normal form. The unique index is on this expression, so a lookup written
+# with it uses the index.
+NORMALIZED_GSTIN_SQL = normalized_gstin_sql("vendor_gst")
 
 
 def is_gstin_taken(exc) -> bool:

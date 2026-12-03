@@ -32,6 +32,10 @@ interface AllExpenseBillColumnOptions {
     onConfirm?: (row: AllExpenseBillRow) => void;
 }
 
+/** The Details column as one line: the list, and why a bill is on it when its Vendor is not confirmed (#1820). */
+const detailsMissingText = (row: AllExpenseBillRow): string =>
+    !row.details_missing ? "" : row.vendor_not_confirmed ? "Details missing: Vendor not confirmed" : "Details missing";
+
 const decisionText = (row: AllExpenseBillRow): string => {
     const decided = billDecision(row);
     return decided ? `${decided.by}, ${formatDate(decided.on)}` : "";
@@ -153,6 +157,9 @@ export const getAllExpenseBillColumns = ({ readAgain, onConfirm }: AllExpenseBil
         cell: ({ row }) => !!row.original.details_missing && (
             <div className="flex flex-col items-start gap-1">
                 <span className="text-xs font-medium text-amber-700">Details missing</span>
+                {!!row.original.vendor_not_confirmed && (
+                    <span className="text-xs text-muted-foreground">Vendor not confirmed</span>
+                )}
                 {onConfirm && (
                     <Button size="sm" variant="outline" className="h-7" onClick={() => onConfirm(row.original)}>
                         Confirm
@@ -163,8 +170,17 @@ export const getAllExpenseBillColumns = ({ readAgain, onConfirm }: AllExpenseBil
         enableSorting: false,
         meta: {
             exportHeaderName: "Details",
-            exportValue: (row: AllExpenseBillRow) => (row.details_missing ? "Details missing" : ""),
+            exportValue: detailsMissingText,
         },
+    },
+    {
+        // The Vendor the bill links (#1819, #1820): found or made by its supplier GSTIN.
+        id: "vendor_name",
+        size: 150,
+        header: "Vendor",
+        cell: ({ row }) => <TruncatedText text={row.original.vendor_name || row.original.vendor || "--"} className="max-w-full" />,
+        enableSorting: false,
+        meta: { exportHeaderName: "Vendor", exportValue: (row: AllExpenseBillRow) => row.vendor_name || row.vendor || "" },
     },
     {
         accessorKey: "paid_by",

@@ -304,7 +304,11 @@ doc_events = {
         "validate": "nirmaan_stack.integrations.controllers.payee_links.validate",
         "after_insert": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.generate_vendor_category",
         # IMPLEMENT ON_UPDATE
-		"on_update": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.update_vendor_category",
+		"on_update": [
+            "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.update_vendor_category",
+            # A Vendor that comes to hold a GSTIN links the Expense bills waiting with it (#1820).
+            "nirmaan_stack.integrations.controllers.vendors.on_update",
+        ],
         "on_trash": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.delete_vendor_category"
     },
     # `on_update` / `after_delete` maintain the `members` DISPLAY MIRROR on

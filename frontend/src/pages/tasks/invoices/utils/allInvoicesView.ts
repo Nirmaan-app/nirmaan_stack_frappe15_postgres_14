@@ -47,8 +47,14 @@ export interface AllExpenseBillRow {
     bill_file: string;
     creation: string;
     /** 1 when the bill is in Details missing (#1816): its Expense's latest, approved, and lacking its total, base or
-     *  GST (`services/expense_bills/bill_details.details_missing_sql`). */
+     *  GST, or its Vendor not confirmed (`services/expense_bills/bill_details.details_missing_sql`). */
     details_missing: 0 | 1;
+    /** 1 when the bill is in Details missing because its Vendor is not confirmed (#1820, GLOSSARY *Vendor not
+     *  confirmed*): a supplier GSTIN, no Vendor, and no Matched read. */
+    vendor_not_confirmed: 0 | 1;
+    /** The Vendor the bill links (#1819, #1820) and its name; null when it links none. */
+    vendor: string | null;
+    vendor_name: string | null;
 }
 
 /** The approval as one line: a rejected bill's reason follows its status. */
