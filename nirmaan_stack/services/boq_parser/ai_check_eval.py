@@ -126,6 +126,14 @@ def _eligible(boqs: dict, frozen: dict, split: str) -> list[tuple[str, str]]:
 _SHARED: dict = {}   # set before the render pool forks, so every worker reads the one library
 
 
+def _params(prompt: str) -> dict:
+    """One request's body: production's model and max_tokens; an effort only when an experiment sets one."""
+    params = {"model": MODEL, "max_tokens": MAX_TOKENS, "messages": [{"role": "user", "content": prompt}]}
+    if _SHARED.get("effort"):
+        params["output_config"] = {"effort": _SHARED["effort"]}
+    return params
+
+
 def _render_sheet(job: tuple[int, str, str, frozenset]) -> dict | None:
     """One sheet's guidance (the slow part: about a minute on a big sheet) and every chunk prompt."""
     A, G = _ai_modules()
@@ -139,15 +147,14 @@ def _render_sheet(job: tuple[int, str, str, frozenset]) -> dict | None:
     for c, (chunk, context, allowed) in enumerate(plan):
         cid = f"s{k:04d}c{c:02d}"
         prompt = A._render_chunk_prompt(sn, chunk, context, guidance)
-        requests.append({"custom_id": cid, "params": {
-            "model": MODEL, "max_tokens": MAX_TOKENS, "messages": [{"role": "user", "content": prompt}]}})
+        requests.append({"custom_id": cid, "params": _params(prompt)})
         chunks.append({"id": cid, "allowed": None if allowed is None else sorted(allowed)})
     return {"sheet": {"boq": name, "sheet": sn, "rows": rows, "chunks": chunks,
                       "idx_map": {str(e): i for e, i in idx_map.items()}}, "requests": requests}
 
 
 def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: int,
-            sheets_file: Path | None = None) -> None:
+            sheets_file: Path | None = None, effort: str | None = None) -> None:
     A, G = _ai_modules()
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
@@ -167,7 +174,7 @@ def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: i
                 print(f"parse error {res['boq']}: {res['error']}", file=sys.stderr)
             replayed[res["boq"]] = res["sheets"]
     library = _library(boqs, replayed, A, G)
-    _SHARED.update(replayed=replayed, library=library)
+    _SHARED.update(replayed=replayed, library=library, effort=effort)
     by_project: dict[str, set] = {}
     for n, b in boqs.items():
         by_project.setdefault(b["project"] or n, set()).add(n)
@@ -185,7 +192,7 @@ def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: i
             for r in res["requests"]:
                 chars += len(r["params"]["messages"][0]["content"])
                 req.write(json.dumps(r) + "\n")
-    meta = {"split": split, "sample": sample, "seed": seed, "sheets_file": str(sheets_file or ""), "model": MODEL, "prompt_version": A.PROMPT_VERSION,
+    meta = {"split": split, "sample": sample, "seed": seed, "sheets_file": str(sheets_file or ""), "effort": effort or "", "model": MODEL, "prompt_version": A.PROMPT_VERSION,
             "library_rows": library.N, "sheets": len(sheets), "requests": sum(len(s["chunks"]) for s in sheets),
             "rows": sum(len(s["rows"]) for s in sheets), "prompt_chars": chars}
     (out / "sheets.json").write_text(json.dumps(sheets))
@@ -418,12 +425,14 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-wait", action="store_true")
     ap.add_argument("--sheets", type=Path, help="prepare: JSON list of [boq, sheet] to use instead of a sample")
+    ap.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"],
+                    help="prepare: send this output_config effort (production sends none: the model default)")
     ap.add_argument("--repeat", type=int, default=1, help="submit / collect: which repeat of the run")
     ap.add_argument("--retry", action="store_true", help="submit / collect: only the requests that failed")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     if a.cmd == "prepare":
-        prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers, a.sheets)
+        prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers, a.sheets, a.effort)
     elif a.cmd == "smoke":
         smoke(a.data, a.run[0])
     elif a.cmd == "submit":
