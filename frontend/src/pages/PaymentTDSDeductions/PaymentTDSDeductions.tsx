@@ -19,6 +19,7 @@
  * follow you to the other.
  */
 
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FrappeDoc, GetDocListArgs, useFrappeGetDocList } from "frappe-react-sdk";
 import { Row } from "@tanstack/react-table";
@@ -320,7 +321,7 @@ export const PaymentTDSDeductions: React.FC<PaymentTDSDeductionsProps> = ({
     // Service vendors only would be tempting -- every row today is an SR payment -- but the
     // superset costs nothing and keeps the name resolving if `DEDUCTIBLE_PARENTS` ever widens.
     const { data: vendors, isLoading: isVendorsLoading } = useVendorsList({
-        vendorTypes: ["Service", "Material", "Material & Service"],
+        vendorTypes: [...VENDOR_TYPES],
     });
 
     const getProjectName = useCallback(

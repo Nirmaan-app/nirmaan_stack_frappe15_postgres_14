@@ -60,6 +60,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
 - [Order vendor pickers](./order_vendor_pickers.md): the PO picker (RFQ `Add Vendors`) and the Delivery Challan
   picker offer only the Vendor types offered for orders, the same Vendors as before (#1813). Walked by
   `BIN/walk_order_vendor_pickers.py`.
+- [Expense Vendor](./expense_vendor.md): an Expense Vendor on the Total Vendors split, the Vendors list's badge and
+  Type filter, Edit Vendor with no address, and not in the PO vendor picker (#1817). Walked by
+  `BIN/walk_expense_vendor.py`.
 - [Material Usage](./material-usage.md): a project's Material Usage tab with incoming Internal Transfer Memos counted
   in Ordered Qty, the PO / ITM numbers, the DCs and the PO/ITM Wise view (#1731), and ITM documents on DC Wise and
   MIR Wise with `From Warehouse` (#1736). Walked by

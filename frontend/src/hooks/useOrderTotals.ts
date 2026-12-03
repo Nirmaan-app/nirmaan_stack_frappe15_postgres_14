@@ -1,3 +1,4 @@
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import { ProcurementOrder } from "@/types/NirmaanStack/ProcurementOrders";
 import { ServiceRequests } from "@/types/NirmaanStack/ServiceRequests";
 import {  getSRTotal, getSRStandardTotal, getSREstForStdItems } from "@/utils/getAmounts";
@@ -57,7 +58,7 @@ export const useOrderTotals = () => {
   }, [serviceOrdersRaw, srItemsMap]);
 
     const { data: allVendors, isLoading: vendorsLoading, error: vendorsError } = useVendorsList({
-    vendorTypes: ["Material", "Service", "Material & Service"] // <-- THE CHANGE IS HERE
+    vendorTypes: [...VENDOR_TYPES]
   });
 
   // Rate-card lookup for SR standard-value fallback on older records

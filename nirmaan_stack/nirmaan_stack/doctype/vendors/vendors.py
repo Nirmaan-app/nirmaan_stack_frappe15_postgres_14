@@ -10,6 +10,7 @@ from frappe.model.naming import getseries
 
 from nirmaan_stack.services.vendor_msme import UDYAM_EXAMPLE, is_valid_udyam, normalize_udyam
 from nirmaan_stack.services.vendor_tds import rate_to_store
+from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR, id_prefix, pan_from_gstin
 
 class VendorGSTExistError(frappe.ValidationError):
 	pass
@@ -17,6 +18,7 @@ class VendorGSTExistError(frappe.ValidationError):
 
 class Vendors(Document):
 	def validate(self):
+		self._expense_vendor_defaults()
 		# The PAN sets the TDS rate when a vendor is created or its PAN / rate is edited: always 1% for
 		# an Individual / HUF; anyone else keeps the rate the user set, 2% by default
 		# (services/vendor_tds.py).
@@ -28,6 +30,17 @@ class Vendors(Document):
 
 	def on_update(self):
 		self._attach_msme_file()
+
+	def _expense_vendor_defaults(self):
+		"""An Expense Vendor (spec #1812) takes its PAN from its GSTIN when it is created or its GSTIN
+		changes, before the TDS rule below reads the PAN. It starts with an empty category list:
+		the `after_insert` hook reads `vendor_category["categories"]`."""
+		if self.vendor_type != EXPENSE_VENDOR:
+			return
+		if self.is_new() or self.has_value_changed("vendor_gst"):
+			self.vendor_pan = pan_from_gstin(self.vendor_gst) or self.vendor_pan
+		if self.is_new() and not self.vendor_category:
+			self.vendor_category = {"categories": []}
 
 	def _validate_msme(self):
 		"""MSME ID and certificate: optional, but they come together (owner, 2026-11-19), and the ID
@@ -88,9 +101,8 @@ class Vendors(Document):
 		pass
 
 	def autoname(self):
-		vendor_type = self.vendor_type
-		
-		prefix = f"VEN-{vendor_type}-"
+		# An Expense Vendor is VEN-Expense-####; every other type is numbered under its own name.
+		prefix = id_prefix(self.vendor_type)
 		self.name = f"{prefix}{getseries(prefix, 4)}"
 	# def get_project_address(self):
 	# 	address = frappe.get_doc("Address", self.vendor_address)

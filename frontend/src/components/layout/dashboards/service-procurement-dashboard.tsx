@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { useDocCountStore } from "@/zustand/useDocCountStore";
 import { useCounts } from "@/hooks/useCounts";
+import { VENDOR_COUNT_SPECS, vendorCountSplit, vendorSplitLabel } from "@/utils/vendorTypes";
 import { getProjectStaticFilters } from "@/pages/projects/config/projectTable.config";
 import { MetricCard, Section, getNestedCount } from "./procurement-dashboard";
 import { useExpenseAccess } from "@/hooks/useExpenseAccess";
@@ -183,7 +184,7 @@ export default function ServiceProcurementDashboard() {
   } = useCounts(
     [
       { key: "projects", doctype: "Projects", filters: getProjectStaticFilters() },
-      { key: "vendors", doctype: "Vendors" },
+      ...VENDOR_COUNT_SPECS,
       { key: "approvedQuotes", doctype: "Approved Quotations" },
     ],
     "dashboard-service-procurement-counts"
@@ -223,6 +224,7 @@ export default function ServiceProcurementDashboard() {
                 isLoading={!!metric.countKey && countsLoading}
                 error={metric.countKey ? countsError : undefined}
                 hideCount={!hasCount}
+                detail={metric.countKey === "vendors" ? vendorSplitLabel(vendorCountSplit(countsData?.message)) : undefined}
               />
             );
           })}

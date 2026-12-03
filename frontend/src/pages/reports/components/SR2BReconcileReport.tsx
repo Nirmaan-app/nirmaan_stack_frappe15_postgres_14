@@ -1,3 +1,4 @@
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { DateRange } from "react-day-picker";
 import { parse, formatISO, startOfDay, endOfDay, format } from "date-fns";
@@ -226,7 +227,7 @@ export default function SR2BReconcileReport() {
         isLoading: vendorsUiLoading,
         error: vendorsUiError,
     } = useVendorsList({
-        vendorTypes: ["Service", "Material", "Material & Service"],
+        vendorTypes: [...VENDOR_TYPES],
     });
 
     const projectFacetOptions = useMemo<SelectOption[]>(

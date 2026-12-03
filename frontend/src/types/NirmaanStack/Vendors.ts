@@ -18,7 +18,7 @@ export interface Vendors{
 	/**	Vendor Nickname : Data	*/
 	vendor_nickname?: string
 	/**	Vendor Type : Select	*/
-	vendor_type: "Material" | "Service" | "Material & Service"
+	vendor_type: "Material" | "Service" | "Material & Service" | "Expense Vendor"
 	/**	Vendor Category : JSON	*/
 	vendor_category?: VendorCategory
 	/**	Vendor Address : Link - Address	*/

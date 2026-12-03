@@ -1907,11 +1907,6 @@
       "count": 10
     }
   },
-  "src/pages/ProcurementOrders/purchase-order/components/POAttachments.tsx": {
-    "no-restricted-imports": {
-      "count": 1
-    }
-  },
   "src/pages/ProcurementOrders/purchase-order/components/PODetails.tsx": {
     "no-restricted-imports": {
       "count": 1
@@ -2909,11 +2904,6 @@
     }
   },
   "src/pages/ServiceRequests/hooks/useServiceRequestLogic.ts": {
-    "no-restricted-imports": {
-      "count": 1
-    }
-  },
-  "src/pages/ServiceRequests/service-request/SRAttachments.tsx": {
     "no-restricted-imports": {
       "count": 1
     }
@@ -5207,11 +5197,6 @@
     "no-restricted-imports": {
       "count": 1
     },
-    "typescript/no-explicit-any": {
-      "count": 1
-    }
-  },
-  "src/pages/vendors/edit-vendor.tsx": {
     "typescript/no-explicit-any": {
       "count": 1
     }

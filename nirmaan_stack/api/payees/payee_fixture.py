@@ -87,23 +87,24 @@ class PayeeFixture:
         frappe.db.commit()
         return doc.name
 
-    def vendor(self, payee: str | None = None, *, vendor_name: str | None = None) -> str:
+    def vendor(self, payee: str | None = None, *, vendor_name: str | None = None, vendor_type: str | None = None) -> str:
         """A vendor inserted raw (`insert_vendor`), paid into `payee`; purged after the test."""
-        name = self.insert_vendor(payee, vendor_name=vendor_name)
+        name = self.insert_vendor(payee, vendor_name=vendor_name, vendor_type=vendor_type)
         self.vendors.append(name)
         return name
 
     @staticmethod
-    def insert_vendor(payee: str | None = None, *, name: str | None = None, vendor_name: str | None = None) -> str:
+    def insert_vendor(payee: str | None = None, *, name: str | None = None, vendor_name: str | None = None,
+                      vendor_type: str | None = None) -> str:
         """Insert a bare vendor paid into `payee` and commit; returns its name. Raw, so no vendor hook
         runs (a vendor's hooks read its categories, which a test vendor has none of). The caller
         deletes it: `purge(vendors=[name])`."""
         name = name or f"{VENDOR_PREFIX}{frappe.generate_hash(length=8)}"
         frappe.db.sql(
             """INSERT INTO "tabVendors" (name, creation, modified, modified_by, owner, docstatus, idx,
-                                         vendor_name, payee)
-               VALUES (%s, NOW(), NOW(), 'Administrator', 'Administrator', 0, 0, %s, %s)""",
-            (name, vendor_name or f"{HOLDER_PREFIX} Vendor {name}", payee),
+                                         vendor_name, payee, vendor_type)
+               VALUES (%s, NOW(), NOW(), 'Administrator', 'Administrator', 0, 0, %s, %s, %s)""",
+            (name, vendor_name or f"{HOLDER_PREFIX} Vendor {name}", payee, vendor_type),
         )
         frappe.db.commit()
         return name

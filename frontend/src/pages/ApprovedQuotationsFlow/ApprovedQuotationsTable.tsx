@@ -1,4 +1,5 @@
 
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import { useMemo, useState, useCallback, useRef, useEffect } from "react";
 import {
   ColumnDef,
@@ -166,7 +167,7 @@ export default function ApprovedQuotationsTable({
     vendorOptionsForSelect,
     isLoading: vendorsLoading,
   } = useVendorsList({
-    vendorTypes: ["Service", "Material & Service", "Material"],
+    vendorTypes: [...VENDOR_TYPES],
   });
   const { data: poList, isLoading: poListLoading } =
     useFrappeGetDocList<ProcurementOrderType>(
