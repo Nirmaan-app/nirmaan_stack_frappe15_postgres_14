@@ -332,10 +332,15 @@ SQL
 port_free() { python3 -I -c 'import socket,sys;s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(("0.0.0.0",int(sys.argv[1])))' "$1" 2>/dev/null; }
 
 ensure_node_modules() {   # $1 = a frontend dir. A worktree has none: link the master checkout's (relative, so the
-  local fe="$1" src=/workspace/development/nirmaan_stack_variants/master/frontend/node_modules   # link works on both sides)
+  local fe src=/workspace/development/nirmaan_stack_variants/master/frontend/node_modules   # link works on both sides)
+  # The real path: relpath reads only the text, and up's $B/apps/nirmaan_stack is a link to the worktree, so a link
+  # made from that path would point nowhere from the worktree itself (#1836).
+  fe="$(cd "$1" && pwd -P)" || die "no frontend dir at $1"
   [ -e "$fe/node_modules" ] && return
   [ -d "$src" ] || die "no node_modules at $src"
-  ln -s "$(python3 -I -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
+  # -f replaces a link that points nowhere (one an earlier up made through that path); a real folder is never there,
+  # since -e above found nothing.
+  ln -sfn "$(python3 -I -c 'import os,sys;print(os.path.relpath(*sys.argv[1:]))' "$src" "$fe")" "$fe/node_modules"
 }
 
 gemini_key_state() {   # "set" when the env's Gemini key decrypts to something, else "missing"

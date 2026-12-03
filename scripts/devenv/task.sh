@@ -3,8 +3,8 @@
 #
 #   task.sh start <name> [--box <box>] [--brief <file>] [--from <ref>] [--no-agent]
 #       branch box/<name> off the start point -> hand it to the box -> copy the brief to the box (private, outside
-#       the repo), with the text and comments of each issue its title names appended (gh, read on the laptop: a box
-#       cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
+#       the repo), with the text and comments of each ticket its title's 'build ticket(s) #A, #B' list names appended
+#       (gh, read on the laptop: a box cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
 #       Claude in that env, visible in Orca, and wait up to DEVBOX_REPLY_WAIT seconds (180) for its first reply in its
 #       session log; an error Claude Code wrote itself ("Not logged in") stops at once, with what to do.
 #       --no-agent stops before Claude. On a box whose registry entry says box.<box>.launch = box, the box starts
@@ -708,12 +708,29 @@ case "$CMD" in
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/dod.py" brief "$BRIEF" || die "the brief's Blocker section (above): fix it first"
     # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
     # brief alone, and review found what only the ticket said). Read it here, before anything changes.
-    # A title naming several tickets ("build tickets #A, #B and #C") gets each one, in its order (#1835): the first
-    # list of issues in the title, so a parent spec named after it ("build ticket #A (spec #S)") is not read.
-    TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n'
+    # The tickets are the list after "build ticket(s)" in the title ("build tickets #A, #B & #C"), each read in its
+    # order (#1835). Other issues the title names (a spec before or after the list) are not read, and start says so.
+    # A title with no such phrase reads its one issue ("fix #1655"); one naming more is refused, since start cannot
+    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"), and so is a range ("#A to #B").
+    TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n' TICKETS=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
-      for TICKET_NO in $(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}(( *,)? *(and +)?#[0-9]{3,})*' | head -n 1 \
-          | grep -Eo '[0-9]{3,}' | awk '!seen[$0]++'); do
+      TITLE="$(head -n 1 "$BRIEF")" LIST='#[0-9]{3,}(( *[,&])? *(and +)?#[0-9]{3,})*'
+      ALL="$(printf '%s\n' "$TITLE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
+      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST( *(to|through|-|–) *#[0-9]{3,})?" | head -n 1 || true)"
+      if [ -n "$PHRASE" ]; then
+        ! printf '%s\n' "$PHRASE" | grep -Eiq "#[0-9]+ *(to|through|-|–) *#[0-9]{3,}\$" \
+          || die "the brief's title names a range of tickets ('$PHRASE'): name each one, '# Task: build tickets #A, #B, #C'"
+        TICKETS="$(printf '%s\n' "$PHRASE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
+        OTHERS="$(printf '%s\n' "$ALL" | awk -v t=" $TICKETS" '{for (i = 1; i <= NF; i++) if (index(t, " " $i " ") == 0) printf "%s ", $i}')"
+        [ -z "$OTHERS" ] \
+          || echo "note  not read with gh, as the title names them outside its 'build ticket(s)' list: ${OTHERS% }"
+      else
+        case "$ALL" in
+          *' '?*) die "the brief's title names several issues (${ALL% }) but no 'build ticket(s) #…' list, so start cannot tell which tickets to copy to the box: write '# Task: build tickets #A, #B …' (other issues, such as a spec, may follow)" ;;
+        esac
+        TICKETS="$ALL"
+      fi
+      for TICKET_NO in $(printf '%s' "$TICKETS" | tr -d '#'); do
         MD="$(ticket_md "$TICKET_NO")" \
           || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
         [ -z "$TICKET_MD" ] || TICKET_MD="$TICKET_MD$SEP"   # bash 3.2 reads $'' inside "${:+}" literally

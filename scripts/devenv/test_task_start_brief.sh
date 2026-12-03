@@ -131,4 +131,21 @@ echo "$OUT" | grep -q 'could not read issue #1235 with gh' || fail "it names tha
 [ ! -s "$SSH_LOG" ] || fail "it never reaches the box ($(cat "$SSH_LOG"))"; pass "it never reaches the box"
 ! git -C "$L" rev-parse -q --verify refs/heads/box/t9 >/dev/null || fail "it makes no branch"; pass "it makes no branch"
 
+# #1835: start cannot tell the tickets from a spec when the title names several issues but no 'build ticket(s)' list,
+# nor read every ticket of a range: it refuses both before anything changes, so the box never gets the wrong ticket.
+ambiguous() {
+  printf '# Task: %s\n' "$2" > "$T/$1.md"; : > "$GH_LOG"
+  start "$1" --box air --brief "$T/$1.md" --no-agent
+  [ "$RC" = 1 ] || fail "$3 exits 1 (exit $RC)"; pass "$3 exits 1"
+  echo "$OUT" | grep -q "$4" || fail "$3: it says why"; pass "$3: it says why"
+  echo "$OUT" | grep -q "build tickets #A, #B" || fail "$3: it says what to write"; pass "$3: it says what to write"
+  [ ! -s "$GH_LOG" ] || fail "$3: it reads no issue ($(cat "$GH_LOG"))"; pass "$3: it reads no issue"
+  [ ! -s "$SSH_LOG" ] || fail "$3: it never reaches the box ($(cat "$SSH_LOG"))"; pass "$3: it never reaches the box"
+  ! git -C "$L" rev-parse -q --verify "refs/heads/box/$1" >/dev/null || fail "$3: it makes no branch"
+  pass "$3: it makes no branch"
+}
+ambiguous t10 'build spec #1812 (tickets #1813 to #1825) on one integration branch' \
+  "a title naming several issues with no 'build tickets' list" "names several issues (#1812 #1813 #1825)"
+ambiguous t11 'build tickets #1813 to #1825' "a 'build tickets' range" "names a range of tickets"
+
 echo "PASS  $N checks"

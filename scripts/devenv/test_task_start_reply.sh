@@ -162,5 +162,30 @@ rc_is 0 "start with a brief naming its spec exits 0"
 log_has "gh issue view 1237 --repo" "the ticket is read"
 log_lacks "gh issue view 1773" "the spec it names is not read"
 log_lacks "gh issue view 1240" "nor a later issue the title names"
+has "outside its 'build ticket(s)' list: #1773 #1240" "start says which issues of the title it did not read"
+
+# ---- the tickets are the 'build tickets' list, wherever it sits in the title: a spec named before it is not read
+printf '# Task: spec #1773 retro: build tickets #1834, #1835\nBuild them.\n' > "$T/retro_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/retro_brief.md" start t7
+rc_is 0 "start with a spec named before the ticket list exits 0"
+for n in 1834 1835; do log_has "gh issue view $n --repo" "ticket #$n after the spec is read"; done
+log_lacks "gh issue view 1773" "the spec named before the list is not read"
+has "with the text and comments of issues #1834, #1835 at its end" "start names the tickets, not the spec"
+has "outside its 'build ticket(s)' list: #1773" "start says the spec was not read"
+
+# ---- '&' joins tickets as ',' and 'and' do
+printf '# Task: build tickets #1834 & #1836\nBuild them.\n' > "$T/amp_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/amp_brief.md" start t8
+rc_is 0 "start with tickets joined by '&' exits 0"
+for n in 1834 1836; do log_has "gh issue view $n --repo" "ticket #$n of an '&' list is read"; done
+
+# ---- a title with no 'build ticket' phrase and one issue reads that issue, as before
+printf '# Task: fix the vendor filter #1655\nFix it.\n' > "$T/fix_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/fix_brief.md" start t9
+rc_is 0 "start with one issue and no 'build ticket' phrase exits 0"
+log_has "gh issue view 1655 --repo" "its one issue is read"
 
 echo; echo "all $N checks passed"
