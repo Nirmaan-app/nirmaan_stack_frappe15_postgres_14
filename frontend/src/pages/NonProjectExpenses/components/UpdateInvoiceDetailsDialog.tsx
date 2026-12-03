@@ -57,11 +57,12 @@ interface UpdateInvoiceDetailsDialogProps {
     save?: (values: CardInvoiceValues) => Promise<void>;
     /**
      * A new file saved here becomes an Expense bill approved at once in the viewer's name (Payment Done, an Admin or
-     * Accountant Lead on a wallet spend or card spend: `api/expenses/paid_invoice.get_paid_invoice_form`), so the
-     * dialog also asks for the bill's total, base and GST (required) and supplier name and GSTIN (spec #1812), and
-     * hands them to `save`.
+     * Accountant Lead on a wallet spend, card spend or ordinary expense:
+     * `api/expenses/paid_invoice.get_paid_invoice_form`), so the dialog also asks for the bill's total, base and GST (required) and supplier name and GSTIN (spec #1812), and
+     * hands them to `save`. `null` while the server's answer has not arrived: a new file cannot be saved until it
+     * does, so a bill approved at once never goes without its figures.
      */
-    askBillFigures?: boolean;
+    askBillFigures?: boolean | null;
     onSuccess?: () => void;
 }
 
@@ -154,7 +155,10 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     // invoice with neither is not an invoice. `validate` below repeats it as the backstop.
     const missingRequired = fileRequired && (!hasAttachment || (refRequired && !formState.invoice_ref.trim()));
     // Only a new file lands a new bill; keeping the file changes the number and date alone.
-    const showFigures = askBillFigures && !!newAttachmentFile;
+    const showFigures = askBillFigures === true && !!newAttachmentFile;
+    // Whether a new file is approved at once is not known yet: no save until it is.
+    const figuresUnknown = askBillFigures === null && !!newAttachmentFile;
+    const saveBlocked = missingRequired || figuresUnknown;
 
     const validate = () => {
         const errors: InvoiceFormErrors = {};
@@ -169,6 +173,7 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
     };
 
     const handleSubmit = async () => {
+        if (figuresUnknown) return;
         if (!validate()) {
             toast({ title: "Validation Error", description: "Please check invoice details.", variant: "destructive" });
             return;
@@ -345,8 +350,10 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                                 runs -- a validation error then vanished with the dialog and nothing saved.
                                 handleSubmit closes it itself, on success only. */}
                             <AlertDialogAction
-                                disabled={missingRequired}
-                                title={missingRequired ? (cardMode ? "Attach the invoice file" : "Attach the invoice file and enter its ref") : undefined}
+                                disabled={saveBlocked}
+                                title={missingRequired
+                                    ? (cardMode ? "Attach the invoice file" : "Attach the invoice file and enter its ref")
+                                    : figuresUnknown ? "Checking whether this bill is approved in your name..." : undefined}
                                 onClick={(e) => { e.preventDefault(); handleSubmit(); }}>
                                 Save Invoice
                             </AlertDialogAction>

@@ -361,7 +361,8 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
         "nirmaan_stack.api.expenses.paid_invoice.set_paid_expense_invoice"
     );
     // Whether a new bill put there is approved at once in the viewer's name, so the dialog asks for its figures
-    // (spec #1812): the server's rule, read per expense.
+    // (spec #1812): the server's rule, read per expense. Unknown (null) until it arrives: the dialog will not save
+    // a new file before then.
     const { data: paidInvoiceForm } = useFrappeGetCall<{ message: { approves_bill_at_once: boolean } }>(
         "nirmaan_stack.api.expenses.paid_invoice.get_paid_invoice_form",
         invoiceRow ? { doctype: invoiceRow.doctype, expense: invoiceRow.name } : undefined,
@@ -657,7 +658,7 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
                     expense={invoiceExpenseDoc}
                     doctype={invoiceRow.doctype as "Project Expenses" | "Non Project Expenses"}
                     requireAttachment
-                    askBillFigures={!!paidInvoiceForm?.message.approves_bill_at_once}
+                    askBillFigures={paidInvoiceForm ? paidInvoiceForm.message.approves_bill_at_once : null}
                     save={async (values) => {
                         await savePaidInvoice({ doctype: invoiceRow.doctype, expense: invoiceRow.name, ...values });
                     }}
