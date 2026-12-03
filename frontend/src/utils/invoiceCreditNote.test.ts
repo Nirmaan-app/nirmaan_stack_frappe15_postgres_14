@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { creditNoteSave, pickCreditReason, showsKindChoice, signFigureText } from "./invoiceCreditNote";
+import {
+  creditNoteSave,
+  kindChoiceNote,
+  offersGoodsReturned,
+  pickCreditReason,
+  settleCreditReason,
+  showsKindChoice,
+  signFigureText,
+} from "./invoiceCreditNote";
 
 describe("showsKindChoice", () => {
   it("hides the Invoice / Credit Note choice when the AI read a credit note", () => {
@@ -96,5 +104,53 @@ describe("pickCreditReason", () => {
   });
   it("asks when the PO items are missing", () => {
     expect(pickCreditReason([gum], null)).toBeNull();
+  });
+});
+
+describe("offersGoodsReturned", () => {
+  const matched = { description: "Gum", quantity: 40, rate: 170, po_row: 0, status: "matched" };
+  it("offers Yes when a line is matched to a PO item", () => {
+    expect(offersGoodsReturned([matched])).toBe(true);
+  });
+  it.each([
+    ["no read (Auto-fill Failed)", null],
+    ["no lines", []],
+    ["only charge lines", [{ description: "Freight", quantity: 1, status: "non_item" }]],
+    ["only unmatched lines", [{ ...matched, status: "unmatched", po_row: null }]],
+    ["a matched status with no PO row", [{ ...matched, po_row: null }]],
+  ])("does not offer Yes with %s", (_label, lines) => {
+    expect(offersGoodsReturned(lines as never)).toBe(false);
+  });
+});
+
+describe("settleCreditReason", () => {
+  const matched = { description: "Gum", quantity: 40, rate: 170, po_row: 0, status: "matched" };
+  it("keeps the answer when matched lines exist", () => {
+    expect(settleCreditReason("returned", [matched])).toBe("returned");
+    expect(settleCreditReason("price", [matched])).toBe("price");
+    expect(settleCreditReason(null, [matched])).toBeNull();
+  });
+  it("answers price / discount when no line is matched, even over a Yes", () => {
+    expect(settleCreditReason("returned", [])).toBe("price");
+    expect(settleCreditReason(null, null)).toBe("price");
+  });
+  it("never pre-picks Yes from a PDF with no matched lines", () => {
+    const unmatched = [{ ...matched, status: "unmatched", po_row: null }];
+    const pick = pickCreditReason(unmatched, [{ quote: 170 }]);
+    expect(pick?.reason).not.toBe("returned");
+    expect(settleCreditReason(pick?.reason ?? null, unmatched)).toBe("price");
+  });
+});
+
+describe("kindChoiceNote", () => {
+  it("says the AI found no credit note when it read the file", () => {
+    expect(kindChoiceNote(false)).toBe(
+      "The AI did not find a credit note. If this document is a credit note, pick Credit Note."
+    );
+  });
+  it("says the file could not be read when the read failed", () => {
+    expect(kindChoiceNote(true)).toBe(
+      "The file could not be read. If this document is a credit note, pick Credit Note."
+    );
   });
 });

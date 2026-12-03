@@ -44,7 +44,10 @@ import {
 } from "@/utils/invoiceAmounts";
 import {
   creditNoteSave,
+  kindChoiceNote,
+  offersGoodsReturned,
   pickCreditReason,
+  settleCreditReason,
   showsKindChoice,
   signFigureText,
   type CreditReason,
@@ -178,7 +181,8 @@ export function InvoiceDialog<T extends DocumentType>({
   const [aiReadCredit, setAiReadCredit] = useState(false);
   // "Goods returned?" answered from the PDF's lines (null = the lines don't say; the form asks).
   const [creditPick, setCreditPick] = useState<CreditReasonPick | null>(null);
-  const creditSave = offersCreditNote ? creditNoteSave(invoiceKind, creditReason) : null;
+  // The AI read failed (Auto-fill Failed or nothing returned): the kind choice says so.
+  const [aiReadFailed, setAiReadFailed] = useState(false);
 
   // Form state
   const [selectedAttachment, setSelectedAttachment] = useState<File | null>(
@@ -190,8 +194,6 @@ export function InvoiceDialog<T extends DocumentType>({
   const isCreditEntry = offersCreditNote ? invoiceKind === "credit" : invoiceData.is_credit_note;
   // Amount, base and GST are stored minus on a credit entry (both "Goods returned?" answers).
   const negativeAmounts = isCreditEntry;
-  // A Credit Note still waiting for its "Goods returned?" answer.
-  const creditReasonMissing = offersCreditNote && invoiceKind === "credit" && !creditReason;
 
   // Duplicate validation state
   const [duplicateCheckResult, setDuplicateCheckResult] =
@@ -239,6 +241,15 @@ export function InvoiceDialog<T extends DocumentType>({
   const [poItemsForMatch, setPoItemsForMatch] = useState<any[] | null>(null);
   const [lineMatch, setLineMatch] = useState<LineMatch | null>(null);
   const [rawExtraction, setRawExtraction] = useState<any | null>(null);
+
+  // "Goods returned? Yes" is offered only with lines matched to PO items; without them the answer
+  // is price / discount (utils/invoiceCreditNote.settleCreditReason).
+  const goodsReturnedOffered = offersGoodsReturned(lineMatch?.mappings);
+  const savedCreditReason =
+    invoiceKind === "credit" ? settleCreditReason(creditReason, lineMatch?.mappings) : creditReason;
+  const creditSave = offersCreditNote ? creditNoteSave(invoiceKind, savedCreditReason) : null;
+  // A Credit Note still waiting for its "Goods returned?" answer.
+  const creditReasonMissing = offersCreditNote && invoiceKind === "credit" && !savedCreditReason;
 
   // API hooks
   const { call: updateInvoiceApiCall, loading: updateInvoiceApiCallLoading } =
@@ -341,6 +352,7 @@ export function InvoiceDialog<T extends DocumentType>({
       setCreditReason(null);
       setAiReadCredit(false);
       setCreditPick(null);
+      setAiReadFailed(false);
       setSelectedAttachment(null);
       setDuplicateCheckResult(null);
       setIsCheckingDuplicate(false);
@@ -378,6 +390,7 @@ export function InvoiceDialog<T extends DocumentType>({
     setCreditReason(null);
     setAiReadCredit(false);
     setCreditPick(null);
+    setAiReadFailed(false);
   }, [selectedAttachment]);
 
   // Edit mode: show the invoice's existing auto-filled mapping + entities inline
@@ -527,6 +540,7 @@ export function InvoiceDialog<T extends DocumentType>({
           description: "AI could not extract any fields. Please fill in manually.",
           variant: "default",
         });
+        setAiReadFailed(true);
         setStage("form");
         return;
       }
@@ -659,6 +673,7 @@ export function InvoiceDialog<T extends DocumentType>({
             : "Could not extract fields from invoice. Please fill in manually.",
         variant: "destructive",
       });
+      setAiReadFailed(true);
       setStage("form");
     } finally {
       setIsAutofilling(false);
@@ -1235,9 +1250,7 @@ export function InvoiceDialog<T extends DocumentType>({
                         </button>
                       ))}
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      The AI did not find a credit note. If this document is a credit note, pick Credit Note.
-                    </p>
+                    <p className="text-xs text-muted-foreground">{kindChoiceNote(aiReadFailed)}</p>
                   </div>
                 ) : (
                   <div className="flex items-start gap-2 rounded-md bg-amber-50 border border-amber-300 px-3 py-2">
@@ -1254,7 +1267,7 @@ export function InvoiceDialog<T extends DocumentType>({
                       Goods returned? <span className="text-red-500">*</span>
                     </Label>
                     <RadioGroup
-                      value={creditReason ?? ""}
+                      value={savedCreditReason ?? ""}
                       onValueChange={(value) => {
                         if (value === "returned" || value === "price") handleCreditReason(value);
                       }}
@@ -1263,24 +1276,39 @@ export function InvoiceDialog<T extends DocumentType>({
                       {([
                         ["returned", "Yes, goods returned", "Invoice Qty of the returned items goes down."],
                         ["price", "No, only price / discount", "Amount goes down. Invoice Qty does not change."],
-                      ] as const).map(([reason, title, hint]) => (
+                      ] as const).map(([reason, title, hint]) => {
+                        const notOffered = reason === "returned" && !goodsReturnedOffered;
+                        return (
                         <label
                           key={reason}
                           htmlFor={`credit_reason_${reason}`}
                           className={cn(
-                            "flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2",
-                            creditReason === reason && "border-primary bg-primary/5"
+                            "flex items-start gap-2 rounded-md border px-3 py-2",
+                            notOffered ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                            savedCreditReason === reason && "border-primary bg-primary/5"
                           )}
                         >
-                          <RadioGroupItem value={reason} id={`credit_reason_${reason}`} className="mt-0.5" />
+                          <RadioGroupItem
+                            value={reason}
+                            id={`credit_reason_${reason}`}
+                            className="mt-0.5"
+                            disabled={notOffered}
+                          />
                           <span className="text-sm leading-snug">
                             <span className="font-medium">{title}</span>
                             <span className="block text-xs text-muted-foreground">{hint}</span>
                           </span>
                         </label>
-                      ))}
+                        );
+                      })}
                     </RadioGroup>
-                    {creditPick && creditReason === creditPick.reason && (
+                    {!goodsReturnedOffered && (
+                      <p className="text-xs text-muted-foreground" data-testid="goods-returned-not-offered">
+                        The PDF's items couldn't be read, so returned quantities can't be recorded. It will be
+                        saved as a price credit (Invoice Qty unchanged).
+                      </p>
+                    )}
+                    {goodsReturnedOffered && creditPick && creditReason === creditPick.reason && (
                       <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                         <Sparkles className="h-3.5 w-3.5 flex-shrink-0 mt-px text-amber-700" />
                         <span>{creditPick.note} Change it if this is wrong.</span>

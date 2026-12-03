@@ -33,6 +33,11 @@ export interface CreditNoteSave {
 /** Whether the form shows the Invoice / Credit Note choice: only when the AI did not read a credit note. */
 export const showsKindChoice = (aiReadCredit: boolean): boolean => !aiReadCredit;
 
+/** The line under the Invoice / Credit Note choice: why it is shown (no credit note found, or no read at all). */
+export const kindChoiceNote = (readFailed: boolean): string =>
+  `${readFailed ? "The file could not be read." : "The AI did not find a credit note."} ` +
+  "If this document is a credit note, pick Credit Note.";
+
 /**
  * How a choice is saved, or null while a Credit Note still waits for its "Goods returned?" answer
  * (the form refuses to continue until it is answered).
@@ -117,6 +122,23 @@ export const pickCreditReason = (
   const more = verdicts.length > 1 ? ` (+${verdicts.length - 1} more line${verdicts.length > 2 ? "s" : ""})` : "";
   return { reason, note: `Picked from the PDF: ${verdicts[0].note}${more}.` };
 };
+
+/** A line matched to a PO item: the only lines "Goods returned? Yes" can put a minus qty on. */
+const isMatchedLine = (line: CreditLine): boolean => line.status === "matched" && line.po_row != null;
+
+/**
+ * Whether "Goods returned? Yes" may be offered: only when a line is matched to a PO item. With none
+ * (the read failed, found no item lines, or none matched), Yes would save a counted entry with no
+ * lines, and the recount's ORDERED-FB rule would raise Invoice Qty to the ordered qty.
+ */
+export const offersGoodsReturned = (lines: CreditLine[] | null | undefined): boolean =>
+  (lines ?? []).some(isMatchedLine);
+
+/** The "Goods returned?" answer the form saves: price / discount when Yes is not offered, else as given. */
+export const settleCreditReason = (
+  reason: CreditReason | null,
+  lines: CreditLine[] | null | undefined
+): CreditReason | null => (offersGoodsReturned(lines) ? reason : "price");
 
 /**
  * A typed figure with the sign the chosen kind shows: minus on a Credit Note, plus on an Invoice.
