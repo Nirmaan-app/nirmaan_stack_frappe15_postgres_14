@@ -7,8 +7,10 @@ before vs after. The branch has no PR.
 Run it from the checkout root with both envs served. `--admin` is an enabled Admin-profile user the app does not
 lock, `--hr-exec` an HR Executive the app does not lock, `--control` a user of a profile that is not a user admin
 (a Project Manager with a project). The HR Lead is picked by query on each env: the first enabled user holding the
-"Nirmaan HR Lead Profile"; when there is none, the Admin switches the first free Project Manager (no asset, no
-desk-only login) to HR Lead on the Users page, once, as setup.
+"Nirmaan HR Lead Profile"; when there is none, the Admin switches the first free Project Manager (enabled, with a
+project, holding no asset, and not one of the three users above) to HR Lead on the Users page, once, as setup.
+
+The page header names the branch's own commit (the newest one that is not a `chore(pr-walk)` commit) and its parent.
 
 The writes of claim 3 land only on users the walk creates: one made-up user per run (a fresh example.com email), whose
 role profile, project permission and password the HR Lead then changes. Every figure is read from the env's DB by
@@ -51,12 +53,20 @@ ap.add_argument("--control", required=True)
 ap.add_argument("--password", default="WalkPw-HrLead")
 a = ap.parse_args()
 out = Path(a.out)
-head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short=9", "HEAD"], capture_output=True, text=True,
-                      check=True).stdout.strip()
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+# The branch's own commit: the newest one that is not this walk's (`chore(pr-walk)`); the branch is that one commit
+# on develop, so its parent is the base.
+HEAD = git("log", "-1", "--format=%h", "--abbrev=9", "--fixed-strings", "--invert-grep", "--grep=chore(pr-walk)", "HEAD")
+BASE = git("rev-parse", "--short=9", f"{HEAD}^")
 STAMP = time.strftime("%m%d%H%M%S")
 
 w = Walk(out, pr={"number": "feat/hr-lead-parity", "title": "feat(roles): give HR Lead everything HR Executive has",
-                  "url": "", "author": "", "head": "94d1aba49", "base": "64e696ddb"},
+                  "url": "", "author": "", "head": HEAD, "base": BASE},
          envs={"after": a.after, "before": a.before},
          data_note="a test copy of the production backup of 2026-11-28 00:30")
 
@@ -74,9 +84,10 @@ w.change("c3", "3 · Users page: HR Lead is a user admin",
          "with Edit; Add New User creates a user; changing a user's role profile, adding and removing a project "
          "permission and resetting a password all save with no permission error. Before: Access Denied, and the "
          "server refuses create_user. A Project Manager gets Access Denied on both sides.")
-w.change("c4", "4 · Rose badge and the HR Lead filter",
+w.change("c4", "4 · Rose badge",
          "An HR Lead's badge is rose on the Users list and on a profile (before: grey, the unknown-role fallback), "
-         "unlike HR Executive's lime and Project Lead's amber. The Role filter lists HR Lead (before: missing).")
+         "unlike HR Executive's lime and Project Lead's amber. The Role filter is recorded, not claimed: it is built "
+         "from the data, so it lists \"Nirmaan HR Lead Profile\" on both sides once a user holds that profile.")
 w.change("c5", "5 · Expenses, Approved tab: no empty Actions column",
          "As HR Lead, Project and Non Project Expenses on the Approved tab show no Actions column, as for HR "
          "Executive (before: HR Lead got the empty column).")
@@ -134,8 +145,6 @@ if mode == "facts":
         "approved_project_expenses": frappe.db.count("Project Expenses", {"status": "Approved"}),
         "approved_non_project_expenses": frappe.db.count("Non Project Expenses", {"status": "Approved"}),
         "tds": tds_counts(),
-        "rq_pending": frappe.db.sql("""select count(*) from "tabRQ Job" where status in ('queued', 'started')""")[0][0]
-            if frappe.db.table_exists("RQ Job") else None,
     }, default=str))
 elif mode == "projects":
     # The Assign dialog lists the projects the VIEWER can read (Won only, not yet assigned to the target): a viewer
@@ -318,6 +327,9 @@ def s_dashboard(page, c) -> dict:
                 "info" if has == want else "must")]
     w.step(page, "c1", c["side"], c["role"], c["user"], "The landing page after login.", pins=pins)
     w.check("c1", c["role"], f"{c['side']}: HR Dashboard shows = {want}", f"shows: {has}", has == want)
+    if not want:  # the claim is a blank page, not only a missing heading
+        w.check("c1", c["role"], f"{c['side']}: the dashboard is blank (no text in main)",
+                f"{len(text)} characters: {text[:120]!r}", len(text) == 0)
     if has:
         m = re.search(r"Total Users\s*\n+\s*([\d,]+)", text)
         f["total_users"] = int(m.group(1).replace(",", "")) if m else None
@@ -541,17 +553,16 @@ def s_users_lead(page, c) -> dict:
     settle(page, 1500)
     reset = db(c["task"], "user", email, tag="reset")
     stamp_after = (reset["user"] or {}).get("last_reset_password_key_generated_on")
-    w.step(page, "c3", side, role, user, f"After Send Reset Email: {('; '.join(t) or 'no toast')[:200]}",
-           pins=[pin(page.locator(TOAST).first if page.locator(TOAST).count() else page.locator("main"),
-                     "The reset's message.", "info" if not re.search(r"permission|not permitted|only", " ".join(t), re.I)
-                     else "must")])
+    msg = page.locator(TOAST).first if page.locator(TOAST).count() else page.locator("main")
+    pins = [pin(msg, "The reset's message.",
+                "info" if not re.search(r"permission|not permitted|only", " ".join(t), re.I) else "must")]
+    if re.search(r"not sent|email", " ".join(t), re.I) and bad_toast(t):
+        pins.append(pin(msg, "The env sends no mail, so the email part fails.", "info", "guess"))
+    w.step(page, "c3", side, role, user, f"After Send Reset Email: {('; '.join(t) or 'no toast')[:200]}", pins=pins)
     w.check("c3", role, "after: reset password raises no permission error", "; ".join(t) or "no toast",
             not re.search(r"permission|not permitted|only (admin|user admin)", " ".join(t), re.I))
     w.check("c3", role, "after: a reset key was generated (User.last_reset_password_key_generated_on set)",
             str(stamp_after), bool(stamp_after))
-    if re.search(r"not sent|email", " ".join(t), re.I) and bad_toast(t):
-        w.data["steps"][-1]["pins"].append({"box": None, "text": "The env sends no mail, so the email part fails.",
-                                            "kind": "info", "evidence": "guess"})
     return f
 
 
@@ -591,25 +602,22 @@ def s_users_admin(page, c) -> dict:
             f["exec_list_hue"] == "lime" and (side == "before" or f["lead_list_hue"] != f["exec_list_hue"]))
     page.locator("main input[placeholder^='Search']").first.fill("")
     settle(page)
-    head = page.locator("main thead th").filter(has_text=re.compile(r"^\s*Role\s*$")).first
-    funnel = head.locator("svg").first
+    role_th = page.locator("main thead th").filter(has_text=re.compile(r"^\s*Role\s*$")).first
+    funnel = role_th.locator("svg").first
     w.step(page, "c4", side, role, user, "Open the Role column's filter.", click=funnel)
     settle(page, 1200)
     pop = page.locator("[data-radix-popper-content-wrapper]").last
     opts = [o.strip() for o in pop.locator("[role=option], label, [cmdk-item]").all_inner_texts() if o.strip()]
     f["filter_options"] = opts
-    # The facet lists the role profiles the data holds, by their full names ("Nirmaan HR Lead Profile (1)").
+    # Recorded, not claimed: the facet lists the role profiles the data holds, by their full names ("Nirmaan HR Lead
+    # Profile (1)"), on both sides alike; ROLE_OPTIONS does not feed it. The setup made an HR Lead on both envs.
     has = any("HR Lead" in o for o in opts)
-    want_f = side == "after"
     target = pop.locator("[role=option], label, [cmdk-item]").filter(has_text="HR Lead").first
     w.step(page, "c4", side, role, user, f"The Role filter: {len(opts)} options; HR Lead {'listed' if has else 'missing'}.",
-           pins=[pin(target if has else pop, ("HR Lead." if has else "No HR Lead option.") + (
-                     "" if has == want_f else " The claim says otherwise for this side: the facet lists the role "
-                     "profiles the data holds, whatever ROLE_OPTIONS says."),
-                     "info" if has == want_f else ("must" if side == "after" else "should"))])
-    # Before: the claim says missing, but the facet is built from the data, which now holds the setup's HR Lead.
-    w.check("c4", role, f"{side}: the Role filter lists HR Lead = {want_f}", f"listed: {has}; options: {opts}",
-            has == want_f, kind="must" if side == "after" else "should")
+           pins=[pin(target if has else pop, ("HR Lead, by its full profile name: the filter lists what the data "
+                                              "holds, on both sides." if has else "No HR Lead option."), "info")])
+    w.check("c4", role, f"{side}: the Role filter lists the data's HR Lead (recorded, the same on both sides)",
+            f"listed: {has}; options: {opts}", has, kind="info")
     page.keyboard.press("Escape")
     return f
 
@@ -639,10 +647,12 @@ def s_expenses(page, c) -> dict:
     side, role, user, d = c["side"], c["role"], c["user"], c["db"]
     f: dict = {}
     labels = sidebar_labels(page)
+    # Both HR profiles have Expenses on both sides, so a missing item or page is a failure, never a quiet pass.
+    w.check("c5", role, f"{side}: Expenses is in the sidebar", ", ".join(labels), "Expenses" in labels)
     if "Expenses" not in labels:
         f["no_sidebar"] = True
         w.step(page, "c5", side, role, user, "No Expenses item in the sidebar.",
-               pins=[pin(page.locator('[data-sidebar="sidebar"]').first, "No Expenses item.", "info")])
+               pins=[pin(page.locator('[data-sidebar="sidebar"]').first, "No Expenses item.", "must")])
         return f
     w.step(page, "c5", side, role, user, "Expenses, from the sidebar.", click=menu_item(page, "Expenses"))
     settle(page)
@@ -662,9 +672,11 @@ def s_expenses(page, c) -> dict:
         else:
             page.goto(base(page) + path)
         settle(page, 3000)
-        if denied(page) or "/expense" not in page.url:
+        opened = not denied(page) and "/expense" in page.url
+        w.check("c5", role, f"{side}: {title} opens", page.url, opened)
+        if not opened:
             f[key] = {"opened": False, "url": page.url}
-            w.step(page, "c5", side, role, user, f"{title} did not open.", pins=[pin(page.locator("main"), "Not opened.", "info")])
+            w.step(page, "c5", side, role, user, f"{title} did not open.", pins=[pin(page.locator("main"), "Not opened.", "must")])
             continue
         tab = page.locator("main").get_by_role("button", name=re.compile(r"^Approved\s+\d+$")).first
         tab.wait_for(timeout=30_000)
@@ -699,21 +711,27 @@ def s_tds(page, c) -> dict:
         w.step(page, "c6", side, role, user, "TDS Approval did not open.", pins=[pin(page.locator("main"), "Not opened.", "must")])
         w.check("c6", role, f"{side}: the TDS request list opens", page.url, False)
         return {"opened": False}
+    # A tab's number is shown only when it is above 0 (TDSApprovalList.tsx), so a tab with no number is "hidden", and
+    # passes only when the DB count is 0. A tab that is missing altogether is None.
     counts = {}
     for label, key in (("Pending", "pending"), ("Approved", "approved"), ("Rejected", "rejected"), ("All Records", "all")):
         btn = page.locator("main").get_by_role("button", name=re.compile(rf"^{label}(\s+\d+)?$")).first
         txt = btn.inner_text().strip() if btn.count() else ""
         m = re.search(r"(\d+)$", txt)
-        counts[key] = int(m.group(1)) if m else (0 if txt else None)
+        counts[key] = int(m.group(1)) if m else ("hidden" if txt else None)
     want = {k: d["tds"][k] for k in ("pending", "approved", "rejected", "all")}
-    ok = counts == want
+    ok = all(counts[k] == want[k] or (counts[k] == "hidden" and want[k] == 0) for k in want)
+    hidden = [k for k in counts if counts[k] == "hidden"]
     note = "" if via == "sidebar" else " Not in this role's sidebar: /tds-approval typed in."
-    w.step(page, "c6", side, role, user, f"TDS Approval tabs: {counts}.{note}",
-           pins=[pin(page.locator("main").get_by_role("button", name=re.compile(r"^All Records")).first,
-                     f"DB: {want} over {d['tds']['projects']} projects." if ok else f"Tabs differ from the DB {want}.",
-                     "info" if ok else "must")] + ([pin(page.locator("main").get_by_role("button", name=re.compile(r"^Pending")).first,
-                     "The Pending tab shows no number when its count is 0.", "nit", "guess")] if counts.get("pending") == 0 else []))
-    w.check("c6", role, f"{side}: TDS tab counts = DB (every project)", json.dumps(counts), ok)
+    pins = [pin(page.locator("main").get_by_role("button", name=re.compile(r"^All Records")).first,
+                f"DB: {want} over {d['tds']['projects']} projects." if ok else f"Tabs differ from the DB {want}.",
+                "info" if ok else "must")]
+    pins += [pin(page.locator("main").get_by_role("button", name=re.compile(rf"^{k.capitalize()}")).first,
+                 f"No number on {k.capitalize()}: the page hides a tab's count at 0 (DB {want[k]}).", "info")
+             for k in hidden if k != "all"]
+    w.step(page, "c6", side, role, user, f"TDS Approval tabs: {counts}.{note}", pins=pins)
+    w.check("c6", role, f"{side}: TDS tab counts = DB (every project; a hidden number only where the DB says 0)",
+            json.dumps(counts), ok)
     return {"opened": True, "via": via, "counts": counts}
 
 
@@ -722,14 +740,22 @@ def s_desk(page, c) -> dict:
     page.goto(base(page) + "/app/user")
     settle(page, 5000)
     body = page.locator("body").inner_text()
-    f = {"url": re.sub(r"^https?://[^/]+", "", page.url), "title": page.title(),
-         "user_list": bool(re.search(r"\d+ of \d+", body)) and "Full Name" in body,
+    rows = page.locator(".frappe-list .list-row-container")
+    n = rows.count()
+    disabled = rows.filter(has=page.locator(".indicator-pill", has_text="Disabled")).count()
+    add_user = page.locator(".page-actions button.primary-action").filter(has_text=re.compile(r"Add User")).count() > 0
+    f = {"url": re.sub(r"^https?://[^/]+", "", page.url), "title": page.title(), "rows": n,
+         "rows_disabled": disabled, "add_user": add_user, "user_list": n > 0,
          "not_permitted": bool(re.search(r"not permitted|insufficient permission|no permission", body, re.I))}
     target = page.locator(".page-head, .page-title, .layout-main").first
-    w.step(page, "c7", side, role, user, f"Desk /app/user typed in: {f['title']!r}, user list shown: {f['user_list']}.",
-           pins=[pin(target if target.count() else page.locator("body"),
-                     "Desk's User list (System Manager)." if f["user_list"] else
-                     ("Desk refuses the User list." if f["not_permitted"] else "Desk shows no User list."), "info")])
+    pins = [pin(target if target.count() else page.locator("body"),
+                ("Desk's User list" + (", with Add User." if add_user else ", with no Add User.")) if n else
+                ("Desk refuses the User list." if f["not_permitted"] else "Desk shows no User list."), "info")]
+    if n and disabled == n:
+        pins.append(pin(rows.first, f"All {n} rows show Disabled: without System Manager the user cannot read "
+                                    "`enabled`, so it renders as 0. Older behaviour, not this branch.", "info", "guess"))
+    w.step(page, "c7", side, role, user, f"Desk /app/user typed in: {n} rows, {disabled} shown Disabled, "
+           f"Add User: {add_user}.", pins=pins)
     return f
 
 
@@ -775,7 +801,9 @@ seen: dict = {}
 for side, task in (("before", a.before), ("after", a.after)):
     for role, user in ((ADMIN, a.admin), (LEAD, LEADS[side]), (EXEC, a.hr_exec), (CTRL, a.control)):
         # Re-read the counts each session: the setup's switch and the HR Lead's new user move them.
-        now = DB[side] if role == ADMIN else db(task, "facts", a.admin, a.hr_exec, a.control, tag=role.split()[0])
+        # One file per role: "hr-lead", "hr-executive", "project-manager-control" never overwrite each other.
+        now = DB[side] if role == ADMIN else db(task, "facts", a.admin, a.hr_exec, a.control,
+                                                tag=re.sub(r"\W+", "-", role.lower()).strip("-"))
         ctx = {"side": side, "role": role, "user": user, "task": task, "db": now, "lead": LEADS[side]}
         facts: dict = {}
         with session(task, user, a.password) as (page, _):
@@ -831,24 +859,29 @@ if "labels" in lb:
     w.check("c2", LEAD, "before: HR Lead's sidebar has Assets and no Users", ", ".join(lb["labels"]),
             "Assets" in lb["labels"] and "Users" not in lb["labels"])
 # c5: when the HR Lead could not open either page on both sides, the claim is not walked.
-opened = [seen.get((s, LEAD), {}).get("expenses", {}).get(k, {}).get("opened") for s in ("before", "after")
-          for k in ("project", "non-project")]
+lead_opened = [seen.get((s, LEAD), {}).get("expenses", {}).get(k, {}).get("opened") for s in ("before", "after")
+               for k in ("project", "non-project")]
 
 # c7: the Desk screen, side by side.
-db_b, db_a = seen.get(("before", LEAD), {}).get("desk"), seen.get(("after", LEAD), {}).get("desk")
-if db_b and db_a and "error" not in db_b and "error" not in db_a:
+desk_b, desk_a = seen.get(("before", LEAD), {}).get("desk"), seen.get(("after", LEAD), {}).get("desk")
+if desk_b and desk_a and "error" not in desk_b and "error" not in desk_a:
     w.check("c7", LEAD, "Desk /app/user: before vs after (recorded, no expectation in the claim)",
-            f"before: list {db_b['user_list']}, refused {db_b['not_permitted']} ({db_b['url']}); after: list "
-            f"{db_a['user_list']}, refused {db_a['not_permitted']} ({db_a['url']})", True, kind="info")
+            f"before: {desk_b['rows']} rows, {desk_b['rows_disabled']} Disabled, Add User {desk_b['add_user']}; "
+            f"after: {desk_a['rows']} rows, {desk_a['rows_disabled']} Disabled, Add User {desk_a['add_user']}",
+            True, kind="info")
 
+# A change is "failed" on a missed `must`; a missed `should` keeps it "seen" but is named in its reason.
 for c in w.data["changes"]:
     if not any(x["change"] == c["id"] for x in w.data["steps"] + w.data["checks"]):
         continue
-    bad = [k for k in w.data["checks"] if k["change"] == c["id"] and not k["ok"] and k["kind"] == "must"]
+    missed = [k for k in w.data["checks"] if k["change"] == c["id"] and not k["ok"]]
+    bad = [k for k in missed if k["kind"] == "must"]
+    shoulds = [k for k in missed if k["kind"] == "should"]
     musts = [p for s in w.data["steps"] if s["change"] == c["id"] for p in s["pins"] if p["kind"] == "must"]
     w.status(c["id"], "failed" if bad or musts else "seen",
-             "; ".join(f"{k['role']}: expected {k['expect']}, saw {k['seen']}" for k in bad)[:1500])
-if not any(opened):
+             "; ".join(f"{k['role']}: expected {k['expect']}, saw {k['seen']}"
+                       + (" (should)" if k["kind"] == "should" else "") for k in bad + shoulds)[:1500])
+if not any(lead_opened):
     w.status("c5", "not_walked", "The HR Lead could open neither Project nor Non Project Expenses on either side.")
 (out / "seen.json").write_text(json.dumps({f"{s}/{r}": v for (s, r), v in seen.items()}, indent=1, default=str))
 print(w.save())
