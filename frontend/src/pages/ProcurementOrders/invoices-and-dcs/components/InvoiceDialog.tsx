@@ -1133,13 +1133,21 @@ export function InvoiceDialog<T extends DocumentType>({
             <AlertDialogHeader className="space-y-1">
               <AlertDialogTitle className="flex items-center gap-2 text-lg font-semibold">
                 <FileText className="h-5 w-5 text-primary" />
-                {isEditMode ? "Edit Invoice" : isCreditEntry ? "Add Credit Note" : "Add Invoice"}
+                {/* A new PO entry matches its button, "Add Invoice/Credit", until it is a Credit Note.
+                    Work Orders and Edit keep their titles. */}
+                {isEditMode
+                  ? "Edit Invoice"
+                  : isCreditEntry
+                    ? "Add Credit Note"
+                    : offersCreditNote
+                      ? "Add Invoice/Credit"
+                      : "Add Invoice"}
               </AlertDialogTitle>
               <AlertDialogDescription className="text-sm text-muted-foreground">
-                {isEditMode 
-                  ? `Update details for invoice ${selectedInvoice.invoice_no}` 
+                {isEditMode
+                  ? `Update details for invoice ${selectedInvoice.invoice_no}`
                   : docType === "Procurement Orders"
-                    ? "Add vendor invoice for this Purchase Order"
+                    ? "Add a vendor invoice or credit note for this Purchase Order"
                     : "Add invoice for this Service Request"
                 }
               </AlertDialogDescription>

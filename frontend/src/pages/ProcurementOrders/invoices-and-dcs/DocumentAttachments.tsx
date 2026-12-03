@@ -579,7 +579,7 @@ export const DocumentAttachments = <T extends DocumentType>({
                     onClick={toggleNewInvoiceDialog}
                     disabled={disabledAddInvoice || false}
                   >
-                    <CirclePlus className="h-4 w-4 mr-1" /> Add Invoice
+                    <CirclePlus className="h-4 w-4 mr-1" /> {isPO ? "Add Invoice/Credit" : "Add Invoice"}
                   </Button>
                 )}
               </div>

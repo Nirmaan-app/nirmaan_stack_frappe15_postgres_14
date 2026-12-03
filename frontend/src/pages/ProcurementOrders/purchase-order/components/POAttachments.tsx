@@ -191,7 +191,7 @@ export const POAttachments: React.FC<POAttachmentsProps> = ({ PO, poMutate }) =>
               className="text-primary border-primary text-xs px-2"
               onClick={toggleNewInvoiceDialog}
             >
-              Add Invoice
+              Add Invoice/Credit
             </Button>
           </CardTitle>
         </CardHeader>
