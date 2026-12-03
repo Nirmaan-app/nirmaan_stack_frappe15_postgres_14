@@ -21,7 +21,14 @@ echo "ssh $*" >> "$SSH_LOG"
 exit 255
 EOF
 cp "$T/bin/ssh" "$T/bin/scp"
+cat > "$T/bin/gh" <<'EOF'
+#!/bin/bash
+echo "gh $*" >> "$GH_LOG"
+[ -z "${STUB_GH_FAIL:-}" ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+printf '# Ticket #1234: the stub ticket\n'
+EOF
 chmod +x "$T/bin/"*
+export GH_LOG="$T/gh.log"
 export PATH="$T/bin:$PATH" SSH_LOG="$T/ssh.log" XDG_STATE_HOME="$T/state"
 
 R="$T/boxes.conf"; export DEVBOX_REGISTRY="$R"
@@ -81,5 +88,15 @@ start t2 --box air --brief "$T/good.md" --no-agent
 ! echo "$OUT" | grep -q 'only a person can start' || fail "a brief naming an agent skill passes the check"
 pass "a brief naming an agent skill passes the check"
 [ -s "$SSH_LOG" ] || fail "and goes on to the box"; pass "and goes on to the box"
+
+: > "$GH_LOG"
+start t3b --box air --brief "$T/experiment.md" --no-agent
+[ ! -s "$GH_LOG" ] || fail "an experiment's brief reads no issue ($(cat "$GH_LOG"))"; pass "an experiment's brief reads no issue"
+
+STUB_GH_FAIL=1 start t4 --box air --brief "$T/good.md" --no-agent
+[ "$RC" = 1 ] || fail "an issue gh cannot read exits 1 (exit $RC)"; pass "an issue gh cannot read exits 1"
+echo "$OUT" | grep -q 'could not read issue #1234 with gh' || fail "it says why"; pass "it says why"
+[ ! -s "$SSH_LOG" ] || fail "it never reaches the box ($(cat "$SSH_LOG"))"; pass "it never reaches the box"
+! git -C "$L" rev-parse -q --verify refs/heads/box/t4 >/dev/null || fail "it makes no branch"; pass "it makes no branch"
 
 echo "PASS  $N checks"

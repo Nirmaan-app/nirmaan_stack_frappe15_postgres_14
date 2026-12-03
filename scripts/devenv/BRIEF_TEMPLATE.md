@@ -4,8 +4,8 @@ must not be published), replace every <<FILL: …>> (task.sh start refuses a bri
 each section marked "omit when". Each rule in "Rules" was broken once by a box agent; keep them all. -->
 
 ## Goal
-<<FILL: what the task makes true, in one or two sentences.>> Read the ticket first:
-`gh issue view <<FILL: N>> --json title,body,comments --repo Nirmaan-app/nirmaan_stack_frappe15_postgres_14`.
+<<FILL: what the task makes true, in one or two sentences.>> Read the ticket first: `task.sh start` appends its
+text and comments at the end of this brief, under `# Ticket #<<FILL: N>>`, because the box cannot read GitHub.
 <<FILL: its parent spec, and where the owner's decisions behind it are written (the ticket, a comment, a date).>>
 
 ## Blocker

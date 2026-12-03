@@ -53,7 +53,12 @@ case "$1 $2" in
     esac ;;
 esac
 EOF
-chmod +x "$T/bin/ssh" "$T/bin/scp" "$T/bin/orca"
+cat > "$T/bin/gh" <<'EOF'
+#!/bin/bash
+echo "gh $*" >> "$STUB_LOG"
+printf '# Ticket #1234: the stub ticket\n\nSTUB TICKET BODY\n'
+EOF
+chmod +x "$T/bin/ssh" "$T/bin/scp" "$T/bin/orca" "$T/bin/gh"
 export PATH="$T/bin:$PATH" STUB_BOXES="$T/boxes" STUB_LOG="$T/stub.log" STUB_REPLY=real STUB_SCREEN="> claude"
 export STUB_CLAUDE_HOME="$T/boxes/t@contabo-test/.claude" DEVBOX_CLAUDE_HOME="$T/laptop-claude" XDG_STATE_HOME="$T/state"
 mkdir -p "$DEVBOX_CLAUDE_HOME" "$STUB_CLAUDE_HOME"
@@ -83,7 +88,7 @@ git clone -q "$L" "$T/boxes/t@contabo-test/work/x/variants/master"
 git init -q --bare "$T/github.git"; git -C "$T/github.git" fetch -q "$L" master:develop   # the org repo's develop
 for co in "$L" "$T/boxes/t@contabo-test/work/x/variants/master"; do git -C "$co" config devbox.org-repo "$T/github.git"; done
 echo "# Task: experiment: the brief" > "$T/brief.md"
-start() { : > "$STUB_LOG"; run env ${TASK_ENV:-} /bin/bash "$L/scripts/devenv/task.sh" start "$@" --brief "$T/brief.md"; }
+start() { : > "$STUB_LOG"; run env ${TASK_ENV:-} /bin/bash "$L/scripts/devenv/task.sh" start "$@" --brief "${BRIEF_FILE:-$T/brief.md}"; }
 wt() { echo "$(cd "$T/boxes/t@contabo-test/work/x" && pwd -P)/benches/$1/apps/nirmaan_stack"; }
 project() { echo "$STUB_CLAUDE_HOME/projects/$(wt "$1" | sed 's/[^A-Za-z0-9]/-/g')"; }
 
@@ -120,5 +125,17 @@ STUB_REPLY=real start t3
 rc_is 0 "a rerun of start after a timeout exits 0"
 has "box/t3 exists" "the rerun reuses the branch"; has "env t3 exists" "the rerun reuses the env"
 has "Claude is working in 't3'" "the rerun sees the new reply"
+
+# ---- a brief that names an issue reaches the box with the issue's text at its end (#1811: the box cannot read GitHub)
+printf '# Task: build ticket #1234\nBuild it.\n' > "$T/ticket_brief.md"
+BRIEF_FILE="$T/ticket_brief.md" start t4
+rc_is 0 "start with an issue brief exits 0"
+log_has "gh issue view 1234 --repo Nirmaan-app/nirmaan_stack_frappe15_postgres_14" "the issue is read from the org repo"
+has "with the text and comments of issue #1234 at its end" "start says the ticket went with the brief"
+b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t4/BRIEF.md"
+[ "$(head -n 2 "$b" | tail -n 1)" = "Build it." ] || fail "the box's brief starts with the brief ($(cat "$b"))"
+pass "the box's brief starts with the brief"
+grep -q '^STUB TICKET BODY$' "$b" || fail "the box's brief ends with the ticket ($(cat "$b"))"; pass "the box's brief ends with the ticket"
+[ "$(stat -f %Lp "$b" 2>/dev/null || stat -c %a "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
 
 echo; echo "all $N checks passed"

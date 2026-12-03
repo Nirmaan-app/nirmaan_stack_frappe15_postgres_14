@@ -3,7 +3,8 @@
 #
 #   task.sh start <name> [--box <box>] [--brief <file>] [--from <ref>] [--no-agent]
 #       branch box/<name> off the start point -> hand it to the box -> copy the brief to the box (private, outside
-#       the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
+#       the repo), with the text and comments of the issue its title names appended (gh, read on the laptop: a box
+#       cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
 #       Claude in that env, visible in Orca, and wait up to DEVBOX_REPLY_WAIT seconds (180) for its first reply in its
 #       session log; an error Claude Code wrote itself ("Not logged in") stops at once, with what to do.
 #       --no-agent stops before Claude. On a box whose registry entry says box.<box>.launch = box, the box starts
@@ -631,6 +632,12 @@ DIR="claude-artifacts/dod/box-$NAME"                    # on the box, under the 
 RECORD="devbox-task.$NAME.box"
 box_root() { box_ssh "cd ~/$BOX_CO/../.. && pwd"; }     # the box's dev root (frappe_docker/development)
 
+ticket_md() {
+  gh issue view "$1" --repo "${DEVBOX_GH_REPO:-Nirmaan-app/nirmaan_stack_frappe15_postgres_14}" \
+    --json number,title,body,comments \
+    --jq '"# Ticket #\(.number): \(.title)\n\nCopied from GitHub by task.sh start on '"$(date '+%Y-%m-%d %H:%M')"'. The box cannot read GitHub: this is the ticket as it was then.\n\n\(.body)\n" + ([.comments[] | "\n## Comment by \(.author.login), \(.createdAt)\n\n\(.body)\n"] | join(""))'
+}
+
 prompt() {
   cat <<EOF
 You are an agent on a dev box, working on task '$NAME' in this worktree (branch $BRANCH, its own env and DB).
@@ -689,6 +696,14 @@ case "$CMD" in
       || die "the brief's first line names no issue: write '# Task: … #<issue> …' (file the issue first), or '# Task: experiment: …'"
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/brief_skills.py" "$BRIEF" "${DEVBOX_CLAUDE_HOME:-$HOME/.claude}" >&2 \
       || die "the brief names a skill only a person can start (above): the box agent's Skill tool refuses it. Name the steps it should take instead"
+    # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
+    # brief alone, and review found what only the ticket said). Read it here, before anything changes.
+    TICKET_NO="" TICKET_MD=""
+    if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
+      TICKET_NO="$(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}' | head -n 1 | tr -d '#')"
+      TICKET_MD="$(ticket_md "$TICKET_NO")" \
+        || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
+    fi
     AGENT_HOME=""   # a box launch sets it: the Claude config dir its agent uses on the box
     [ "$AGENT" = 0 ] || agent_ready "$NAME"
     if START="$(git rev-parse -q --verify "refs/heads/$BRANCH")"; then
@@ -738,8 +753,9 @@ case "$CMD" in
     step "3. brief"
     box_ssh "mkdir -p ~/$DIR && chmod 700 ~/claude-artifacts ~/claude-artifacts/dod ~/$DIR 2>/dev/null; true"
     if [ -n "$BRIEF" ]; then
-      box_scp "$BRIEF" "BOX:$DIR/BRIEF.md"; box_ssh "chmod 600 ~/$DIR/BRIEF.md"
-      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md"
+      { cat "$BRIEF"; [ -z "$TICKET_MD" ] || printf '\n\n---\n\n%s\n' "$TICKET_MD"; } \
+        | box_ssh "umask 077; cat > ~/$DIR/BRIEF.md && chmod 600 ~/$DIR/BRIEF.md"
+      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md${TICKET_MD:+, with the text and comments of issue #$TICKET_NO at its end}"
     else
       box_ssh "test -s ~/$DIR/BRIEF.md" && ok "the box already has ~/$DIR/BRIEF.md" \
         || echo "note  no brief: the agent will stop and ask for one (pass --brief <file>)"
