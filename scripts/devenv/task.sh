@@ -3,7 +3,7 @@
 #
 #   task.sh start <name> [--box <box>] [--brief <file>] [--from <ref>] [--no-agent]
 #       branch box/<name> off the start point -> hand it to the box -> copy the brief to the box (private, outside
-#       the repo), with the text and comments of the issue its title names appended (gh, read on the laptop: a box
+#       the repo), with the text and comments of each issue its title names appended (gh, read on the laptop: a box
 #       cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
 #       Claude in that env, visible in Orca, and wait up to DEVBOX_REPLY_WAIT seconds (180) for its first reply in its
 #       session log; an error Claude Code wrote itself ("Not logged in") stops at once, with what to do.
@@ -701,12 +701,16 @@ case "$CMD" in
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/dod.py" brief "$BRIEF" || die "the brief's Blocker section (above): fix it first"
     # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
     # brief alone, and review found what only the ticket said). Read it here, before anything changes.
-    TICKET_NO="" TICKET_MD=""
+    # A title naming several tickets ("build tickets #A, #B") gets each one, in its order (#1835).
+    TICKET_NOS="" TICKET_MD=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
-      TICKET_NO="$(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}' | head -n 1 | tr -d '#')"
-      TICKET_MD="$(ticket_md "$TICKET_NO")" \
-        || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
+      for TICKET_NO in $(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}' | tr -d '#' | awk '!seen[$0]++'); do
+        MD="$(ticket_md "$TICKET_NO")" \
+          || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
+        TICKET_MD="$TICKET_MD${TICKET_MD:+$'\n\n---\n\n'}$MD"; TICKET_NOS="$TICKET_NOS${TICKET_NOS:+, }#$TICKET_NO"
+      done
     fi
+    case "$TICKET_NOS" in *,*) TICKETS_ARE="issues $TICKET_NOS" ;; *) TICKETS_ARE="issue $TICKET_NOS" ;; esac
     AGENT_HOME=""   # a box launch sets it: the Claude config dir its agent uses on the box
     [ "$AGENT" = 0 ] || agent_ready "$NAME"
     if START="$(git rev-parse -q --verify "refs/heads/$BRANCH")"; then
@@ -758,7 +762,7 @@ case "$CMD" in
     if [ -n "$BRIEF" ]; then
       { cat "$BRIEF"; [ -z "$TICKET_MD" ] || printf '\n\n---\n\n%s\n' "$TICKET_MD"; } \
         | box_ssh "umask 077; cat > ~/$DIR/BRIEF.md && chmod 600 ~/$DIR/BRIEF.md"
-      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md${TICKET_MD:+, with the text and comments of issue #$TICKET_NO at its end}"
+      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md${TICKET_MD:+, with the text and comments of $TICKETS_ARE at its end}"
     else
       box_ssh "test -s ~/$DIR/BRIEF.md" && ok "the box already has ~/$DIR/BRIEF.md" \
         || echo "note  no brief: the agent will stop and ask for one (pass --brief <file>)"

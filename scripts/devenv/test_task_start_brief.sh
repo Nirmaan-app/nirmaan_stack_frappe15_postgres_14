@@ -25,6 +25,7 @@ cat > "$T/bin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >> "$GH_LOG"
 [ -z "${STUB_GH_FAIL:-}" ] || { echo "HTTP 401: Bad credentials" >&2; exit 1; }
+[ "${STUB_GH_FAIL_ON:-}" != "$3" ] || { echo "GraphQL: Could not resolve to an issue" >&2; exit 1; }
 printf '# Ticket #1234: the stub ticket\n'
 EOF
 chmod +x "$T/bin/"*
@@ -122,5 +123,12 @@ STUB_GH_FAIL=1 start t4 --box air --brief "$T/good.md" --no-agent
 echo "$OUT" | grep -q 'could not read issue #1234 with gh' || fail "it says why"; pass "it says why"
 [ ! -s "$SSH_LOG" ] || fail "it never reaches the box ($(cat "$SSH_LOG"))"; pass "it never reaches the box"
 ! git -C "$L" rev-parse -q --verify refs/heads/box/t4 >/dev/null || fail "it makes no branch"; pass "it makes no branch"
+
+printf '# Task: build tickets #1234, #1235\n' > "$T/two.md"
+STUB_GH_FAIL_ON=1235 start t9 --box air --brief "$T/two.md" --no-agent
+[ "$RC" = 1 ] || fail "a second ticket gh cannot read exits 1 (exit $RC)"; pass "a second ticket gh cannot read exits 1"
+echo "$OUT" | grep -q 'could not read issue #1235 with gh' || fail "it names that ticket"; pass "it names that ticket"
+[ ! -s "$SSH_LOG" ] || fail "it never reaches the box ($(cat "$SSH_LOG"))"; pass "it never reaches the box"
+! git -C "$L" rev-parse -q --verify refs/heads/box/t9 >/dev/null || fail "it makes no branch"; pass "it makes no branch"
 
 echo "PASS  $N checks"

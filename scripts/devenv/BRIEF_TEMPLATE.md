@@ -5,7 +5,8 @@ each section marked "omit when". Each rule in "Rules" was broken once by a box a
 
 ## Goal
 <<FILL: what the task makes true, in one or two sentences.>> Read the ticket first: `task.sh start` appends its
-text and comments at the end of this brief, under `# Ticket #<<FILL: N>>`, because the box cannot read GitHub.
+text and comments at the end of this brief, under `# Ticket #<<FILL: N>>` (each ticket the title names, in its
+order), because the box cannot read GitHub. Read it there; do not run `gh`.
 <<FILL: its parent spec, and where the owner's decisions behind it are written (the ticket, a comment, a date).>>
 
 ## Blocker

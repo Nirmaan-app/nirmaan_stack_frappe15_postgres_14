@@ -56,7 +56,7 @@ EOF
 cat > "$T/bin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >> "$STUB_LOG"
-printf '# Ticket #1234: the stub ticket\n\nSTUB TICKET BODY\n'
+printf '# Ticket #%s: the stub ticket\n\nSTUB TICKET BODY\nSTUB TICKET %s\n' "$3" "$3"
 EOF
 chmod +x "$T/bin/ssh" "$T/bin/scp" "$T/bin/orca" "$T/bin/gh"
 export PATH="$T/bin:$PATH" STUB_BOXES="$T/boxes" STUB_LOG="$T/stub.log" STUB_REPLY=real STUB_SCREEN="> claude"
@@ -137,5 +137,17 @@ b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t4/BRIEF.md"
 pass "the box's brief starts with the brief"
 grep -q '^STUB TICKET BODY$' "$b" || fail "the box's brief ends with the ticket ($(cat "$b"))"; pass "the box's brief ends with the ticket"
 [ "$(stat -f %Lp "$b" 2>/dev/null || stat -c %a "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
+
+# ---- a brief that names several tickets gets each one appended, in the title's order (#1835)
+printf '# Task: build tickets #1234, #1235 and #1236, in that order\nBuild them.\n' > "$T/tickets_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/tickets_brief.md" start t5
+rc_is 0 "start with a several-ticket brief exits 0"
+for n in 1234 1235 1236; do log_has "gh issue view $n --repo" "issue #$n is read"; done
+has "with the text and comments of issues #1234, #1235, #1236 at its end" "start names every ticket that went with the brief"
+b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t5/BRIEF.md"
+[ "$(grep '^STUB TICKET [0-9]' "$b" | tr '\n' ' ')" = "STUB TICKET 1234 STUB TICKET 1235 STUB TICKET 1236 " ] \
+  || fail "the box's brief ends with each ticket, in order ($(cat "$b"))"
+pass "the box's brief ends with each ticket, in order"
 
 echo; echo "all $N checks passed"
