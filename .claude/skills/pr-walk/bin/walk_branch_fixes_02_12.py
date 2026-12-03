@@ -12,8 +12,11 @@
     python3 .claude/skills/pr-walk/bin/walk_branch_fixes_02_12.py <out dir> --after <env> --before <env> \
         --acc <email> --admin <email> --pmo <email> --nosee <email> --data-note <text> [--password <pw>] [fn ...]
 
+An after-side-only run leaves out --before and names only *_after functions, e.g. the re-walk of c1 and c8 after
+their fixes: `... --after <env> [--head <commit>] c1_after c8_paydone_only`.
+
 Records are picked by query at the start of the run (FACTS, saved under db/), in the starting state each screen
-needs. The after env is written to: two credit notes on a PO, invoices on expenses (Credit Card, Cashbook, Payment
+needs. The after env is written to: a credit note on a PO, invoices on expenses (Credit Card, Cashbook, Payment
 Done, Edit Non-Project Expense). The before env is never saved to. Upload files are made at run time.
 """
 
@@ -46,32 +49,35 @@ ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("only", nargs="*")
 ap.add_argument("--after", required=True)
-ap.add_argument("--before", required=True)
+ap.add_argument("--before", help="the before env; leave out for an after-side-only run (run only *_after functions)")
 ap.add_argument("--acc", required=True, help="an Accountant")
 ap.add_argument("--admin", required=True, help="an Admin")
 ap.add_argument("--pmo", required=True, help="a PMO Executive (sees every project)")
 ap.add_argument("--nosee", required=True, help="a Design Executive: must not see c5's button")
 ap.add_argument("--password", default="WalkPw-Fx0212")
 ap.add_argument("--data-note", required=True)
+ap.add_argument("--head", default="a0b73d1f6", help="the commit the after env runs (shown on the page)")
+ap.add_argument("--title", default="Eight fixes: PO credit notes, Expense Requests scroll, BoQ Committed By, asset "
+                "Lost/Damaged tab, commission button, HOD prints, multi-file expense invoices")
 a = ap.parse_args()
-ENVS = {"after": a.after, "before": a.before}
+ENVS = {"after": a.after, "before": a.before or "(not walked)"}
 out = Path(a.out)
 VIEW = {"width": 1366, "height": 860}
 PHONE = {"width": 390, "height": 844}
 ACC, ADMIN, PMO, NOSEE = "Accountant", "Admin", "PMO Executive", "Design Executive"
 USER = {ACC: a.acc, ADMIN: a.admin, PMO: a.pmo, NOSEE: a.nosee}
 
-w = Walk(out, pr={"number": "fixes/02-12", "title": "Eight fixes: PO credit notes, Expense Requests scroll, BoQ "
-                  "Committed By, asset Lost/Damaged tab, commission button, HOD prints, multi-file expense invoices",
-                  "url": "", "author": "", "head": "a0b73d1f6", "base": "64e696ddb"},
+w = Walk(out, pr={"number": "fixes/02-12", "title": a.title,
+                  "url": "", "author": "", "head": a.head, "base": "64e696ddb"},
          envs=ENVS, data_note=a.data_note)
 
 w.change("c1", "1 · PO: one Add Invoice button; the form decides Invoice or Credit Note",
          "The PO page shows one \"Add Invoice\" button and no \"Add Credit\" (before: both). When the AI read fails, "
-         "the form shows the Invoice / Credit Note choice; a Credit Note must answer \"Goods returned?\" (submit refused "
-         "until it is). Yes -> is_credit_note 0, minus amounts and minus line qty (the PO's Invoice Qty goes down); "
-         "No, only price / discount -> is_credit_note 1, minus amounts, Invoice Qty unchanged. Work Orders keep "
-         "their one Add Invoice.")
+         "the form says the file could not be read and shows the Invoice / Credit Note choice; a Credit Note answers "
+         "\"Goods returned?\". Yes (only offered when a line is matched to a PO item) -> is_credit_note 0, minus "
+         "amounts and minus line qty (the PO's Invoice Qty goes down); with no matched lines Yes is greyed out with "
+         "a line saying why, and the credit note is saved as No, only price / discount -> is_credit_note 1, minus "
+         "amounts, Invoice Qty unchanged. Work Orders keep their one Add Invoice per card.")
 w.change("c2", "2 · Expense Requests: the table no longer jumps while scrolling",
          "On the All tab, scrolling the list in small steps moves every row by exactly the scroll step: before, "
          "rows taller than the 45 px the table guessed made the list jump (+12 / +32 px); after, no jump.")
@@ -270,7 +276,9 @@ def db_json(task: str, name: str, code: str, *args: str):
 
 
 ARGS = json.dumps({"acc": a.acc, "admin": a.admin, "pmo": a.pmo, "nosee": a.nosee})
-F = {"after": db_json(a.after, "facts_after", FACTS, ARGS), "before": db_json(a.before, "facts_before", FACTS, ARGS)}
+F = {"after": db_json(a.after, "facts_after", FACTS, ARGS)}
+if a.before:
+    F["before"] = db_json(a.before, "facts_before", FACTS, ARGS)
 FA = F["after"]
 RUN = time.strftime("%H%M%S")
 NEXT = {"n": 0}
@@ -997,8 +1005,9 @@ def open_attachments(page, side: str) -> None:
     settle(page, 800)
 
 
-def credit_note(page, reason: str, no: str) -> dict:
-    """Add Invoice -> a PDF the AI cannot read -> Credit Note -> "Goods returned?" = reason -> save."""
+def credit_note(page, no: str) -> dict:
+    """Add Invoice -> a PDF the AI cannot read -> Credit Note. The read gave no lines matched to PO items, so
+    "Goods returned? Yes" is greyed out with a line saying why, and the answer is No, only price / discount -> save."""
     page.get_by_role("button", name="Add Invoice", exact=True).first.click()
     dlg = page.get_by_role("alertdialog")
     dlg.get_by_text("Upload your invoice").wait_for(timeout=30_000)
@@ -1007,18 +1016,17 @@ def credit_note(page, reason: str, no: str) -> dict:
     settle(page, 1500)
     ai = toast_text(page, 5000)
     kind = dlg.get_by_role("radiogroup", name="Invoice or Credit Note")
-    first = reason == "returned"
-    if first:
-        w.check("c1", ACC, "the AI read fails here (no Gemini key) and the form shows the Invoice / Credit Note choice",
-                f"toast \"{ai[:120]}\"; choice {'shown' if kind.count() else 'missing'}", kind.count() == 1)
-        w.step(page, "c1", "after", ACC, a.acc, "Add Invoice, a PDF picked: the AI read failed, so the form asks "
-               "\"This document is\" Invoice / Credit Note. Pick Credit Note.", click=kind.get_by_role("radio", name="Credit Note"),
-               pins=[pin(kind, "Invoice / Credit Note choice (shown when the AI did not read a credit note).", "info"),
-                     pin(dlg.get_by_text(re.compile(r"^The AI did not find a credit note")).first,
-                         "Says the AI \"did not find a credit note\" although the AI read nothing at all (Auto-fill "
-                         "Failed): the line reads as if the file was read.", "nit", "seen")])
-    else:
-        kind.get_by_role("radio", name="Credit Note").click()
+    w.check("c1", ACC, "the AI read fails here (no Gemini key) and the form shows the Invoice / Credit Note choice",
+            f"toast \"{ai[:120]}\"; choice {'shown' if kind.count() else 'missing'}", kind.count() == 1)
+    unread = dlg.get_by_text(re.compile(r"^The file could not be read\. If this document is a credit note"))
+    old = dlg.get_by_text(re.compile(r"^The AI did not find a credit note"))
+    w.check("c1", ACC, "after Auto-fill Failed the line under the choice says the file could not be read (not that the AI "
+            "found no credit note)", f"\"could not be read\" {unread.count()}, \"did not find a credit note\" {old.count()}",
+            unread.count() == 1 and old.count() == 0, kind="must")
+    note = unread.first if unread.count() else old.first
+    w.step(page, "c1", "after", ACC, a.acc, "Add Invoice, a PDF picked: the AI read failed, so the form asks "
+           "\"This document is\" Invoice / Credit Note. Pick Credit Note.", click=kind.get_by_role("radio", name="Credit Note"),
+           pins=[pin(note, "The line now says the file could not be read.", "info" if unread.count() else "must", "seen")])
     page.wait_for_timeout(500)
     dlg.locator("#invoice_no").fill(no)
     dlg.locator("#invoice_date").fill(date.today().isoformat())
@@ -1027,22 +1035,33 @@ def credit_note(page, reason: str, no: str) -> dict:
             dlg.locator(field).fill(value)
     page.wait_for_timeout(1500)
     btn = dlg.get_by_role("button", name=re.compile(r"^(Add Credit Note|Continue to line items)"))
-    goods = dlg.get_by_text("Goods returned?")
-    if first:
-        w.check("c1", ACC, "a Credit Note with \"Goods returned?\" unanswered: the save button is refused (disabled)",
-                f"{btn.first.inner_text().strip()!r} {'disabled' if btn.first.is_disabled() else 'enabled'}",
-                btn.first.is_disabled())
-        w.step(page, "c1", "after", ACC, a.acc, f"Credit Note {no}: number, date and ₹1,180 typed. \"Goods returned?\" "
-               "is not answered yet.", pins=[pin(goods.first, "Goods returned? * (required)", "info"),
-                                             pin(btn.first, "Add Credit Note stays disabled until it is answered.", "info")])
-    label = "Yes, goods returned" if reason == "returned" else "No, only price / discount"
-    choice = dlg.locator("label").filter(has_text=label).first
-    choice.click()
+    yes_radio, no_radio = dlg.locator("#credit_reason_returned"), dlg.locator("#credit_reason_price")
+    yes_label = dlg.locator("label").filter(has_text="Yes, goods returned").first
+    why = dlg.get_by_text(re.compile(r"^The PDF's items couldn't be read, so returned quantities can't be recorded\. "
+                                     r"It will be saved as a price credit \(Invoice Qty unchanged\)\.$"))
+    yes_off = yes_radio.count() == 1 and yes_radio.is_disabled()
+    no_on = no_radio.get_attribute("data-state") == "checked" if no_radio.count() else False
+    w.check("c1", ACC, "no lines matched to PO items: \"Yes, goods returned\" is greyed out (disabled)",
+            f"Yes radio {'disabled' if yes_off else 'enabled or missing'}", yes_off, kind="must")
+    w.check("c1", ACC, "the line under the question says why, word for word", f"{why.count()} shown", why.count() == 1,
+            kind="must")
+    w.check("c1", ACC, "the answer is \"No, only price / discount\" and the save button is enabled",
+            f"No {'checked' if no_on else 'not checked'}; {btn.first.inner_text().strip()!r} "
+            f"{'enabled' if btn.first.is_enabled() else 'disabled'}", no_on and btn.first.is_enabled(), kind="must")
+    w.step(page, "c1", "after", ACC, a.acc, f"Credit Note {no}: number, date and ₹1,180 typed. \"Goods returned?\": Yes "
+           "is greyed out, No is picked.",
+           pins=[pin(yes_label, "Yes, goods returned: greyed out.", "info" if yes_off else "must", "seen"),
+                 pin(why.first if why.count() else yes_label, "Why Yes is not offered: no PO item lines were read.",
+                     "info" if why.count() else "must", "seen")])
+    # Playwright refuses to click the label of a disabled radio, so force the click a user's tap makes.
+    yes_label.click(force=True)
     page.wait_for_timeout(600)
-    w.check("c1", ACC, f"answered \"{label}\": the save button is enabled", "enabled" if btn.first.is_enabled() else
-            "disabled", btn.first.is_enabled())
-    w.step(page, "c1", "after", ACC, a.acc, f"Credit Note {no}: \"{label}\". Save it.", click=btn,
-           pins=[pin(choice, label, "info")])
+    still_no = no_radio.get_attribute("data-state") == "checked"
+    w.check("c1", ACC, "clicking the greyed Yes changes nothing: No stays picked",
+            "No still checked" if still_no else "the answer changed", still_no, kind="must")
+    w.step(page, "c1", "after", ACC, a.acc, f"Credit Note {no}: still \"No, only price / discount\". Save it.", click=btn,
+           pins=[pin(dlg.locator("label").filter(has_text="No, only price / discount").first,
+                     "No, only price / discount (Invoice Qty does not change).", "info")])
     t = toast_text(page, 30_000)
     dlg.wait_for(state="hidden", timeout=60_000)
     settle(page, 1500)
@@ -1063,36 +1082,44 @@ def c1_after() -> None:
                 f"{credit.count()}", add.count() == 1 and credit.count() == 0)
         w.step(page, "c1", "after", ACC, a.acc, "PO Attachments › Invoices: one button, Add Invoice.",
                pins=[pin(add, "Add Invoice; no Add Credit beside it.", "info")])
-        no_y, no_n = f"WALK-CN-{RUN}-Y", f"WALK-CN-{RUN}-N"
-        credit_note(page, "returned", no_y)
-        mid = dbn("after", "po-after-yes", READ_PO, po)
-        credit_note(page, "price", no_n)
-        end = dbn("after", "po-after-no", READ_PO, po)
-        inv = {i["invoice_no"]: i for i in end["invoices"]}
-        y, n = inv.get(no_y), inv.get(no_n)
+        no = f"WALK-CN-{RUN}"
+        credit_note(page, no)
+        end = dbn("after", "po-after-credit", READ_PO, po)
+        n = {i["invoice_no"]: i for i in end["invoices"]}.get(no)
         q0 = [i["invoice_qty"] for i in start["items"]]
-        q1 = [i["invoice_qty"] for i in mid["items"]]
-        q2 = [i["invoice_qty"] for i in end["items"]]
-        w.check("c1", ACC, f"Yes ({no_y}): is_credit_note 0, minus amounts", f"is_credit_note {y and y['is_credit_note']}, "
-                f"amount {y and y['invoice_amount']} (base {y and y['invoice_base_amount']}, GST {y and y['invoice_gst_amount']}), "
-                f"{y and y['lines']} lines", bool(y) and y["is_credit_note"] == 0 and float(y["invoice_amount"]) < 0)
-        w.check("c1", ACC, "Yes: the PO's Invoice Qty goes down", f"Invoice Qty per line {q0} -> {q1} ({y and y['lines']} "
-                "invoice lines saved: the AI read nothing, so there are no lines to carry the minus qty)",
-                all(b < x for x, b in zip(q0, q1)))
-        w.check("c1", ACC, f"No ({no_n}): is_credit_note 1, minus amounts", f"is_credit_note {n and n['is_credit_note']}, "
-                f"amount {n and n['invoice_amount']}", bool(n) and n["is_credit_note"] == 1 and float(n["invoice_amount"]) < 0)
-        w.check("c1", ACC, "No: Invoice Qty unchanged", f"{q1} -> {q2}", q1 == q2)
-        w.check("c1", ACC, "both credit notes keep the picked file", f"{y and y['invoice_attachment']} / "
-                f"{n and n['invoice_attachment']}", bool(y and y["invoice_attachment"] and n and n["invoice_attachment"]),
-                kind="should")
-        SEEN["c1_q"] = (q0, q1, q2)
+        q1 = [i["invoice_qty"] for i in end["items"]]
+        w.check("c1", ACC, f"{no} is saved as a price credit: is_credit_note 1, minus amounts",
+                f"is_credit_note {n and n['is_credit_note']}, amount {n and n['invoice_amount']} (base "
+                f"{n and n['invoice_base_amount']}, GST {n and n['invoice_gst_amount']}), {n and n['lines']} lines",
+                bool(n) and n["is_credit_note"] == 1 and float(n["invoice_amount"]) < 0, kind="must")
+        w.check("c1", ACC, "the PO's Invoice Qty is unchanged (it went UP 0 -> 6 before the fix)", f"{q0} -> {q1}",
+                q0 == q1, kind="must")
+        w.check("c1", ACC, "the credit note keeps the picked file", f"{n and n['invoice_attachment']}",
+                bool(n and n["invoice_attachment"]), kind="should")
         page.reload()
         settle(page, 4000)
         col = page.get_by_role("columnheader", name="Invoice Qty")
-        w.step(page, "c1", "after", ACC, a.acc, f"{po} after both credit notes: the Invoice Qty column.",
-               pins=[pin(col.first, f"Invoice Qty {q0} at the start; {q1} after Yes; {q2} after No.",
-                         "must" if not all(b < x for x, b in zip(q0, q1)) else "info")] if col.count() else [])
+        w.step(page, "c1", "after", ACC, a.acc, f"{po} after the credit note: the Invoice Qty column.",
+               pins=[pin(col.first, f"Invoice Qty {q0} at the start; {q1} after the credit note.",
+                         "info" if q0 == q1 else "must")] if col.count() else [])
         wo_side(page, "after")
+
+
+# The Add Invoice buttons of a Work Order page, grouped by the card each sits in (the nearest shadcn Card, class
+# bg-card): the WO Details card has one and the Invoices card has one (walk pin 2), so one per card is the claim.
+ADD_PER_CARD = """els => {
+  const cards = new Map();
+  for (const e of els) {
+    const c = e.closest(".bg-card");
+    const h = c && c.querySelector("h1,h2,h3,h4");
+    const title = h ? (h.firstChild?.textContent || h.textContent || "").trim().replace(/\\d+$/, "").slice(0, 40) : "no card";
+    const key = c || document.body;
+    const v = cards.get(key) || {title, n: 0};
+    v.n += 1;
+    cards.set(key, v);
+  }
+  return [...cards.values()];
+}"""
 
 
 def wo_side(page, side: str) -> None:
@@ -1109,10 +1136,13 @@ def wo_side(page, side: str) -> None:
     add.first.wait_for(timeout=60_000)
     settle(page, 1500)
     credit = page.get_by_role("button", name="Add Credit", exact=True).filter(visible=True)
-    w.check("c1", ACC, f"Work Order {wo}: Add Invoice, and no Add Credit (unchanged)", f"Add Invoice {add.count()}, "
-            f"Add Credit {credit.count()}", add.count() == 1 and credit.count() == 0)
-    w.step(page, "c1", side, ACC, a.acc, f"Work Order {wo}: its Invoices card keeps one Add Invoice.",
-           pins=[pin(add, "Add Invoice (Work Orders never had Add Credit).", "info")])
+    cards = add.evaluate_all(ADD_PER_CARD)
+    shown = ", ".join(f"{c['title'] or 'a card'}: {c['n']}" for c in cards)
+    w.check("c1", ACC, f"Work Order {wo}: one Add Invoice per card, and no Add Credit (unchanged)",
+            f"Add Invoice per card [{shown}]; Add Credit {credit.count()}",
+            bool(cards) and all(c["n"] == 1 for c in cards) and credit.count() == 0)
+    w.step(page, "c1", side, ACC, a.acc, f"Work Order {wo}: one Add Invoice in each card that has one.",
+           pins=[pin(add.first, "Add Invoice (Work Orders never had Add Credit).", "info")])
 
 
 def c1_before() -> None:
@@ -1396,7 +1426,8 @@ def inv_row(page, label: str):
     return page.get_by_role("row").filter(has=page.get_by_role("button", name=label, exact=True)).first
 
 
-def c8_paydone_after(page) -> None:
+def c8_paydone_after(page, edit: bool = True) -> None:
+    """Payment Done: Upload Inv with 2 files on a Paid expense with no invoice yet; then, with `edit`, Edit Inv."""
     side, role = "after", ACC
     pay_done(page, side, role)
     row = inv_row(page, "Upload Inv")
@@ -1417,8 +1448,18 @@ def c8_paydone_after(page) -> None:
     w.check("c8", role, f"Payment Done › Upload Inv: {exp} gets one joined PDF of 2 pages",
             f"toast \"{t[:80]}\"; {d.get('url')}; {d.get('pages')} pages; texts {d.get('texts')}",
             d.get("pages") == 2 and (d.get("texts") or [""])[0] == "WALK PAID A")
-    w.check("c8", role, f"its name is {exp}-invoice.pdf", d.get("url") or "", (d.get("url") or "").endswith(f"{exp}-invoice.pdf"),
-            kind="should")
+    # An earlier run's file of the same name still on disk makes Frappe add a 6-character hash (walk pin 3:
+    # `devenv.sh reset` keeps private/files), so <expense>-invoice<hash>.pdf counts as named after the expense too.
+    fname = (d.get("file") or {}).get("file_name") or ""
+    named = re.fullmatch(rf"{re.escape(exp)}-invoice(\w{{6}})?\.pdf", fname)
+    attached = (d.get("file") or {}).get("attached_to_name")
+    w.check("c8", role, f"its name is {exp}-invoice.pdf (a hash suffix only where an earlier run left that name on disk), "
+            "filed under the expense", f"file name {fname or 'none'}; url {d.get('url')}; attached to {attached}",
+            bool(named) and attached == exp, kind="must")
+    if named and named.group(1):
+        w.check("c8", role, "no hash suffix on the name", fname, False, kind="info")
+    if not edit:
+        return
     row = inv_row(page, "Edit Inv")
     w.step(page, "c8", side, role, a.acc, "A Paid expense with an invoice: Edit Inv.",
            click=row.get_by_role("button", name="Edit Inv"))
@@ -1480,6 +1521,12 @@ def c8_after() -> None:
         c8_paydone_after(page)
 
 
+def c8_paydone_only() -> None:
+    """The re-walk of c8 after its fix: Payment Done Upload Inv with 2 files only."""
+    with login("after", ACC) as page:
+        c8_paydone_after(page, edit=False)
+
+
 def c8_npe() -> None:
     with login("after", ADMIN) as page:
         c8_npe_after(page)
@@ -1524,10 +1571,11 @@ def guarded(cid: str, fn) -> None:
 
 
 STOPPED: set = set()
-PLAN = [("c8", c8_before), ("c8", c8_after), ("c8", c8_npe), ("c1", c1_before), ("c1", c1_after), ("c2", c2_before), ("c2", c2_after), ("c4", c4_before), ("c4", c4_after), ("c5", c5_before), ("c5", c5_after), ("c6", c67_before), ("c6", c67_after), ("c7", c7_compare),
+PLAN = [("c8", c8_before), ("c8", c8_after), ("c8", c8_npe), ("c8", c8_paydone_only), ("c1", c1_before), ("c1", c1_after), ("c2", c2_before), ("c2", c2_after), ("c4", c4_before), ("c4", c4_after), ("c5", c5_before), ("c5", c5_after), ("c6", c67_before), ("c6", c67_after), ("c7", c7_compare),
         ("c3", c3_before), ("c3", c3_after)]
+NAMED_ONLY = {c8_paydone_only}  # a re-walk part: runs only when named, never in a full run or a claim's run
 for cid, fn in PLAN:
-    if not a.only or fn.__name__ in a.only or cid in a.only:
+    if fn.__name__ in a.only or (fn not in NAMED_ONLY and (not a.only or cid in a.only)):
         guarded(cid, fn)
 
 for c in w.data["changes"]:
