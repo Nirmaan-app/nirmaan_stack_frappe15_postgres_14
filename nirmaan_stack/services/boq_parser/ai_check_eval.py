@@ -146,12 +146,19 @@ def _render_sheet(job: tuple[int, str, str, frozenset]) -> dict | None:
                       "idx_map": {str(e): i for e, i in idx_map.items()}}, "requests": requests}
 
 
-def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: int) -> None:
+def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: int,
+            sheets_file: Path | None = None) -> None:
     A, G = _ai_modules()
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
     eligible = _eligible(boqs, frozen, split)
-    chosen = sorted(random.Random(seed).sample(eligible, min(sample, len(eligible))))
+    if sheets_file:     # a fixed list of [boq, sheet] (e.g. the sheets production's check ran on)
+        listed = {tuple(x) for x in json.loads(sheets_file.read_text())}
+        chosen = sorted(x for x in eligible if x in listed)
+        if len(chosen) != len(listed):
+            sys.exit(f"{len(listed) - len(chosen)} listed sheets are not eligible {split} sheets")
+    else:
+        chosen = sorted(random.Random(seed).sample(eligible, min(sample, len(eligible))))
     need = sorted({n for n, b in boqs.items() if split_of(n, b["project"]) == "train"} | {n for n, _ in chosen})
     replayed = {}
     with ProcessPoolExecutor(max_workers=workers) as pool:
@@ -178,7 +185,7 @@ def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: i
             for r in res["requests"]:
                 chars += len(r["params"]["messages"][0]["content"])
                 req.write(json.dumps(r) + "\n")
-    meta = {"split": split, "sample": sample, "seed": seed, "model": MODEL, "prompt_version": A.PROMPT_VERSION,
+    meta = {"split": split, "sample": sample, "seed": seed, "sheets_file": str(sheets_file or ""), "model": MODEL, "prompt_version": A.PROMPT_VERSION,
             "library_rows": library.N, "sheets": len(sheets), "requests": sum(len(s["chunks"]) for s in sheets),
             "rows": sum(len(s["rows"]) for s in sheets), "prompt_chars": chars}
     (out / "sheets.json").write_text(json.dumps(sheets))
@@ -400,12 +407,13 @@ def main() -> None:
     ap.add_argument("--sample", type=int, default=100)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--no-wait", action="store_true")
+    ap.add_argument("--sheets", type=Path, help="prepare: JSON list of [boq, sheet] to use instead of a sample")
     ap.add_argument("--repeat", type=int, default=1, help="submit / collect: which repeat of the run")
     ap.add_argument("--retry", action="store_true", help="submit / collect: only the requests that failed")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
     if a.cmd == "prepare":
-        prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers)
+        prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers, a.sheets)
     elif a.cmd == "smoke":
         smoke(a.data, a.run[0])
     elif a.cmd == "submit":
