@@ -179,6 +179,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   approved Expense bills lacking their total, base or GST; Confirm (Admin, Accountants) shows the file beside the
   prefilled figures and saves them, leaving the approval as it is (#1816, spec #1812). Walked by
   `BIN/walk_details_missing.py`.
+- [Vendor not confirmed](./vendor_not_confirmed.md): a bill with a supplier GSTIN, no Vendor and no Matched read
+  shows in Details missing as Vendor not confirmed; Confirm links or creates its Vendor and the bill's Vendor shows
+  on All Invoices and in the Confirm dialog (#1820, spec #1812). Walked by `BIN/walk_vendor_not_confirmed.py`.
 - [Ordinary expense bills](./ordinary_expense_bills.md): every invoice put on a Project or Non Project Expense
   becomes an Expense bill (#1818, spec #1812), compared with the Expense's own amount; All Invoices and Pending
   Invoice Approvals list them under Other expenses. Walked by `BIN/walk_ordinary_expense_bills.py`.
