@@ -136,7 +136,10 @@ esac
 EOF
 chmod +x "$T/bin/ssh" "$T/bin/scp" "$T/bin/orca-ide" "$T/box-bin/claude" "$T/laptop-orca/orca"
 unset CLAUDE_CONFIG_DIR
-export PATH="$T/bin:/usr/bin:/bin" HOME="$T/laptop-home" STUB_BOXES="$T/boxes" STUB_LOG="$T/stub.log" DEVBOX_PROC="$PROC"
+# The system's tools, but no orca: on Linux /usr/bin/orca is the screen reader, which boxes.sh would take for Orca's.
+mkdir -p "$T/sys"
+for f in /usr/bin/* /bin/*; do [ "${f##*/}" = orca ] || [ -e "$T/sys/${f##*/}" ] || ln -s "$f" "$T/sys/${f##*/}"; done
+export PATH="$T/bin:$T/sys" HOME="$T/laptop-home" STUB_BOXES="$T/boxes" STUB_LOG="$T/stub.log" DEVBOX_PROC="$PROC"
 export DEVBOX_CLAUDE_HOME="$T/laptop-claude" XDG_STATE_HOME="$T/state" STUB_BOX_BIN="$T/box-bin"
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 mkdir -p "$DEVBOX_CLAUDE_HOME"
@@ -185,7 +188,7 @@ git config -f "$R" devbox.default r7
 
 L="$T/laptop"; mkdir -p "$L/scripts/devenv"
 cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" \
-  "$HERE/box_launch.py" "$L/scripts/devenv/"
+  "$HERE/box_launch.py" "$HERE/dod.py" "$L/scripts/devenv/"
 cat > "$L/scripts/devenv/devenv.sh" <<'EOF'
 #!/bin/bash
 set -e

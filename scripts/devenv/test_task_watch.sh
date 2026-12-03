@@ -57,7 +57,8 @@ cat > "$T/bin/osascript" <<'EOF'
 #!/bin/bash
 echo "$*" >> "$OSA_LOG"
 EOF
-chmod +x "$T/bin/"*
+# Each stub, not bin/bash: that is a link to /bin/bash, which chmod would follow (uutils chmod on Linux refuses it).
+find "$T/bin" -type f -exec chmod +x {} +
 export PATH="$T/bin:$PATH" STUB_BOXES="$T/boxes" OSA_LOG="$T/osascript.log" XDG_STATE_HOME="$T/state"
 : > "$OSA_LOG"
 STATE="$T/state/devbox/watch"
@@ -358,7 +359,7 @@ EOF
 printf '#!/bin/bash\n' > "$T/bin/orca"
 chmod +x "$T/bin/launchctl" "$T/bin/orca"
 export LAUNCHCTL_LOG="$T/launchctl.log"; : > "$LAUNCHCTL_LOG"
-H="$T/home"; mkdir -p "$H" "$T/home-linux/.stub"; echo Linux > "$T/home-linux/.stub/uname"
+H="$T/home"; mkdir -p "$H/.stub" "$T/home-linux/.stub"; echo Darwin > "$H/.stub/uname"; echo Linux > "$T/home-linux/.stub/uname"
 PLIST="$H/Library/LaunchAgents/app.nirmaan.task-watch.plist"; LOG="$T/state/devbox/watch.log"; UID_="$(id -u)"
 inst() { run env HOME="$H" /bin/bash "$L/scripts/devenv/task.sh" watch "$@"; }
 inst --install now
@@ -369,7 +370,8 @@ rc_is 1 "--install off macOS is refused"; line 'macOS only' "the refusal says ma
 inst --install
 rc_is 0 "--install exits 0"
 [ -f "$PLIST" ] || fail "--install writes the plist under ~/Library/LaunchAgents"; pass "--install writes the plist under ~/Library/LaunchAgents"
-plutil -lint -s "$PLIST" || fail "the plist is valid"; pass "the plist is valid"
+if command -v plutil >/dev/null; then plutil -lint -s "$PLIST" || fail "the plist is valid"; pass "the plist is valid"
+else echo "skip  the plist is valid: plutil is macOS only, and this box has none"; fi
 P="$(cat "$PLIST")"
 case "$P" in *"<string>app.nirmaan.task-watch</string>"*) pass "the label is app.nirmaan.task-watch" ;; *) fail "the label is app.nirmaan.task-watch" ;; esac
 SELF="$(cd "$L/scripts/devenv" && pwd -P)/task.sh"
@@ -388,7 +390,7 @@ rc_is 0 "a second --install exits 0"
 same "$(cat "$PLIST")" "$P" "a second --install writes the same plist"
 same "$(cat "$LAUNCHCTL_LOG")" "launchctl bootout gui/$UID_/app.nirmaan.task-watch
 launchctl bootstrap gui/$UID_ $PLIST" "a second --install boots out the first, then bootstraps again"
-mkdir -p "$T/bin-no-orca"; cp "$T/bin/launchctl" "$T/bin-no-orca/"
+mkdir -p "$T/bin-no-orca"; cp "$T/bin/launchctl" "$T/bin/uname" "$T/bin-no-orca/"
 run env HOME="$H" PATH="$T/bin-no-orca:/usr/bin:/bin" /bin/bash "$L/scripts/devenv/task.sh" watch --install
 rc_is 0 "--install with no orca on PATH exits 0"
 case "$(cat "$PLIST")" in *"<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>"*) pass "with no orca on PATH the job's PATH is the usual bins alone" ;; *) fail "with no orca on PATH the job's PATH is the usual bins alone" ;; esac

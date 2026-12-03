@@ -3,8 +3,8 @@
 #
 #   task.sh start <name> [--box <box>] [--brief <file>] [--from <ref>] [--no-agent]
 #       branch box/<name> off the start point -> hand it to the box -> copy the brief to the box (private, outside
-#       the repo), with the text and comments of the issue its title names appended (gh, read on the laptop: a box
-#       cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
+#       the repo), with the text and comments of each ticket its title's 'build ticket(s) #A, #B' list names appended
+#       (gh, read on the laptop: a box cannot read GitHub; DEVBOX_GH_REPO overrides the repo) -> make the env (devenv.sh create <name> --on box/<name>) -> turn the Definition of Done on -> start
 #       Claude in that env, visible in Orca, and wait up to DEVBOX_REPLY_WAIT seconds (180) for its first reply in its
 #       session log; an error Claude Code wrote itself ("Not logged in") stops at once, with what to do.
 #       --no-agent stops before Claude. On a box whose registry entry says box.<box>.launch = box, the box starts
@@ -33,7 +33,9 @@
 #                            Enter into the env's terminal, the way start reached the agent: the laptop's Orca (box.<box>
 #                            .orca), or the box's own (launch = box). An idle agent misses `orca orchestration send`.
 #                            Nothing changes when the box has no brief or no way to its terminals. With no terminal in
-#                            the env it STOPs after adding the note, and says so.
+#                            the env it STOPs after adding the note, and says so. It records when it ran, in TOLD beside
+#                            the brief: a report older than that is a draft for wait, watch, pick and prune, whatever
+#                            its Status says, until the agent writes it again.
 #   task.sh done <name>      bring the agent's commits back to the laptop and print its report, kept at
 #                            ${XDG_STATE_HOME:-~/.local/state}/devbox/reports/<name>.md (review, merge and
 #                            push stay with you), and, for a box launch, who started it as which account
@@ -191,6 +193,11 @@ for n in "$@"; do
     END {w = "(^|[^a-z0-9])(provisional|in[ -]*progress)([^a-z0-9]|$)"
       if (tolower(s) ~ w && tolower(p) !~ w) p = p " (draft: Status says provisional or in progress further down)"
       print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
+  # A report older than the last task.sh tell (its TOLD file) predates the note: a draft until the agent writes it
+  # again, whatever its Status says (#1837: on #1806 wait ended on the old BLOCKED report while the agent reworked).
+  # The note leads the row, so report_word reads DRAFT as its first word.
+  d=~/claude-artifacts/dod/box-"$n"
+  [ ! "$d/TOLD" -nt "$d/REPORT.md" ] || [ ! -f "$d/REPORT.md" ] || line="(draft: written before the last task.sh tell) $line"
   printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$alive" "$dod" "${idle:--}" "$line"
 done
 # One more row, "@hooks\t<core.hooksPath>", from the box checkout's shared git config. Anything but the relative
@@ -696,14 +703,46 @@ case "$CMD" in
       || die "the brief's first line names no issue: write '# Task: … #<issue> …' (file the issue first), or '# Task: experiment: …'"
     [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/brief_skills.py" "$BRIEF" "${DEVBOX_CLAUDE_HOME:-$HOME/.claude}" >&2 \
       || die "the brief names a skill only a person can start (above): the box agent's Skill tool refuses it. Name the steps it should take instead"
+    # Only a threat from an attacker runs the bypass hunt (#1834: #1806's hunt chased an accident's guard pass after
+    # pass), so a blocker brief says which threat it guards against. dod.py reads the same lines when the task ends.
+    [ -z "$BRIEF" ] || python3 -I "$SELF_DIR/dod.py" brief "$BRIEF" || die "the brief's Blocker section (above): fix it first"
     # A box has no GitHub login, so its agent cannot read the ticket the brief points at (#1811 was built from the
     # brief alone, and review found what only the ticket said). Read it here, before anything changes.
-    TICKET_NO="" TICKET_MD=""
+    # The tickets are the list after "build ticket(s)" in the title ("build tickets #A, #B & #C"), each read in its
+    # order (#1835). Other issues the title names (a spec before or after the list) are not read, and start says so.
+    # A title with no such phrase reads its one issue ("fix #1655"); one naming more is refused, since start cannot
+    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"). The list is an allowed form: #N
+    # joined by ',', '&' or 'and'. A digit after it, before the next word or a ':', is refused as a range, however
+    # it is joined ("#A to #B", "#A-B", "#A..B", "#A -- B"), so no spelling reads as one ticket. A ticket after the
+    # list's own 'and' with no '#' ("#A and B", "#A, #B, and C") is refused the same way, not dropped. A ':' ends the list.
+    TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n' TICKETS=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
-      TICKET_NO="$(head -n 1 "$BRIEF" | grep -Eo '#[0-9]{3,}' | head -n 1 | tr -d '#')"
-      TICKET_MD="$(ticket_md "$TICKET_NO")" \
-        || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
+      TITLE="$(head -n 1 "$BRIEF")" LIST='#[0-9]{3,}(( *[,&])? *(and +)?#[0-9]{3,})*'
+      ALL="$(printf '%s\n' "$TITLE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
+      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST" | head -n 1 || true)"
+      if [ -n "$PHRASE" ]; then
+        REST="${TITLE#*"$PHRASE"}" RANGE=""
+        printf '%s\n' "$REST" | grep -Eiq '^[^[:alpha:]:]*((to|through|thru|until|and)[^[:alpha:]:]*)?[0-9]' && RANGE=1
+        [ -z "$RANGE" ] \
+          || die "the brief's title names a range of tickets ('$PHRASE'): name each one, '# Task: build tickets #A, #B, #C' (if it is no range, end the list with ':', as in 'build ticket #A: …')"
+        TICKETS="$(printf '%s\n' "$PHRASE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
+        OTHERS="$(printf '%s\n' "$ALL" | awk -v t=" $TICKETS" '{for (i = 1; i <= NF; i++) if (index(t, " " $i " ") == 0) printf "%s ", $i}')"
+        [ -z "$OTHERS" ] \
+          || echo "note  not read with gh, as the title names them outside its 'build ticket(s)' list: ${OTHERS% }"
+      else
+        case "$ALL" in
+          *' '?*) die "the brief's title names several issues (${ALL% }) but no 'build ticket(s) #…' list, so start cannot tell which tickets to copy to the box: write '# Task: build tickets #A, #B …' (other issues, such as a spec, may follow)" ;;
+        esac
+        TICKETS="$ALL"
+      fi
+      for TICKET_NO in $(printf '%s' "$TICKETS" | tr -d '#'); do
+        MD="$(ticket_md "$TICKET_NO")" \
+          || die "could not read issue #$TICKET_NO with gh (above). The box cannot read GitHub, so start copies the ticket into its brief: fix gh here, then start again"
+        [ -z "$TICKET_MD" ] || TICKET_MD="$TICKET_MD$SEP"   # bash 3.2 reads $'' inside "${:+}" literally
+        TICKET_MD="$TICKET_MD$MD"; TICKET_NOS="$TICKET_NOS${TICKET_NOS:+, }#$TICKET_NO"
+      done
     fi
+    case "$TICKET_NOS" in *,*) TICKETS_ARE="issues $TICKET_NOS" ;; *) TICKETS_ARE="issue $TICKET_NOS" ;; esac
     AGENT_HOME=""   # a box launch sets it: the Claude config dir its agent uses on the box
     [ "$AGENT" = 0 ] || agent_ready "$NAME"
     if START="$(git rev-parse -q --verify "refs/heads/$BRANCH")"; then
@@ -755,7 +794,7 @@ case "$CMD" in
     if [ -n "$BRIEF" ]; then
       { cat "$BRIEF"; [ -z "$TICKET_MD" ] || printf '\n\n---\n\n%s\n' "$TICKET_MD"; } \
         | box_ssh "umask 077; cat > ~/$DIR/BRIEF.md && chmod 600 ~/$DIR/BRIEF.md"
-      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md${TICKET_MD:+, with the text and comments of issue #$TICKET_NO at its end}"
+      ok "copied to $BOX_NAME:~/$DIR/BRIEF.md${TICKET_MD:+, with the text and comments of $TICKETS_ARE at its end}"
     else
       box_ssh "test -s ~/$DIR/BRIEF.md" && ok "the box already has ~/$DIR/BRIEF.md" \
         || echo "note  no brief: the agent will stop and ask for one (pass --brief <file>)"
@@ -855,7 +894,8 @@ case "$CMD" in
     RC=0
     { printf '\n## Note from the laptop, %s\n\n%s' "$(date '+%Y-%m-%d %H:%M')" "$BODY"
       case "$BODY" in *$'\n') ;; *) echo ;; esac; } \
-      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\"" || RC=$?
+      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\" && date '+%Y-%m-%d %H:%M:%S' > ~/$DIR/TOLD" \
+      || RC=$?
     case "$RC" in
       0) ok "the note is at the end of $BOX_NAME:~/$DIR/BRIEF.md" ;;
       3) exit 3 ;;

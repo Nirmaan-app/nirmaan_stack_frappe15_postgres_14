@@ -341,6 +341,25 @@ has "the note is in the brief, but no terminal in env t3 took the nudge" "it say
 same "$(grep -c '^## Note from the laptop, ' "$CH/claude-artifacts/dod/box-t3/BRIEF.md")" 1 "that brief holds the note"
 log_lacks "terminal send" "nothing is typed anywhere"
 
+# ---- wait after tell (#1837): the report from before the note is a draft until the agent writes it again. On #1806
+# wait ended minutes after a tell, on the old BLOCKED report, while the agent was reworking.
+task k1; alive k1; brief k1; report k1 "BLOCKED: the owner must pick the rate source."
+touch -t 202601010000 "$CH/claude-artifacts/dod/box-k1/REPORT.md"
+tell k1 "$T/note.md"
+rc_is 0 "tell on a task with a final report exits 0"
+wait_for k1 --timeout 2
+rc_is 2 "after a tell, the unchanged final report does not end wait"
+same "$OUT" "" "and wait prints no Status"
+report k1 "DONE: reworked as the note said."
+touch -t 299901010000 "$CH/claude-artifacts/dod/box-k1/REPORT.md"
+wait_for k1 --timeout 5
+rc_is 0 "once the report is written again with a final Status, wait ends with exit 0"
+same "$OUT" "DONE: reworked as the note said." "wait prints the new Status"
+task k2; alive k2; brief k2; report k2 "BLOCKED: the owner must pick the rate source."
+touch -t 202601010000 "$CH/claude-artifacts/dod/box-k2/REPORT.md"
+wait_for k2 --timeout 5
+rc_is 0 "a task never told ends wait on its old final report, as before"
+
 # ---- the header usage, which task.sh prints when run without a command, names both
 run /bin/bash "$L/scripts/devenv/task.sh"
 has "#   task.sh wait <name> [--timeout <seconds>]" "the usage names wait"

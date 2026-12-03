@@ -1,18 +1,24 @@
-# Task: <<FILL: one line naming its issue: build ticket #N; or `experiment: <what>` for a run that never merges>>
+# Task: <<FILL: one line naming its issue: build ticket #N, or build tickets #A, #B; or `experiment: <what>` for a run that never merges>>
 <!-- The brief for `task.sh start <name> --brief <file>`. Copy this file outside the repo (the brief may name what
 must not be published), replace every <<FILL: …>> (task.sh start refuses a brief that still holds one), and delete
 each section marked "omit when". Each rule in "Rules" was broken once by a box agent; keep them all. -->
 
 ## Goal
 <<FILL: what the task makes true, in one or two sentences.>> Read the ticket first: `task.sh start` appends its
-text and comments at the end of this brief, under `# Ticket #<<FILL: N>>`, because the box cannot read GitHub.
+text and comments at the end of this brief, under `# Ticket #<<FILL: N>>` (each ticket the title names, in its
+order), because the box cannot read GitHub. Read it there; do not run `gh`.
 <<FILL: its parent spec, and where the owner's decisions behind it are written (the ticket, a comment, a date).>>
 
 ## Blocker
 Blocker: <<FILL: yes or no. Yes when the task builds a check that refuses something: a lint ratchet, a CI gate, a
 privacy wrapper, a hook.>>
-<!-- omit the rest of this section when Blocker: no. dod.py check reads the line above: a DONE report for a brief that
-says yes needs a finished bypass hunt. -->
+Threat: <<FILL: accident or attacker; omit this line when Blocker: no. `accident`: the check stops a mistake (stale
+tools, a wrong path, a forgotten step). `attacker`: the check must hold against someone trying to get past it (a
+privacy wrapper, a permission rule). task.sh start refuses a brief with Blocker: yes and no Threat: line, or another
+value.>>
+<!-- omit the rest of this section when Blocker: no. dod.py check reads the lines above: a DONE report for a brief that
+says Blocker: yes with Threat: attacker needs a finished bypass hunt. With Threat: accident keep step 1 and omit steps
+2 to 4: no hunt runs (#1806's hunt chased an accident's guard pass after pass, far past its ticket). -->
 1. Design the rule as an allowed list: name what is known to be safe, and the rule refuses everything else. In #1702,
    #1705 and #1698 the briefs listed the bad cases, the builder refused exactly those, and each laptop review found
    one more hole, over three rounds each. What held was an allowed list: a per-key table, "refuse any new symlink", a
@@ -24,6 +30,8 @@ says yes needs a finished bypass hunt. -->
 3. Run each bypass it reports yourself; one counts once you have seen it get past. Fix each real one by tightening
    what the allowed list permits, so its whole family is refused, with a test you saw red first. Commit, then start a
    new fresh hunter on the new diff. The hunt is finished when a pass finds nothing.
+   It stops after 3 passes. If pass 3 still finds a bypass, stop: set the report's Status to BLOCKED and name the
+   bypass family for the owner.
 4. Write the result on the report's `Bypass hunt:` line: `finished, ` then each pass and what it found.
    `dod.py check` refuses a DONE report whose line does not start so.
 

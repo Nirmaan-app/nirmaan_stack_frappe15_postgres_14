@@ -19,6 +19,7 @@ rc_is() { [ "$RC" = "$1" ] || fail "$2 (exit $RC, want $1)"; pass "$2"; }
 has() { case "$OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (output lacks: $1)" ;; esac; }
 lacks() { case "$OUT" in *"$1"*) fail "$2 (output has: $1)" ;; *) pass "$2" ;; esac; }
 log_has() { grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log lacks: $1)"; pass "$2"; }
+log_lacks() { ! grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log has: $1)"; pass "$2"; }
 
 # ---- stubs. ssh and scp run the remote side locally, with $STUB_BOXES/<ssh target> as the box user's home.
 mkdir -p "$T/bin" "$T/boxes"
@@ -56,7 +57,7 @@ EOF
 cat > "$T/bin/gh" <<'EOF'
 #!/bin/bash
 echo "gh $*" >> "$STUB_LOG"
-printf '# Ticket #1234: the stub ticket\n\nSTUB TICKET BODY\n'
+printf '# Ticket #%s: the stub ticket\n\nSTUB TICKET BODY\nSTUB TICKET %s\n' "$3" "$3"
 EOF
 chmod +x "$T/bin/ssh" "$T/bin/scp" "$T/bin/orca" "$T/bin/gh"
 export PATH="$T/bin:$PATH" STUB_BOXES="$T/boxes" STUB_LOG="$T/stub.log" STUB_REPLY=real STUB_SCREEN="> claude"
@@ -71,7 +72,7 @@ git config -f "$R" box.contabo.checkout work/x/variants/master
 git config -f "$R" box.contabo.orca env:test-orca
 
 L="$T/laptop"; mkdir -p "$L/scripts/devenv"
-cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$L/scripts/devenv/"
+cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$HERE/dod.py" "$L/scripts/devenv/"
 cat > "$L/scripts/devenv/devenv.sh" <<'EOF'
 #!/bin/bash
 # Stands in for devenv.sh on a test box: an env is a worktree of the box's checkout.
@@ -136,6 +137,55 @@ b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t4/BRIEF.md"
 [ "$(head -n 2 "$b" | tail -n 1)" = "Build it." ] || fail "the box's brief starts with the brief ($(cat "$b"))"
 pass "the box's brief starts with the brief"
 grep -q '^STUB TICKET BODY$' "$b" || fail "the box's brief ends with the ticket ($(cat "$b"))"; pass "the box's brief ends with the ticket"
-[ "$(stat -f %Lp "$b" 2>/dev/null || stat -c %a "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
+[ "$(stat -c %a "$b" 2>/dev/null || stat -f %Lp "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
+
+# ---- a brief that names several tickets gets each one appended, in the title's order (#1835)
+printf '# Task: build tickets #1234, #1235 and #1236, in that order\nBuild them.\n' > "$T/tickets_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/tickets_brief.md" start t5
+rc_is 0 "start with a several-ticket brief exits 0"
+for n in 1234 1235 1236; do log_has "gh issue view $n --repo" "issue #$n is read"; done
+has "with the text and comments of issues #1234, #1235, #1236 at its end" "start names every ticket that went with the brief"
+b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t5/BRIEF.md"
+[ "$(grep '^STUB TICKET [0-9]' "$b" | tr '\n' ' ')" = "STUB TICKET 1234 STUB TICKET 1235 STUB TICKET 1236 " ] \
+  || fail "the box's brief ends with each ticket, in order ($(cat "$b"))"
+pass "the box's brief ends with each ticket, in order"
+[ "$(grep -c '^---$' "$b")" = 3 ] && ! grep -qF "\\n" "$b" \
+  || fail "a '---' line sets off the brief and each ticket, with no escape left in the text ($(cat "$b"))"
+pass "a '---' line sets off the brief and each ticket"
+
+# ---- only the title's list of tickets is read: a parent spec named after it is not a ticket of the task
+printf '# Task: build ticket #1237 (spec #1773, retro of #1240)\nBuild it.\n' > "$T/spec_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/spec_brief.md" start t6
+rc_is 0 "start with a brief naming its spec exits 0"
+log_has "gh issue view 1237 --repo" "the ticket is read"
+log_lacks "gh issue view 1773" "the spec it names is not read"
+log_lacks "gh issue view 1240" "nor a later issue the title names"
+has "outside its 'build ticket(s)' list: #1773 #1240" "start says which issues of the title it did not read"
+
+# ---- the tickets are the 'build tickets' list, wherever it sits in the title: a spec named before it is not read
+printf '# Task: spec #1773 retro: build tickets #1834, #1835\nBuild them.\n' > "$T/retro_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/retro_brief.md" start t7
+rc_is 0 "start with a spec named before the ticket list exits 0"
+for n in 1834 1835; do log_has "gh issue view $n --repo" "ticket #$n after the spec is read"; done
+log_lacks "gh issue view 1773" "the spec named before the list is not read"
+has "with the text and comments of issues #1834, #1835 at its end" "start names the tickets, not the spec"
+has "outside its 'build ticket(s)' list: #1773" "start says the spec was not read"
+
+# ---- '&' joins tickets as ',' and 'and' do
+printf '# Task: build tickets #1834 & #1836\nBuild them.\n' > "$T/amp_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/amp_brief.md" start t8
+rc_is 0 "start with tickets joined by '&' exits 0"
+for n in 1834 1836; do log_has "gh issue view $n --repo" "ticket #$n of an '&' list is read"; done
+
+# ---- a title with no 'build ticket' phrase and one issue reads that issue, as before
+printf '# Task: fix the vendor filter #1655\nFix it.\n' > "$T/fix_brief.md"
+: > "$STUB_LOG"
+BRIEF_FILE="$T/fix_brief.md" start t9
+rc_is 0 "start with one issue and no 'build ticket' phrase exits 0"
+log_has "gh issue view 1655 --repo" "its one issue is read"
 
 echo; echo "all $N checks passed"
