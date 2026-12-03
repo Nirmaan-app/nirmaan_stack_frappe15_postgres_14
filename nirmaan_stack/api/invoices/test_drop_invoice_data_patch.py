@@ -9,7 +9,8 @@
 match (#1811, 2026-12-03). Every older patch that reads the column runs before this one in `patches.txt`.
 
 Each test puts the column back as an older site has it, runs the patch, and checks it is gone and a second run
-is safe. A site that never had the column is the second run's case.
+is safe. A site that never had the column is the second run's case. The patch also disables the four custom Desk
+Query Reports that read the column (owner, #1811 L1 addition), and skips one a site lacks.
 
 `put_back_columns` is also the #1811 rename patch's test helper (`api/service_requests/
 test_legacy_print_invoice_fields_patch`).
@@ -17,7 +18,11 @@ test_legacy_print_invoice_fields_patch`).
 Run:  DEVENV test --module nirmaan_stack.api.invoices.test_drop_invoice_data_patch
 
 ⚠️ RUNS AGAINST THE SITE DATABASE: it adds and drops `invoice_data` on the two tables (the patch drops it anyway).
+The report tests add any of the four reports the site lacks and remove them after; a report the site has gets its
+`disabled` flag back.
 """
+
+from unittest.mock import patch as mock_patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -78,3 +83,58 @@ class TestDropInvoiceDataPatch(FrappeTestCase):
         patch.execute()
         patch.execute()
         self.assertEqual([t for t in patch.TABLES if has_column(t, "invoice_data")], [])
+
+
+class TestDropInvoiceDataPatchReports(FrappeTestCase):
+    """The patch's DDL commits, so each report's state is put back by hand after the test."""
+
+    def setUp(self):
+        super().setUp()
+        put_back_columns(self, [(table, "invoice_data", "json") for table in patch.TABLES])
+        for report in patch.REPORTS:
+            if frappe.db.exists("Report", report):
+                self.addCleanup(_restore_disabled, report, frappe.db.get_value("Report", report, "disabled"))
+                frappe.db.set_value("Report", report, "disabled", 0, update_modified=False)
+            else:
+                self.addCleanup(_remove_report, report)
+                frappe.get_doc({
+                    "doctype": "Report", "report_name": report, "ref_doctype": "Procurement Orders",
+                    "report_type": "Query Report", "is_standard": "No", "module": "Nirmaan Stack",
+                    "query": 'SELECT po.name, po.invoice_data FROM "tabProcurement Orders" po',
+                }).insert(ignore_permissions=True)
+        frappe.db.commit()
+
+    def disabled(self):
+        return {r: frappe.db.get_value("Report", r, "disabled") for r in patch.REPORTS}
+
+    def test_the_four_reports_that_read_the_column_are_disabled(self):
+        self.assertEqual(self.disabled(), {r: 0 for r in patch.REPORTS})
+        patch.execute()
+        self.assertEqual(self.disabled(), {r: 1 for r in patch.REPORTS})
+
+    def test_a_second_run_leaves_them_disabled(self):
+        patch.execute()
+        patch.execute()
+        self.assertEqual(self.disabled(), {r: 1 for r in patch.REPORTS})
+
+    def test_a_site_without_one_of_the_reports_still_runs(self):
+        missing = "No such report #1811"
+        self.assertFalse(frappe.db.exists("Report", missing))
+        with mock_patch.object(patch, "REPORTS", (missing, *patch.REPORTS)):
+            patch.execute()
+        self.assertFalse(frappe.db.exists("Report", missing))
+        self.assertEqual(self.disabled(), {r: 1 for r in patch.REPORTS})
+        self.assertEqual([t for t in patch.TABLES if has_column(t, "invoice_data")], [])
+
+
+def _restore_disabled(report, disabled):
+    frappe.db.rollback()
+    frappe.db.set_value("Report", report, "disabled", disabled, update_modified=False)
+    frappe.db.commit()
+
+
+def _remove_report(report):
+    frappe.db.rollback()
+    if frappe.db.exists("Report", report):
+        frappe.delete_doc("Report", report, force=True, ignore_permissions=True)
+    frappe.db.commit()

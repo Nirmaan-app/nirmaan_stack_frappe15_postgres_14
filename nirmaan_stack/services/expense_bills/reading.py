@@ -103,8 +103,7 @@ def _enqueue(job: str, job_id: str, doctype: str, name: str, kwargs: dict) -> No
         # Runs inside the caller's commit, after its data landed: nothing here may raise into it.
         try:
             frappe.log_error(title=f"{doctype} {name}: its reading could not be queued", message=frappe.get_traceback())
-            # Raw: neither `Expense Bill` nor `Outflow Import Row` has doc_events; a bill no job will read must not
-            # stay Checking.
+            # Raw: `Expense Bill` has no doc_events; a bill no job will read must not stay Checking.
             frappe.db.set_value(
                 doctype, name, {"bill_check": NOT_READ, "bill_check_reason": NOT_QUEUED}, update_modified=False
             )
@@ -199,8 +198,7 @@ def claim(doctype: str, name: str, columns: str, still_open=None) -> frappe._dic
     if row is None or row.bill_check != CHECKING or row.read_claimed_at or (still_open and not still_open(row)):
         frappe.db.rollback()
         return None
-    # Raw: neither `Expense Bill` nor `Outflow Import Row` has doc_events, and the claim is a marker nothing is
-    # derived from.
+    # Raw: `Expense Bill` has no doc_events, and the claim is a marker nothing is derived from.
     frappe.db.set_value(doctype, name, "read_claimed_at", now_datetime(), update_modified=False)
     frappe.db.commit()
     return row

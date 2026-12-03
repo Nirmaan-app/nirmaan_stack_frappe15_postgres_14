@@ -13,15 +13,25 @@ The owner accepted that loss (#1811, 2026-12-03). Every older patch that reads t
 `patches.txt`, so a site that has not yet run them runs them first. No backup: the owner's sign-off is for losing
 them.
 
-DDL, no `doc_events`: nothing is derived from the column. Idempotent: `DROP COLUMN IF EXISTS`.
+It also disables the custom Desk Query Reports that read the column (owner, #1811 L1 addition, 2026-12-03): they
+showed only pre-migration invoices and would fail on the missing column. Invoice lists come from Vendor Invoices.
+A site without one of them skips it.
+
+DDL, no `doc_events`: nothing is derived from the column. The reports' `disabled` flag is set raw: no doc_events
+on Report, and nothing is derived from it. Idempotent: `DROP COLUMN IF EXISTS`, and disabling twice is a no-op.
 """
 
 import frappe
 
 TABLES = ("tabProcurement Orders", "tabService Requests")
 
+REPORTS = ("All SR Invoices", "VENDOR/PO/INVOICES", "Updated all invoices", "Paid Payments")
+
 
 def execute():
+    for report in REPORTS:
+        if frappe.db.exists("Report", report):
+            frappe.db.set_value("Report", report, "disabled", 1, update_modified=False)
     for table in TABLES:
         frappe.db.sql_ddl(f'ALTER TABLE "{table}" DROP COLUMN IF EXISTS invoice_data')
         frappe.cache.hdel("table_columns", table)

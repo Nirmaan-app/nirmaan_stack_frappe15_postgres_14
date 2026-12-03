@@ -153,7 +153,7 @@ class TestOnlyTheMoveNotifies(_NotificationCase):
         self._save(self.creator, wo, status="Vendor Selected")
         before = self._bell(wo)
         self._save(self.creator, wo, notes={"list": [{"id": "1", "note": "Terms changed"}]})
-        self._save(self.creator, wo, invoice_no="INV-1")
+        self._save(self.creator, wo, legacy_print_invoice_no="INV-1")
         self._as(self.admin, self._server_gst_switch, wo)
         self.assertEqual(self._bell(wo), before)
 
@@ -163,7 +163,7 @@ class TestOnlyTheMoveNotifies(_NotificationCase):
         self.assertOneEach("sr:amended")
         before = self._bell()
         self._save(self.creator, self.wo, notes={"list": [{"id": "1", "note": "Terms changed"}]})
-        self._save(self.creator, self.wo, invoice_no="INV-2")
+        self._save(self.creator, self.wo, legacy_print_invoice_no="INV-2")
         self._amend(rate=125_000)
         self.assertEqual(self._bell(), before)
 
