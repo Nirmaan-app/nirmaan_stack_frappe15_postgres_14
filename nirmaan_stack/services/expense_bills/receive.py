@@ -26,6 +26,7 @@ from nirmaan_stack.services.card_invoices import is_card_spend, is_cashbook_spen
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING, ReadFailed, check_bill, money
 from nirmaan_stack.services.expense_bills.bill_details import BillDetails, put_details
+from nirmaan_stack.services.expense_bills.expense_vendor import drop_bill_vendor
 from nirmaan_stack.services.expense_bills.reading import (
     Reading,
     queue_reading,
@@ -114,6 +115,8 @@ def receive_bill(
         statement_line_of(doc.doctype, doc.name, doc.amount) if is_wallet_or_card_spend(doc) else (None, money(doc.amount))
     )
     retire_bills(doc.doctype, doc.name)
+    # The bill this one replaces no longer counts: a Project Expense vendor it set goes with it (#1823).
+    drop_bill_vendor(doc)
     merged = Reading(ReadFailed("A merged file is not read.")) if bill_count > 1 else None
     verdict = check_bill(merged.read, line_amount, bill_count) if merged is not None else None
     bill = frappe.get_doc(
