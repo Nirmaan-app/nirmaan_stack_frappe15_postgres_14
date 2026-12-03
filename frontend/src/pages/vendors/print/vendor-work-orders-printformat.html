@@ -82,7 +82,7 @@
 {%- set gst_name = frappe.db.get_value("Project GST", {"gstin": default_gstin}, "name") -%}
 {%- if gst_name -%}
     {%- set g = frappe.db.get_value("Project GST", gst_name, ["address", "city", "pincode", "state"], as_dict=True) -%}
-    {%- set company_addr = [g.address, [g.city, g.pincode] | select | join("-"), g.state] | select | join(", ") -%}
+    {%- set company_addr = [g.address, [g.city, g.pincode] | select | join(" - "), g.state] | select | join(", ") -%}
 {%- endif -%}
 
 <style>
