@@ -160,6 +160,14 @@ class _CachingReader:
             self._cache_file.write_bytes(pickle.dumps(self._cache))
 
 
+def _features(cr) -> dict:
+    return {
+        "sl_no": cr.sl_no_value or "", "description": (cr.description or "")[:90].replace("\n", " "),
+        "unit": cr.unit or "", "qty": cr.qty, "rate": any(v for v in (cr.rate_supply, cr.rate_install, cr.rate_combined)),
+        "amount": bool(cr.amount_total), "promoted": cr.promoted_from_line_item, "warnings": ";".join(cr.warnings)[:120],
+    }
+
+
 def _replay_boq(args: tuple[str, dict, str]) -> dict:
     from nirmaan_stack.services.boq_parser import orchestrator
     from nirmaan_stack.services.boq_parser.config import MappingConfig, MasterBoqMetadata, SheetConfig
@@ -207,14 +215,16 @@ def _replay_boq(args: tuple[str, dict, str]) -> dict:
         excel = [r.classified_row.raw_row.row_number for r in rr]
         out["sheets"][sheet.sheet_name] = {
             excel[i]: (r.classified_row.classification.value,
-                       None if r.parent_index is None or r.parent_index < 0 else excel[r.parent_index])
+                       None if r.parent_index is None or r.parent_index < 0 else excel[r.parent_index],
+                       _features(r.classified_row))
             for i, r in enumerate(rr)
         }
     out["seconds"] = round(time.monotonic() - t0, 1)
     return out
 
 
-def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None, freeze: bool) -> None:
+def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None, freeze: bool,
+          all_rows: bool = False) -> None:
     """Truth is only trusted where the reviewer saw what today's parser gives, or chose an answer themselves.
     A row the parser now answers differently, whose old answer the reviewer left alone, is unscored. The
     unscored rows and the sheets whose replay reads other rows are frozen at the baseline (--freeze), so a
@@ -300,11 +310,13 @@ def score(data: Path, out_path: Path | None, workers: int, rows_out: Path | None
                 c["parent wrong"] += not parent_ok
                 if not label_ok:
                     confusion[sp][f"{g[0]} -> {t['final_label']}"] += 1
-                if (not label_ok or not parent_ok) and rows_out:
+                if rows_out and (all_rows or not label_ok or not parent_ok):
                     diff_rows.append({"split": sp, "boq": res["boq"], "sheet": sheet_name,
                                       "excel_row": t["excel_row"], "parser_label": g[0],
                                       "final_label": t["final_label"], "parser_parent": g[1],
-                                      "final_parent": t["final_parent"]})
+                                      "final_parent": t["final_parent"],
+                                      "parser_parent_label": (got.get(g[1]) or ("",))[0] if g[1] else "",
+                                      "label_ok": label_ok, "parent_ok": parent_ok, **g[2]})
     summary = {
         "boqs": len(boqs), "parse_errors": len(errors), "errors": errors[:20],
         "sheets_skipped_row_set_differs": dict(row_set_differs), "rows_in_them": dict(row_set_rows),
@@ -347,6 +359,7 @@ def main() -> None:
     ap.add_argument("--data", required=True, type=Path)
     ap.add_argument("--out", type=Path)
     ap.add_argument("--rows-out", type=Path, help="score: write every row the replay gets wrong")
+    ap.add_argument("--all-rows", action="store_true", help="score: --rows-out writes every scored row")
     ap.add_argument("--freeze", action="store_true", help="score: record the unscored rows (baseline only)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     a = ap.parse_args()
@@ -354,7 +367,7 @@ def main() -> None:
         sys.path.insert(0, str(HERE.parent))
         fetch(a.data)
     else:
-        score(a.data, a.out, a.workers, a.rows_out, a.freeze)
+        score(a.data, a.out, a.workers, a.rows_out, a.freeze, a.all_rows)
 
 
 if __name__ == "__main__":
