@@ -12,7 +12,7 @@ import { UserProfileSkeleton } from "@/components/ui/skeleton";
 import { AlertDestructive } from "@/components/layout/alert-banner/error-alert";
 import { toast } from "@/components/ui/use-toast";
 import { useUserData } from "@/hooks/useUserData";
-import { PROJECT_REQUIRED_PROFILES, ADMIN_PROFILE, DEVELOPER_PROFILE, isAdminProfile, isDeveloperProfile } from "@/constants/roles";
+import { PROJECT_REQUIRED_PROFILES, ADMIN_PROFILE, DEVELOPER_PROFILE, isUserAdminProfile } from "@/constants/roles";
 import { useUrlParam } from "@/hooks/useUrlParam";
 import { useMyAssets, useRefreshUserAssignments, useUserAssignments } from "@/hooks/useUserAssignments";
 import { withOwnAssets } from "@/utils/ownAssets";
@@ -49,7 +49,7 @@ export default function Profile() {
   if (!id) return <div>No User ID Provided</div>;
 
   const userData = useUserData();
-  const isAdmin = isAdminProfile(userData.role) || isDeveloperProfile(userData.role) || userData.role === "Nirmaan PMO Executive Profile" || userData.role === "Nirmaan HR Executive Profile";
+  const isAdmin = isUserAdminProfile(userData.role);
   const isOwnProfile = userData.user_id === id;
   const tabParam = useUrlParam("tab");
 

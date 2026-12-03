@@ -51,7 +51,7 @@ import {
 import { cn } from "@/lib/utils";
 import SITEURL from "@/constants/siteURL";
 import { NonProjectExpenses } from "@/types/NirmaanStack/NonProjectExpenses";
-import { isProcurementProfile, isAdminProfile, isDeveloperProfile } from "@/constants/roles";
+import { isProcurementProfile, isAdminProfile, isDeveloperProfile, isHrProfile } from "@/constants/roles";
 import { PorterBadge } from "@/components/common/PorterExpense";
 import { invoiceAttachmentUrl } from "@/utils/porterExpense";
 import { canMarkExpensePaid } from "@/utils/expenses/expenseDecision";
@@ -111,7 +111,7 @@ export const getNonProjectExpenseColumns = ({
     role === "Nirmaan Accountant Profile" ||
     role === "Nirmaan Accountant Lead Profile";
   const isProcurement = isProcurementProfile(role);
-  const isHR = role === "Nirmaan HR Executive Profile";
+  const isHR = isHrProfile(role);
 
   // Action-level permissions
   // Record Invoice and Edit are edits: the server's answer (`expense_actions.get_expense_edit_access`,

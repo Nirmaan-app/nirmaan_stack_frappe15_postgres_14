@@ -44,7 +44,7 @@ import {
 } from "@/utils/FormatPrice";
 import { cn } from "@/lib/utils";
 import { ProjectExpenses } from "@/types/NirmaanStack/ProjectExpenses";
-import { isProcurementProfile, isAdminProfile, isDeveloperProfile } from "@/constants/roles";
+import { isProcurementProfile, isAdminProfile, isDeveloperProfile, isHrProfile } from "@/constants/roles";
 import { PorterBadge } from "@/components/common/PorterExpense";
 import { invoiceAttachmentUrl } from "@/utils/porterExpense";
 import { canMarkExpensePaid } from "@/utils/expenses/expenseDecision";
@@ -96,7 +96,7 @@ export const getProjectExpenseColumns = ({
     role === "Nirmaan Accountant Profile" ||
     role === "Nirmaan Accountant Lead Profile";
   const isProcurement = isProcurementProfile(role);
-  const isHR = role === "Nirmaan HR Executive Profile";
+  const isHR = isHrProfile(role);
 
   // Action-level permissions
   // Edit: the server's answer (`expense_actions.get_expense_edit_access`, story 50): Accounts until

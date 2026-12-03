@@ -148,6 +148,15 @@ export const ROLE_COLORS: Record<string, RoleColorScheme> = {
     gradient: "bg-gradient-to-br from-lime-500 to-green-600",
     ring: "ring-lime-500/30",
   },
+  // Rose is the only hue no other role uses; the deeper 100/800 shade keeps it apart from Admin's light red.
+  "Nirmaan HR Lead Profile": {
+    bg: "bg-rose-100",
+    text: "text-rose-800",
+    border: "border-rose-300",
+    dot: "bg-rose-600",
+    gradient: "bg-gradient-to-br from-rose-500 to-rose-700",
+    ring: "ring-rose-500/30",
+  },
 };
 
 // Default fallback colors for unknown roles
@@ -202,4 +211,5 @@ export const ROLE_OPTIONS: { label: string; value: string }[] = [
   { label: "Design Executive", value: "Nirmaan Design Executive Profile" },
   { label: "Design Lead", value: "Nirmaan Design Lead Profile" },
   { label: "HR Executive", value: "Nirmaan HR Executive Profile" },
+  { label: "HR Lead", value: "Nirmaan HR Lead Profile" },
 ];
