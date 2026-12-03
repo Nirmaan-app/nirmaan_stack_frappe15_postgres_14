@@ -147,5 +147,8 @@ ambiguous() {
 ambiguous t10 'build spec #1812 (tickets #1813 to #1825) on one integration branch' \
   "a title naming several issues with no 'build tickets' list" "names several issues (#1812 #1813 #1825)"
 ambiguous t11 'build tickets #1813 to #1825' "a 'build tickets' range" "names a range of tickets"
+# The short form, with no '#' on the range's end, is a range too (it read #1813 alone and exited 0).
+ambiguous t11b 'build tickets #1813-1825' "a 'build tickets #A-B' range" "names a range of tickets"
+ambiguous t11c 'build tickets #1813 to 1825' "a 'build tickets #A to B' range" "names a range of tickets"
 
 echo "PASS  $N checks"

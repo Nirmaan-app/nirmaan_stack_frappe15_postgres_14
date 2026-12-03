@@ -711,14 +711,15 @@ case "$CMD" in
     # The tickets are the list after "build ticket(s)" in the title ("build tickets #A, #B & #C"), each read in its
     # order (#1835). Other issues the title names (a spec before or after the list) are not read, and start says so.
     # A title with no such phrase reads its one issue ("fix #1655"); one naming more is refused, since start cannot
-    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"), and so is a range ("#A to #B").
+    # tell its tickets from its spec ("build spec #1812 (tickets #1813 to #1825)"), and so is a range ("#A to #B",
+    # "#A-B": the range's end needs no '#').
     TICKET_NOS="" TICKET_MD="" SEP=$'\n\n---\n\n' TICKETS=""
     if [ -n "$BRIEF" ] && ! head -n 1 "$BRIEF" | grep -q '^# Task: experiment: '; then
       TITLE="$(head -n 1 "$BRIEF")" LIST='#[0-9]{3,}(( *[,&])? *(and +)?#[0-9]{3,})*'
       ALL="$(printf '%s\n' "$TITLE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
-      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST( *(to|through|-|–) *#[0-9]{3,})?" | head -n 1 || true)"
+      PHRASE="$(printf '%s\n' "$TITLE" | grep -Eio "build +tickets? +$LIST( *(to|through|-|–) *#?[0-9]{3,})?" | head -n 1 || true)"
       if [ -n "$PHRASE" ]; then
-        ! printf '%s\n' "$PHRASE" | grep -Eiq "#[0-9]+ *(to|through|-|–) *#[0-9]{3,}\$" \
+        ! printf '%s\n' "$PHRASE" | grep -Eiq "#[0-9]+ *(to|through|-|–) *#?[0-9]{3,}\$" \
           || die "the brief's title names a range of tickets ('$PHRASE'): name each one, '# Task: build tickets #A, #B, #C'"
         TICKETS="$(printf '%s\n' "$PHRASE" | grep -Eo '#[0-9]{3,}' | awk '!seen[$0]++' | tr '\n' ' ')"
         OTHERS="$(printf '%s\n' "$ALL" | awk -v t=" $TICKETS" '{for (i = 1; i <= NF; i++) if (index(t, " " $i " ") == 0) printf "%s ", $i}')"
