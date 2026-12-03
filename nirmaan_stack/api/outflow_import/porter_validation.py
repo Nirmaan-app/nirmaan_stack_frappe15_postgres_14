@@ -9,7 +9,8 @@ Part of the Porter pipeline (`api/outflow_import/porter.py` holds its endpoints;
 EACH PORTER INVOICE, UP TO `VALIDATION_CONCURRENCY` AT ONCE
 -----------------------------------------------------------
     Queued -> (Vendor)      the Vendor holding its Porter GSTIN is linked, an Expense Vendor created from the
-                            statement when none does (#1822, `_link_vendor`)
+                            statement when none does (#1822, `_link_vendor`); a failure there is logged and
+                            leaves the invoice with no Vendor, and the check goes on
            -> Downloading   the PDF is fetched from the statement's link (`fetch_invoice_pdf`: timeout,
                             size cap, must be a PDF) and stored as the invoice's one private File
            -> Reading       the shared Gemini extraction reads number, date, both GSTINs, fare, tax;
@@ -166,11 +167,9 @@ def validate_invoice(name: str) -> None:
     if invoice is None:
         return
 
-    stage = "vendor"
+    _link_vendor(invoice)
+    stage = "download"
     try:
-        _link_vendor(invoice)
-
-        stage = "download"
         content = _download_pdf(invoice)
         _move(name, INVOICE_READING)
 
@@ -186,8 +185,6 @@ def validate_invoice(name: str) -> None:
         frappe.local.message_log = []
         if isinstance(exc, InvoiceDownloadError):
             reason = f"the PDF could not be downloaded: {exc}"
-        elif stage == "vendor":
-            reason = "the Vendor of its Porter GSTIN could not be found or created"
         elif stage == "download":
             reason = "its stored PDF could not be read back"
         else:
@@ -228,10 +225,21 @@ def _link_vendor(invoice) -> None:
 
     ⚠️ RAW `set_value`, as every write here: it runs no link check, so a Vendor the resolver committed on its own
     connection after this connection's snapshot is set all the same (what `vendor_by_gstin.put_vendor` does for a
-    document save). Nothing is derived from the field."""
-    vendor = resolve_vendor(invoice.porter_gstin, invoice.billing_entity, trusted=True)
-    frappe.db.set_value(INVOICE_DOCTYPE, invoice.name, "vendor", vendor, update_modified=False)
-    frappe.db.commit()
+    document save). Nothing is derived from the field.
+
+    NEVER RAISES: the check does not depend on the Vendor (spec #1812). A failure is logged and leaves the invoice
+    with no Vendor; a Retry of a Failed or Error invoice tries again."""
+    try:
+        vendor = resolve_vendor(invoice.porter_gstin, invoice.billing_entity, trusted=True)
+        frappe.db.set_value(INVOICE_DOCTYPE, invoice.name, "vendor", vendor, update_modified=False)
+        frappe.db.commit()
+    except Exception:
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.log_error(
+            title=f"Porter validation: {invoice.name} linked no Vendor",
+            message=frappe.get_traceback(),
+        )
 
 
 def _download_pdf(invoice) -> bytes:

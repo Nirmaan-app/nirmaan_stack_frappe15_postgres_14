@@ -30,6 +30,7 @@ import frappe
 
 from nirmaan_stack.api.expenses.expense_edit import save_expense_edit
 from nirmaan_stack.api.outflow_import import porter as porter_api
+from nirmaan_stack.api.outflow_import import porter_validation
 from nirmaan_stack.api.outflow_import import test_porter_validation
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.api.outflow_import.test_porter_create import PorterCreateCase
@@ -128,6 +129,19 @@ class TestAPorterInvoiceLinksItsVendor(PorterVendorCase):
         self.assertIsNone(invoice.vendor)
         self.assertEqual(vendors_holding(invoice.porter_gstin), [])
         self.assertEqual(invoice.validation_status, "Passed")
+
+    def test_a_vendor_that_cannot_be_found_or_created_leaves_the_invoice_without_one_and_the_check_goes_on(self):
+        """The check does not depend on the Vendor (#1812 review): its failure is logged, the invoice has none."""
+
+        def refuse(*args, **kwargs):
+            raise frappe.ValidationError("Test: the Vendor could not be saved")
+
+        with patch.object(porter_validation, "resolve_vendor", refuse):
+            self._run_job()
+
+        invoice = self._invoice("24SS27A0900002")
+        self.assertEqual((invoice.validation_status, invoice.vendor), ("Passed", None))
+        self.assertEqual(vendors_holding(self.second), [])
 
     def test_a_failed_invoice_links_its_vendor_and_a_retry_keeps_the_one_vendor(self):
         name = self.numbers["24SS27A0900002"]
