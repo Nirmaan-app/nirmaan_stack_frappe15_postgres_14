@@ -211,7 +211,7 @@ STUB_UNAME=Linux DEVENV_PROC="$T/proc" prune
 chmod 000 "$T/proc/99999"
 line '^KEEP +worktree +h-agent .*landed:master +agent:claude/4242,node/4243,node/4244,\.\.\.\(\+2\)$' "many processes in a worktree: the first three and a count"
 rm -rf "$T/proc/4243" "$T/proc/4244" "$T/proc/4245" "$T/proc/4246"; chmod 755 "$T/proc/99999"
-STUB_LSOF_FAIL=1 prune
+STUB_UNAME=Darwin STUB_LSOF_FAIL=1 prune   # lsof lists processes on macOS only; Linux reads /proc (above and below)
 rc_is 1 "prune stops when the process listing fails"; has "could not list" "the stop says why"; no_line '^PRUNE' "nothing is listed for removal"
 STUB_UNAME=Linux DEVENV_PROC="$T/no-proc" prune
 rc_is 1 "prune stops when the process listing is empty"

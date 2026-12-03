@@ -11,6 +11,8 @@
 #                                     branch <branch> (e.g. one handoff.sh brought); site t-<task>.localhost, DB t_<task>
 #   ./devenv.sh up                    run inside any existing worktree under development/ (e.g. one
 #                                     Claude Code made in .claude/worktrees/): give it its own env
+#                                     create and up link the master checkout's frontend/node_modules into a worktree
+#                                     that has none, so the pre-commit checks J1, L2 and D1 run on its commits.
 #   ./devenv.sh unit <module> [...]   pure tests with plain unittest: no env, no site, no DB. Run it inside any
 #                                     checkout or worktree under development/; the code is that folder's.
 #                                     A test that needs frappe.db or a doctype fails here: use `up` + `test`.
@@ -493,6 +495,9 @@ if [ "${1:-}" = "_in" ]; then
     create)
       check_task "$1"; SLOT="$2"
       [ -d "$B/apps/nirmaan_stack" ] || die "worktree missing at $B/apps/nirmaan_stack"
+      # create and up both come here. The pre-commit checks J1, L2 and D1 run Node scripts under frontend/scripts/,
+      # which skip themselves without frontend/node_modules: link the master checkout's, as serve does (#1836).
+      ensure_node_modules "$B/apps/nirmaan_stack/frontend"
       mkdir -p "$B/sites/$SITE"/{public/files,private/files,locks,logs} "$B/logs" "$B/config/pids" "$B/sites/assets"
       for a in $SHARED_APPS; do ln -sfn "$M/apps/$a" "$B/apps/$a"; done
       ln -sfn "$M/env" "$B/env"

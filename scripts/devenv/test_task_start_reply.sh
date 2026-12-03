@@ -136,7 +136,7 @@ b="$T/boxes/t@contabo-test/claude-artifacts/dod/box-t4/BRIEF.md"
 [ "$(head -n 2 "$b" | tail -n 1)" = "Build it." ] || fail "the box's brief starts with the brief ($(cat "$b"))"
 pass "the box's brief starts with the brief"
 grep -q '^STUB TICKET BODY$' "$b" || fail "the box's brief ends with the ticket ($(cat "$b"))"; pass "the box's brief ends with the ticket"
-[ "$(stat -f %Lp "$b" 2>/dev/null || stat -c %a "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
+[ "$(stat -c %a "$b" 2>/dev/null || stat -f %Lp "$b")" = 600 ] || fail "the box's brief is private"; pass "the box's brief is private"
 
 # ---- a brief that names several tickets gets each one appended, in the title's order (#1835)
 printf '# Task: build tickets #1234, #1235 and #1236, in that order\nBuild them.\n' > "$T/tickets_brief.md"
