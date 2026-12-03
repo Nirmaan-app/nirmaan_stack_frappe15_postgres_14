@@ -66,6 +66,9 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
 - [Promote an Expense Vendor](./expense_vendor_promote.md): Add Vendor given an Expense Vendor's GST offers to promote
   it onto the same record and ID, and the promoted Vendor is offered in the PO vendor picker (#1821). Walked by
   `BIN/walk_expense_vendor_promote.py`.
+- [Vendor Expense Bills](./vendor_expense_bills.md): the Vendor page's Expense Bills tab for a Vendor that Expense
+  bills link, and Vendors -> Expense Vendors to clean up (Expense Vendors no bill or Porter Invoice links) (#1824).
+  Walked by `BIN/walk_vendor_expense_bills.py`.
 - [Material Usage](./material-usage.md): a project's Material Usage tab with incoming Internal Transfer Memos counted
   in Ordered Qty, the PO / ITM numbers, the DCs and the PO/ITM Wise view (#1731), and ITM documents on DC Wise and
   MIR Wise with `From Warehouse` (#1736). Walked by

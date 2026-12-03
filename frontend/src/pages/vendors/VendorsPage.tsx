@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ColumnDef, Row } from "@tanstack/react-table";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
@@ -35,8 +35,11 @@ import {
   VENDOR_HIDDEN_COLUMNS,
 } from "./vendors.constants";
 import { VendorsOverallSummaryCard } from "./components/VendorsOverallSummaryCard"; // Optional component
+import { UnlinkedExpenseVendorsTable } from "./components/UnlinkedExpenseVendorsTable";
+import { canActionInvoiceApprovals } from "@/constants/roles";
+import { useUserData } from "@/hooks/useUserData";
 
-export default function VendorsPage() {
+function AllVendorsList() {
   // --- Data fetching handled by hooks ---
   const { onHoldVendorIds } = useVendorHoldVendors();
   const { data: userList } = useUsersList();
@@ -567,6 +570,46 @@ export default function VendorsPage() {
         showRowSelection={false}
         getRowClassName={getRowClassName}
       />
+    </div>
+  );
+}
+
+type VendorsView = "all" | "cleanup";
+
+/**
+ * The Vendors list. Whoever may list Expense bills (Admin, Accountants) also gets "Expense Vendors to clean up"
+ * (#1824, spec #1812 story 39): the Expense Vendors no bill or Porter Invoice links, for a person to remove.
+ */
+export default function VendorsPage() {
+  const { role, user_id } = useUserData();
+  const canSeeCleanup = role !== "Loading" && canActionInvoiceApprovals(role, user_id);
+  const [view, setView] = useState<VendorsView>("all");
+  const shown: VendorsView = canSeeCleanup ? view : "all";
+
+  return (
+    <div className="flex flex-col gap-2">
+      {canSeeCleanup && (
+        <div className="flex gap-1.5" role="group" aria-label="Vendors view">
+          {([
+            { value: "all", label: "All Vendors" },
+            { value: "cleanup", label: "Expense Vendors to clean up" },
+          ] as const).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={shown === option.value}
+              onClick={() => setView(option.value)}
+              className={cn(
+                "px-3 py-1.5 text-sm rounded transition-colors whitespace-nowrap",
+                shown === option.value ? "bg-sky-500 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : <AllVendorsList />}
     </div>
   );
 }
