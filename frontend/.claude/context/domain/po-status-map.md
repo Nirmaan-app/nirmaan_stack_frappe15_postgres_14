@@ -63,7 +63,6 @@ Side effects: invalidateSidebarCounts(), toast, navigation redirect
 | `release-po-select.tsx` | Status badge colors (gray/blue/green/red), tab filtering | All |
 | `PurchaseOrder.tsx` | DN accordion visibility, merge eligibility filter | Partially Dispatched, Dispatched, Partially Delivered, Delivered, PO Approved |
 | `PODetails.tsx` | Badge colors, conditional UI (dispatch/revert buttons, payment terms, delivery metrics) | All |
-| `POAttachments.tsx` | Invoice/MIR section visibility | Delivered, Partially Delivered |
 | `approve-select-amend-po.tsx` | Fetches POs with status=PO Amendment | PO Amendment |
 
 ### Reports
