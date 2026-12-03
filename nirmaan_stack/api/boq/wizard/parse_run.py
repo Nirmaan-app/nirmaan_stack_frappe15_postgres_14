@@ -460,7 +460,6 @@ def flatten_resolved_row(
         "attached_to_index": resolved_row.attached_to_index,
         # list[str] -- stored as JSON array
         "attached_notes": resolved_row.attached_notes,
-        "promoted_from_line_item": cr.promoted_from_line_item,
         "preamble_level_override": cr.preamble_level_override,
         "sl_no_value": cr.sl_no_value,
         "description": cr.description,

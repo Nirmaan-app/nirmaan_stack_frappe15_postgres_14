@@ -959,7 +959,7 @@ class TestResolvedRowMultiAreaFields(unittest.TestCase):
         ResolvedRow carries forward qty_by_area_raw/amount_by_area_raw + qty_total
         (from qty_total_raw) + amount_total, identically to a LINE_ITEM, instead of
         dropping them.  This is the parser-level fix for the 'preamble drops its
-        quantity' bug — a Bug-19-promoted row (or any qty-bearing preamble) keeps
+        quantity' bug — a qty-bearing preamble keeps
         its source quantity rather than having it silently zeroed at resolution.
         """
         from nirmaan_stack.services.boq_parser.classifier import RowClassification

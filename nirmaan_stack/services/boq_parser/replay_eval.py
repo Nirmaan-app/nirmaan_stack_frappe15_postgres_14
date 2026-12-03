@@ -164,7 +164,7 @@ def _features(cr) -> dict:
     return {
         "sl_no": cr.sl_no_value or "", "description": (cr.description or "")[:90].replace("\n", " "),
         "unit": cr.unit or "", "qty": cr.qty, "rate": any(v for v in (cr.rate_supply, cr.rate_install, cr.rate_combined)),
-        "amount": bool(cr.amount_total), "promoted": cr.promoted_from_line_item, "warnings": ";".join(cr.warnings)[:120],
+        "amount": bool(cr.amount_total), "warnings": ";".join(cr.warnings)[:120],
     }
 
 

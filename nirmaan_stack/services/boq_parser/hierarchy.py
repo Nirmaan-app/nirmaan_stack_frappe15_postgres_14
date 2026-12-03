@@ -702,7 +702,7 @@ def resolve_hierarchy(
                 # No-attribute-loss (Option B): a PREAMBLE carries its source qty/amount
                 # forward identically to the LINE_ITEM branch below. Genuine section
                 # headers have qty_total_raw=None / empty per-area dicts, so this is a
-                # no-op for them; for a row promoted into a preamble (Bug 19) or any
+                # no-op for them; for any
                 # preamble that legitimately carries a quantity, the value is preserved
                 # instead of being silently dropped at resolution time.
                 qty_by_area_raw=classified_row.qty_by_area_raw,
@@ -861,10 +861,6 @@ def _apply_zero_children_preamble_demotion_post_pass(resolved_rows: list[Resolve
         if cr.classification != RowClassification.PREAMBLE:
             continue
         if row.path in paths_with_descendants:
-            continue
-        # Bug 19 (sec 9 #106): priced section headers promoted from LINE_ITEM
-        # legitimately carry a unit/qty as leaf PREAMBLEs — do not demote them.
-        if cr.promoted_from_line_item:
             continue
         has_unit = cr.unit is not None and cr.unit.strip() != ""
         has_rate = (
