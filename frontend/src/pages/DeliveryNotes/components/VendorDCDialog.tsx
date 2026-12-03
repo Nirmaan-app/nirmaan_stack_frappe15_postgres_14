@@ -282,6 +282,7 @@ export function VendorDCDialog({
             <div className="space-y-2">
               <VendorSelect
                 usePortal
+                offeredFor="Delivery Challan"
                 value={pickedVendor}
                 onChange={handlePickVendor}
                 placeholder="Select a vendor, or 'Others' to type one"
