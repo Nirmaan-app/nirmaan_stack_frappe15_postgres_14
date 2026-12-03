@@ -19,6 +19,7 @@ import frappe
 from nirmaan_stack.api.expenses.all_expense_bills import get_all_expense_bills
 from nirmaan_stack.api.expenses.cashbook_invoices import attach_cashbook_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import confirm_expense_bill, get_expense_bill_to_confirm
+from nirmaan_stack.api.expenses.expense_bill_fixture import SUPPLIER_GSTIN
 from nirmaan_stack.api.expenses.test_expense_bill_approval import _as
 from nirmaan_stack.api.expenses.test_expense_bill_details import DETAIL_FIELDS, details_of
 from nirmaan_stack.api.expenses.test_expense_bills import FakeReader, bills_of, run_reading
@@ -31,7 +32,7 @@ from nirmaan_stack.services.expense_bills.bill_check import BillRead
 from nirmaan_stack.services.role_profiles import DEVELOPER_PROFILE
 
 SUPPLIER = "Test Pashupati Paint Depot"
-GSTIN = "29AAACZ1234Q1ZU"
+GSTIN = SUPPLIER_GSTIN  # a fixture GSTIN, so the Expense Vendor a Matched read creates is purged
 
 
 class DetailsMissingCase(CashbookBillsCase):

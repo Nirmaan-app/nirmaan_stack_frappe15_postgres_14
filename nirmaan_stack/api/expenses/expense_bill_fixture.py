@@ -37,18 +37,29 @@ def purge_expense_bills(expenses: list[str]) -> None:
         purge_bill_vendors({b.vendor for b in bills if b.vendor})
 
 
+#: The made-up supplier GSTINs (correct check digits, held by no real business) the bill suites read or approve. A
+#: Matched reading of one creates an Expense Vendor (spec #1812, #1819), and `purge_bill_vendors` removes only those.
+#: A suite that reads a bill with a new GSTIN adds it here, or its Expense Vendor is left behind.
+SUPPLIER_GSTIN = "29AAACZ1234Q1ZU"
+OTHER_SUPPLIER_GSTIN = "27AABCY9876K1ZE"
+REQUEST_SUPPLIER_GSTIN = "29ABCDE1234F1ZW"
+FIXTURE_GSTINS = (SUPPLIER_GSTIN, OTHER_SUPPLIER_GSTIN, REQUEST_SUPPLIER_GSTIN)
+
+
 def purge_bill_vendors(vendors: set[str]) -> None:
-    """The Expense Vendors among `vendors` that no Expense bill links any more: the ones a test's Matched reading created
-    from its made-up GSTIN (spec #1812, #1819). An ordinary Vendor is never removed. Raw (an Expense Vendor has no
-    categories, Payee or address), committed."""
-    orphans = [
-        name
-        for name in frappe.get_all(
-            "Vendors", filters={"name": ["in", list(vendors)], "vendor_type": EXPENSE_VENDOR}, pluck="name"
-        )
-        if not frappe.db.exists(BILL_DOCTYPE, {"vendor": name})
-    ] if vendors else []
-    purge_records("Vendors", orphans)
+    """The Vendors among `vendors` (the ones the purged bills linked) that this suite's readings created: Expense
+    Vendors holding one of `FIXTURE_GSTINS` that no Expense bill links any more. Nothing else is touched: no ordinary
+    Vendor, and no Expense Vendor of any other GSTIN (a walk's, another task's). Rolls back first; raw (such a Vendor
+    has no categories, Payee or address), committed, and a failure rolled back and reported (`purge_records`)."""
+    frappe.db.rollback()
+    if not vendors:
+        return
+    made_here = frappe.get_all(
+        "Vendors",
+        filters={"name": ["in", list(vendors)], "vendor_type": EXPENSE_VENDOR, "vendor_gst": ["in", FIXTURE_GSTINS]},
+        pluck="name",
+    )
+    purge_records("Vendors", [name for name in made_here if not frappe.db.exists(BILL_DOCTYPE, {"vendor": name})])
 
 
 #: An approver's figures for a bill: the total, base and GST an approval that approves a bill at once requires (spec
