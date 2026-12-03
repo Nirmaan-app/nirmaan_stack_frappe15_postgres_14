@@ -22,8 +22,9 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 
-from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE
+from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, SYSTEM_APPROVER
 from nirmaan_stack.services.expense_bills.bill_check import MATCHED, MISMATCHED, BillVerdict, money
+from nirmaan_stack.services.vendor_by_gstin import accepted_gstin, put_vendor, resolve_vendor
 
 #: The bill's own fields a person gives (Approve) and a Matched reading fills, in the order a form shows them.
 DETAIL_FIELDS = ("invoice_amount", "invoice_base_amount", "invoice_gst_amount", "supplier_name", "supplier_gstin")
@@ -32,6 +33,12 @@ TOTAL_REQUIRED = "Enter the bill's total."
 BASE_REQUIRED = "Enter the bill's base amount."
 GST_REQUIRED = "Enter the bill's GST (0 when the bill has none)."
 SPLIT_REQUIRED = "Enter the bill's base amount; base and GST cannot both be 0."
+# Confirm refused: the bill would stay listed as Vendor not confirmed (#1820).
+VENDOR_NAME_REQUIRED = "No Vendor holds GSTIN {gstin} yet. Enter the supplier name: its Expense Vendor is named with it."
+GSTIN_UNFIT = (
+    "GSTIN {gstin} cannot name a Vendor: it is not 15 characters with a correct check digit, or it is one of the "
+    "company's own GSTINs. Correct it, or clear it for a shop with no GSTIN."
+)
 
 
 @dataclass(frozen=True)
@@ -69,7 +76,12 @@ def require_details(
 
 def put_details(bill, details: BillDetails) -> None:
     """A person's `details` onto Expense bill `bill` (unsaved): they are the bill's own values from now on, and no
-    later reading replaces them (`fill_from_reading` fills only a bill nobody decided)."""
+    later reading replaces them (`fill_from_reading` fills only a bill nobody decided).
+
+    The person's GSTIN is the trusted one and re-matches the bill (#1820, spec #1812 story 17): its Vendor becomes
+    the one that GSTIN names, created as an Expense Vendor with the person's supplier name when none holds it
+    (`vendor_by_gstin.resolve_vendor`). A Vendor the bill had from a reading is replaced; no GSTIN, or one no Vendor
+    can be found or made by, leaves the bill with none."""
     bill.update(
         {
             "invoice_amount": details.total,
@@ -79,6 +91,7 @@ def put_details(bill, details: BillDetails) -> None:
             "supplier_gstin": details.supplier_gstin,
         }
     )
+    put_vendor(bill, resolve_vendor(details.supplier_gstin, details.supplier_name, trusted=True))
 
 
 def fill_from_reading(bill, verdict: BillVerdict) -> None:
@@ -109,19 +122,55 @@ def has_split(base, gst) -> bool:
 def details_missing_sql(alias: str) -> str:
     """SQL, true on Expense bill `alias` when it is in Details missing (GLOSSARY *Details missing*): its Expense's
     latest bill, approved (by a person or the system), and lacking its total, or its base and GST (`has_split`'s
-    rule: both 0). The one rule the All Invoices filter and Confirm read. Each reason a bill is listed for is one
-    clause of `reasons`; Vendor not confirmed (#1820) joins them as one more."""
+    rule: both 0), or *Vendor not confirmed* (`vendor_not_confirmed_sql`, #1820). The one rule the All Invoices
+    filter and Confirm read. Each reason a bill is listed for is one clause of `reasons`."""
     reasons = (
         f"{alias}.invoice_amount = 0",
         f"({alias}.invoice_base_amount = 0 AND {alias}.invoice_gst_amount = 0)",
+        vendor_not_confirmed_sql(alias),
     )
     return f"({alias}.is_latest = 1 AND {alias}.status = '{APPROVED}' AND ({' OR '.join(reasons)}))"
 
 
+def vendor_gstin_of(bill) -> str | None:
+    """The supplier GSTIN Expense bill `bill`'s Vendor follows (#1819, #1820): its own; else, while no person gave
+    its details, the one read. A person gave them when they approved it (a Pending bill, or one only the system
+    approved, has none from a person) or confirmed it: a Confirm leaves the system's approval as it is but always
+    gives the base and GST, which only a Matched reading otherwise fills, and a Matched reading fills the GSTIN with
+    them. Once a person gave them, the bill's own GSTIN is the only one: one they left blank names no Vendor (spec
+    #1812 story 17). Its SQL twin is in `vendor_not_confirmed_sql`."""
+    own = (bill.supplier_gstin or "").strip()
+    if own:
+        return own
+    nobody_approved = bill.status == PENDING or (bill.status == APPROVED and bill.approved_by == SYSTEM_APPROVER)
+    if nobody_approved and not has_split(bill.invoice_base_amount, bill.invoice_gst_amount):
+        return (bill.read_supplier_gstin or "").strip() or None
+    return None
+
+
+def vendor_not_confirmed_sql(alias: str) -> str:
+    """SQL, true on approved Expense bill `alias` when its Vendor is not confirmed (#1820, GLOSSARY *Vendor not
+    confirmed*): it has a supplier GSTIN, no Vendor, and did not read Matched, so no Vendor may be made from its
+    GSTIN until a person confirms it. Its GSTIN is the one its Vendor follows (`vendor_gstin_of`, the twin of this
+    SQL for an approved bill): its own, else, while only the system approved it and no person confirmed it, the one
+    read. A bill with neither is never listed for its Vendor."""
+    read_counts = (
+        f"{alias}.approved_by = '{SYSTEM_APPROVER}' AND {alias}.invoice_base_amount = 0 "
+        f"AND {alias}.invoice_gst_amount = 0"
+    )
+    gstin = (
+        f"COALESCE(NULLIF(BTRIM({alias}.supplier_gstin), ''), "
+        f"CASE WHEN {read_counts} THEN NULLIF(BTRIM({alias}.read_supplier_gstin), '') END)"
+    )
+    return f"({gstin} IS NOT NULL AND COALESCE({alias}.vendor, '') = '' AND {alias}.bill_check <> '{MATCHED}')"
+
+
 def confirm_bill(name: str, details: BillDetails) -> None:
     """Confirm (#1816): a person's `details` onto Expense bill `name`, which must be in Details missing; the bill
-    leaves the list. Its approval (status, who approved, when) stays as it is. Saved through the document layer (a
-    Version is kept); does not commit. Vendor not confirmed (#1820) adds its Vendor step here.
+    leaves the list. Its approval (status, who approved, when) stays as it is. Its Vendor is the one the person's
+    GSTIN names, linked or created (`put_details`, #1820). Saved through the document layer (a Version is kept);
+    does not commit. Refused, naming why, when the bill would stay listed as Vendor not confirmed: a GSTIN no Vendor
+    can be found or made by.
 
     Locks the bill's Expense first, then the bill: THE ONE LOCK ORDER (the package docstring)."""
     expense_doctype, expense = frappe.db.get_value(BILL_DOCTYPE, name, ["expense_doctype", "expense"]) or (None, None)
@@ -129,10 +178,23 @@ def confirm_bill(name: str, details: BillDetails) -> None:
         frappe.throw(f"Expense bill {name} not found.", frappe.DoesNotExistError)
     frappe.get_doc(expense_doctype, expense, for_update=True)
     bill = frappe.get_doc(BILL_DOCTYPE, name, for_update=True)
-    if not frappe.db.sql(f'SELECT 1 FROM "tab{BILL_DOCTYPE}" b WHERE b.name = %s AND {details_missing_sql("b")}', name):
+    if not _in_details_missing(name):
         frappe.throw(f"Expense bill {name} is not in Details missing; there is nothing to confirm.")
     put_details(bill, details)
     bill.save(ignore_permissions=True)
+    if _in_details_missing(name):
+        # The figures are given (`require_details`), so only its Vendor keeps it listed.
+        gstin = details.supplier_gstin
+        frappe.throw(
+            VENDOR_NAME_REQUIRED.format(gstin=gstin) if accepted_gstin(gstin) else GSTIN_UNFIT.format(gstin=gstin),
+            title="Vendor not confirmed",
+        )
+
+
+def _in_details_missing(name: str) -> bool:
+    return bool(
+        frappe.db.sql(f'SELECT 1 FROM "tab{BILL_DOCTYPE}" b WHERE b.name = %s AND {details_missing_sql("b")}', name)
+    )
 
 
 def prefill_sql(alias: str) -> dict[str, str]:

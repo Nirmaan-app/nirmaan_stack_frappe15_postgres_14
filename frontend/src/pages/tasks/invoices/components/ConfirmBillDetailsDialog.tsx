@@ -2,7 +2,8 @@
  * Confirm on All Invoices -> Details missing (#1816, spec #1812 stories 23-26): the bill's file beside its supplier
  * name, GSTIN, base, GST and total, prefilled (the bill's own, else what the reader read), for an Admin or
  * Accountant to check against the bill and confirm. The total, base and GST are required (GST may be 0), as on
- * Approve; the bill's approval stays as it is. Mount one per bill; it fetches that bill's view itself.
+ * Approve; the bill's approval stays as it is. It shows the Vendor the bill links, which Confirm sets from the GSTIN
+ * given (#1820). Mount one per bill; it fetches that bill's view itself.
  */
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ExternalLink } from "lucide-react";
@@ -43,12 +44,33 @@ interface ConfirmFormProps {
     onClose: () => void;
 }
 
+/** The Vendor the bill links now (#1820): Confirm links the one holding the GSTIN given, or makes an Expense Vendor. */
+const BillVendor = ({ view }: { view: BillToConfirm }) => (
+    <div className="rounded border px-3 py-2 text-sm">
+        <span className="text-muted-foreground">Vendor: </span>
+        {view.vendor ? (
+            <span className="font-medium">{view.vendor_name || view.vendor} ({view.vendor})</span>
+        ) : (
+            <span className="font-medium text-amber-700">
+                {view.vendor_not_confirmed ? "Vendor not confirmed" : "None"}
+            </span>
+        )}
+        {!view.vendor && (
+            <p className="mt-1 text-xs text-muted-foreground">
+                Confirm links the Vendor that holds the supplier GSTIN, or creates an Expense Vendor named with the
+                supplier name.
+            </p>
+        )}
+    </div>
+);
+
 const ConfirmForm = ({ view, confirming, onSubmit, onClose }: ConfirmFormProps) => {
     const form = useForm<BillFigures>({ resolver: zodResolver(billFiguresSchema), defaultValues: billFiguresDefaults(view) });
 
     return (
         <Form {...form}>
             <form noValidate onSubmit={form.handleSubmit(onSubmit)} className="flex flex-col gap-3">
+                <BillVendor view={view} />
                 {BILL_FIGURE_FIELDS.map(({ name, label, required, amount }) => (
                     <FormField
                         key={name}

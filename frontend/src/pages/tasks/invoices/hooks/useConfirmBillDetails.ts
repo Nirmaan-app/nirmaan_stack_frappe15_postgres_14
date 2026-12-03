@@ -13,8 +13,16 @@ import { type BillFigureField, type BillFigures, billFiguresPayload } from "../u
 
 const API = "nirmaan_stack.api.expenses.expense_bill_approval";
 
-/** A bill as the Confirm view shows it (`get_expense_bill_to_confirm`); a figure is null where none is known. */
-export type BillToConfirm = { name: string; bill_file: string } & Record<BillFigureField, string | number | null>;
+/** A bill as the Confirm view shows it (`get_expense_bill_to_confirm`); a figure is null where none is known. It
+ *  names the Vendor the bill links (null when none), and whether it is listed because that Vendor is not confirmed
+ *  (#1820). */
+export type BillToConfirm = {
+    name: string;
+    bill_file: string;
+    vendor: string | null;
+    vendor_name: string | null;
+    vendor_not_confirmed: 0 | 1;
+} & Record<BillFigureField, string | number | null>;
 
 export const useConfirmBillDetails = (bill: string, onConfirmed: () => void) => {
     const { toast } = useToast();

@@ -25,7 +25,11 @@ We decided:
    for every caller (the bill reader, approval and confirm, the Porter invoice check, the backfill). It creates an
    Expense Vendor in a short committed transaction of its own, because at REPEATABLE READ a caller's transaction can
    neither see a Vendor committed after it began nor take the next `VEN-Expense-` number after another did.
-5. **The app never deletes a Vendor.** An Expense Vendor no bill links any more (after a re-match) is listed for a
+5. **A person's GSTIN is the last word (#1820).** Approve and Confirm re-match the bill by the GSTIN the person gave:
+   a Vendor linked from an earlier read is replaced, and a bill they left with no GSTIN has no Vendor; no later
+   reading links it by the GSTIN it read. Whenever a Vendor comes to hold a GSTIN (created, or its GSTIN edited), the
+   bills waiting with it and no Vendor link to it, from the Vendors `on_update` hook, so every write path does it.
+6. **The app never deletes a Vendor.** An Expense Vendor no bill links any more (after a re-match) is listed for a
    person to remove.
 
 Marketplace bills (Amazon, Flipkart) name the seller as the supplier, and the reader is told to read the seller's
