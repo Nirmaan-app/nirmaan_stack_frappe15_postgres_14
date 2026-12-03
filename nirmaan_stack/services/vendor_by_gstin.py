@@ -118,9 +118,16 @@ def _create_expense_vendor(gstin: str, name: str) -> str:
 				del frappe.local.message_log[messages:]
 
 
+#: The key of Frappe's naming-series table. Before the first Expense Vendor exists, two creates at once (the Porter
+#: invoice check's threads, #1822) both insert the `VEN-Expense-` row (`naming.getseries`); the loser's next try finds
+#: the row and takes the next number.
+_SERIES_KEY = "tabSeries_pkey"
+
+
 def _is_concurrent_refusal(exc: BaseException) -> bool:
-	"""A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock."""
-	return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError))
+	"""A refusal that trying again in a fresh transaction can get past: a serialization failure or deadlock, or a
+	lost race to start the series."""
+	return isinstance(exc, (TransactionRollbackError, frappe.QueryDeadlockError)) or _SERIES_KEY in str(exc)
 
 
 @contextmanager
