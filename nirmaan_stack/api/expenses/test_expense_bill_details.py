@@ -20,6 +20,7 @@ from nirmaan_stack.api.expenses.expense_bill_approval import (
     get_pending_expense_bills,
     read_expense_bill_again,
 )
+from nirmaan_stack.api.expenses.expense_bill_fixture import OTHER_SUPPLIER_GSTIN, SUPPLIER_GSTIN
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
 from nirmaan_stack.api.expenses.test_expense_bills import NPE, CardBillCase, FakeReader, bills_of, run_reading
 from nirmaan_stack.api.expenses.test_paid_expense_bill import TYPED_DATE, ReplaceOnPaymentDone
@@ -29,8 +30,8 @@ from nirmaan_stack.services.expense_bills.bill_check import BillRead, ReadFailed
 from nirmaan_stack.services.expense_bills.reading import bill_read_from_entities
 
 SUPPLIER = "Test Kumbh Hardware Mart"
-GSTIN = "29AAACZ1234Q1ZU"
-OTHER_GSTIN = "27AABCY9876K1ZE"
+GSTIN = SUPPLIER_GSTIN  # a fixture GSTIN, so the Expense Vendor a Matched read creates is purged
+OTHER_GSTIN = OTHER_SUPPLIER_GSTIN
 
 #: The statement line is 1180: a bill read at 1180 is Matched, at 1250 Mismatched.
 MATCHED_READ = BillRead(

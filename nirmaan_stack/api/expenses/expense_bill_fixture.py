@@ -10,6 +10,7 @@ import frappe
 
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE
+from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
 
 def capture_jobs(case) -> list:
@@ -28,9 +29,37 @@ def purge_expense_bills(expenses: list[str]) -> None:
     Expense's own file's URL). Rolls back first (a test may leave the transaction aborted); raw, committed, and a
     failure rolled back and reported (`purge_records`)."""
     frappe.db.rollback()
-    bills = frappe.get_all(BILL_DOCTYPE, filters={"expense": ["in", expenses]}, pluck="name") if expenses else []
+    bills = (
+        frappe.get_all(BILL_DOCTYPE, filters={"expense": ["in", expenses]}, fields=["name", "vendor"]) if expenses else []
+    )
     if bills:
-        purge_records(BILL_DOCTYPE, bills)
+        purge_records(BILL_DOCTYPE, [b.name for b in bills])
+        purge_bill_vendors({b.vendor for b in bills if b.vendor})
+
+
+#: The made-up supplier GSTINs (correct check digits, held by no real business) the bill suites read or approve. A
+#: Matched reading of one creates an Expense Vendor (spec #1812, #1819), and `purge_bill_vendors` removes only those.
+#: A suite that reads a bill with a new GSTIN adds it here, or its Expense Vendor is left behind.
+SUPPLIER_GSTIN = "29AAACZ1234Q1ZU"
+OTHER_SUPPLIER_GSTIN = "27AABCY9876K1ZE"
+REQUEST_SUPPLIER_GSTIN = "29ABCDE1234F1ZW"
+FIXTURE_GSTINS = (SUPPLIER_GSTIN, OTHER_SUPPLIER_GSTIN, REQUEST_SUPPLIER_GSTIN)
+
+
+def purge_bill_vendors(vendors: set[str]) -> None:
+    """The Vendors among `vendors` (the ones the purged bills linked) that this suite's readings created: Expense
+    Vendors holding one of `FIXTURE_GSTINS` that no Expense bill links any more. Nothing else is touched: no ordinary
+    Vendor, and no Expense Vendor of any other GSTIN (a walk's, another task's). Rolls back first; raw (such a Vendor
+    has no categories, Payee or address), committed, and a failure rolled back and reported (`purge_records`)."""
+    frappe.db.rollback()
+    if not vendors:
+        return
+    made_here = frappe.get_all(
+        "Vendors",
+        filters={"name": ["in", list(vendors)], "vendor_type": EXPENSE_VENDOR, "vendor_gst": ["in", FIXTURE_GSTINS]},
+        pluck="name",
+    )
+    purge_records("Vendors", [name for name in made_here if not frappe.db.exists(BILL_DOCTYPE, {"vendor": name})])
 
 
 #: An approver's figures for a bill: the total, base and GST an approval that approves a bill at once requires (spec

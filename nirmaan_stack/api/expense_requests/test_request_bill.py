@@ -23,7 +23,7 @@ from nirmaan_stack.api.expense_requests.invoice import add_request_invoice
 from nirmaan_stack.api.expense_requests.read import get_my_expense_requests
 from nirmaan_stack.api.expense_requests.review import approve_expense_request
 from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
-from nirmaan_stack.api.expenses.expense_bill_fixture import capture_jobs, purge_expense_bills
+from nirmaan_stack.api.expenses.expense_bill_fixture import REQUEST_SUPPLIER_GSTIN, capture_jobs, purge_expense_bills
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
@@ -42,7 +42,7 @@ NON_PROJECT_TYPE = "Travel Expenses (Bus)"     # raised with no project; its fla
 BILL_FILE = "/private/files/exr_bill_test_bus_ticket.pdf"
 LATER_FILE = "/private/files/exr_bill_test_later.pdf"
 FIGURES = {"invoice_amount": "1180", "invoice_base_amount": "1000", "invoice_gst_amount": "180",
-           "supplier_name": "Made Up Travels", "supplier_gstin": "29ABCDE1234F1ZW"}
+           "supplier_name": "Made Up Travels", "supplier_gstin": REQUEST_SUPPLIER_GSTIN}
 
 
 class TestTheRequestsInvoiceBecomesAnExpenseBill(ExpenseTypeFlagGuard, FrappeTestCase):
@@ -123,7 +123,7 @@ class TestTheRequestsInvoiceBecomesAnExpenseBill(ExpenseTypeFlagGuard, FrappeTes
 		self.assertEqual((bill.bill_file, bill.status, bill.approved_by, bill.uploaded_by, bill.invoice_no),
 		                 (BILL_FILE, "Approved", ACC_USER, PM_USER, "BUS-18"))
 		self.assertEqual((float(bill.invoice_amount), float(bill.invoice_base_amount), float(bill.invoice_gst_amount),
-		                  bill.supplier_gstin), (1180.0, 1000.0, 180.0, "29ABCDE1234F1ZW"))
+		                  bill.supplier_gstin), (1180.0, 1000.0, 180.0, REQUEST_SUPPLIER_GSTIN))
 		self.assertEqual(
 			frappe.db.get_value(out["created_expense_doctype"], out["created_expense"], ["invoice_attachment", "owner"]),
 			(BILL_FILE, PM_USER))

@@ -130,6 +130,7 @@ INDEXES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ('Expense Bill', ('bill_check',), 'Expense_Bill_bill_check_idx', False),
     ('Expense Bill', ('expense',), 'Expense_Bill_expense_idx', False),
     ('Expense Bill', ('status',), 'Expense_Bill_status_idx', False),
+    ('Expense Bill', ('vendor',), 'Expense_Bill_vendor_idx', False),
     ('Expense Request', ('vendor',), 'Expense_Request_vendor_idx', False),
     ('GST Payment Request', ('status',), 'GST_Payment_Request_status_idx', False),
     ('GST Payment Request', ('work_order',), 'GST_Payment_Request_work_order_idx', False),

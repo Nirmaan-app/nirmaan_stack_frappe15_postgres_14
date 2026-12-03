@@ -72,4 +72,6 @@ export interface ExpenseBillDocType {
 	read_base_amount?: number
 	/** Read GST Amount : Currency */
 	read_gst_amount?: number
+	/** Vendor : Link - Vendors */
+	vendor?: string | null
 }

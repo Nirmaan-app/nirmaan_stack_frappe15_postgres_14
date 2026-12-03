@@ -15,6 +15,10 @@ from nirmaan_stack.services.vendor_gstin import normalize_gstin
 EXPENSE_VENDOR = "Expense Vendor"
 VENDOR_TYPES = ("Material", "Service", "Material & Service", EXPENSE_VENDOR)
 
+#: A `Vendors` filter for an ordinary Vendor (any type but Expense Vendor): what a fixture picks when it needs a
+#: Vendor that orders, credit and bank-line suggestions read.
+ORDINARY_VENDOR = {"vendor_type": ["!=", EXPENSE_VENDOR]}
+
 # The ID prefix of a type whose name is not its prefix: `VEN-Expense-0001`, not `VEN-Expense Vendor-0001`.
 _ID_PREFIX = {EXPENSE_VENDOR: "Expense"}
 
