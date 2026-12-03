@@ -109,13 +109,25 @@ def target_status(req, reviewer: str | None = None) -> str:
 	return starting_status(req.amount, req.get("owner"), reviewer).status
 
 
-def approves_bill_at_once(req, reviewer: str | None) -> bool:
+#: `approves_bill_at_once` reads the request's governing form itself unless given it.
+_READ_FORM = object()
+
+
+def approves_bill_at_once(req, reviewer: str | None, *, form=_READ_FORM, bill_approver: bool | None = None) -> bool:
 	"""Does `reviewer` approving `req` approve its invoice as an Expense bill in their name at once (#1818, spec #1812
 	story 3)? When the request carries an invoice file and the reviewer approves Expense bills
 	(`expense_bills.approval.is_bill_approver`); the review dialog then asks for the bill's total, base and GST. An HR
-	reviewer's approval, or a request recorded without review, gives a Pending bill."""
-	return bool(reviewer) and is_bill_approver(reviewer) and bool(
-		request_invoice(req.get("source_data"), governing_form(req)).get("invoice_attachment"))
+	reviewer's approval, or a request recorded without review, gives a Pending bill.
+
+	A list of many requests passes what it read once for the page: `form`, the request's governing form
+	(`form_snapshot.governing_forms`), and `bill_approver`, whether `reviewer` approves Expense bills."""
+	if bill_approver is None:
+		bill_approver = bool(reviewer) and is_bill_approver(reviewer)
+	if not bill_approver:
+		return False
+	if form is _READ_FORM:
+		form = governing_form(req)
+	return bool(request_invoice(req.get("source_data"), form).get("invoice_attachment"))
 
 
 def create_ledger_row(req, reviewer: str | None = None, figures: dict | None = None):

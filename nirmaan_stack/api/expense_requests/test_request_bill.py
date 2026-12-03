@@ -15,9 +15,12 @@ Run:
   DEVENV test --module nirmaan_stack.api.expense_requests.test_request_bill
 """
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from nirmaan_stack.api.expense_requests import convert
 from nirmaan_stack.api.expense_requests.create import create_expense_request
 from nirmaan_stack.api.expense_requests.invoice import add_request_invoice
 from nirmaan_stack.api.expense_requests.read import get_my_expense_requests
@@ -26,6 +29,7 @@ from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
 from nirmaan_stack.api.expenses.expense_bill_fixture import REQUEST_SUPPLIER_GSTIN, capture_jobs, purge_expense_bills
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
+from nirmaan_stack.services.expense_bills import approval
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
 
 PM_USER = "exr_bill_pm@example.com"
@@ -144,6 +148,25 @@ class TestTheRequestsInvoiceBecomesAnExpenseBill(ExpenseTypeFlagGuard, FrappeTes
 			return next(r for r in rows if r["name"] == name)["approves_bill_at_once"]
 
 		self.assertEqual((offered(ACC_USER), offered(HR_USER)), (True, False))
+
+	def test_the_review_list_asks_who_approves_bills_once_and_reads_no_form_per_row(self):
+		"""No N+1 (#1812 review): the caller's bill-approver role is read once per page, and each row's form comes from
+		the page's one read of the forms."""
+		names = {self._raise()["name"], self._raise()["name"]}
+		role_reads = []
+		real = approval.has_role_profile
+
+		def counting(*args, **kwargs):
+			role_reads.append(args)
+			return real(*args, **kwargs)
+
+		with patch.object(approval, "has_role_profile", counting), \
+				patch.object(convert, "governing_form", side_effect=AssertionError("a form read per row")):
+			rows = self._as(ACC_USER, get_my_expense_requests)["requests"]
+
+		self.assertEqual({r["name"]: r["approves_bill_at_once"] for r in rows if r["name"] in names},
+		                 dict.fromkeys(names, True))
+		self.assertEqual(len(role_reads), 1)
 
 	def test_an_hr_reviewers_approval_gives_a_pending_bill(self):
 		out = self._as(HR_USER, approve_expense_request, self._raise()["name"])
