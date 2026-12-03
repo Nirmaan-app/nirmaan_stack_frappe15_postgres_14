@@ -61,7 +61,7 @@ _SPINE_MAX_OPEN = 40            # never list more than this many open preambles
 # Assignable classification targets (mirror review_screen._ASSIGNABLE_CLASSIFICATIONS):
 # subtotal_marker / header_repeat are parser-only detections, never AI targets.
 _ASSIGNABLE_CLASSIFICATIONS = frozenset({"line_item", "preamble", "note", "spacer"})
-# Rows that hold no children: a parent answer naming one is dropped (drop_impossible_parents).
+# Rows that hold no children: a parent answer naming one is dropped (drop_known_wrong_answers).
 _NEVER_PARENT = frozenset({"subtotal_marker", "spacer", "header_repeat"})
 _CONFIDENCE_VALUES = frozenset({"High", "Medium", "Low"})
 
@@ -954,19 +954,27 @@ def run_ai_pass(
                 output_tokens=total_out)
 
     _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
-    return drop_impossible_parents(all_suggestions, review_rows)
+    return drop_known_wrong_answers(all_suggestions, review_rows)
 
 
-def drop_impossible_parents(suggestions: list, review_rows: list) -> list:
-    """Drop a parent answer that names a total, blank or repeated-header row: those rows hold no children, so the
-    answer can only be wrong (on the train evaluation: 30 wrong "Check parent" flags a run, none right). The
-    row's type answer, if any, is kept."""
+def drop_known_wrong_answers(suggestions: list, review_rows: list) -> list:
+    """Drop the answers that are wrong as a rule, so they never become a flag. Measured on the 100
+    production-checked train sheets (ai_check_eval), three runs:
+      - a parent naming a total, blank or repeated-header row (those rows hold no children):
+        about 30 wrong "Check parent" flags a run, none right;
+      - a type answer on a row the parser read as a total: 13 wrong, none right;
+      - a type answer retyping a line_item as a note: 43 wrong, almost none right.
+    The other half of an answer (the parent when the type is dropped, and back) is kept."""
     kind = {_get(r, "row_index"): _effective_classification(r) for r in review_rows}
     out = []
     for s in suggestions:
         p = s.get("ai_suggested_parent")
         if p is not None and p >= 0 and kind.get(p) in _NEVER_PARENT:
             s = {**s, "ai_suggested_parent": None, "ai_parent_confidence": None}
+        own = kind.get(s.get("row_index"))
+        if s.get("ai_suggested_classification") and (
+                own == "subtotal_marker" or (own == "line_item" and s["ai_suggested_classification"] == "note")):
+            s = {**s, "ai_suggested_classification": None, "ai_classification_confidence": None}
         out.append(s)
     return out
 

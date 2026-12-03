@@ -871,23 +871,38 @@ class TestProgressAndRetries(unittest.TestCase):
         self.assertIn("[key removed]", log.call_args.kwargs["message"])
 
 
-class TestDropImpossibleParents(unittest.TestCase):
+class TestDropKnownWrongAnswers(unittest.TestCase):
     def test_a_parent_answer_naming_a_total_blank_or_header_row_is_dropped_and_the_type_kept(self):
-        from nirmaan_stack.services.boq_ai_assist import drop_impossible_parents
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
 
         rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
                 {"row_index": 2, "classification": "spacer"}, {"row_index": 3, "classification": "header_repeat"},
                 {"row_index": 4, "classification": "line_item"}]
         sug = [{"row_index": 4, "ai_suggested_parent": p, "ai_parent_confidence": "High",
-                "ai_suggested_classification": "note"} for p in (0, 1, 2, 3)]
-        out = drop_impossible_parents(sug, rows)
+                "ai_suggested_classification": "preamble"} for p in (0, 1, 2, 3)]
+        out = drop_known_wrong_answers(sug, rows)
         self.assertEqual([s["ai_suggested_parent"] for s in out], [0, None, None, None])
         self.assertEqual([s["ai_parent_confidence"] for s in out], ["High", None, None, None])
-        self.assertEqual({s["ai_suggested_classification"] for s in out}, {"note"})
+        self.assertEqual({s["ai_suggested_classification"] for s in out}, {"preamble"})
 
     def test_a_root_answer_and_no_parent_answer_pass_through(self):
-        from nirmaan_stack.services.boq_ai_assist import drop_impossible_parents
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
 
         sug = [{"row_index": 0, "ai_suggested_parent": -1, "ai_suggested_is_root": True},
                {"row_index": 0, "ai_suggested_parent": None}]
-        self.assertEqual(drop_impossible_parents(sug, [{"row_index": 0, "classification": "spacer"}]), sug)
+        self.assertEqual(drop_known_wrong_answers(sug, [{"row_index": 0, "classification": "spacer"}]), sug)
+
+    def test_a_type_answer_on_a_total_or_retyping_an_item_as_a_note_is_dropped_and_the_parent_kept(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
+                {"row_index": 2, "classification": "line_item"}, {"row_index": 3, "classification": "note"}]
+        sug = [{"row_index": 1, "ai_suggested_classification": "spacer", "ai_classification_confidence": "High",
+                "ai_suggested_parent": 0},
+               {"row_index": 2, "ai_suggested_classification": "note", "ai_classification_confidence": "Medium"},
+               {"row_index": 2, "ai_suggested_classification": "preamble", "ai_classification_confidence": "High"},
+               {"row_index": 3, "ai_suggested_classification": "line_item", "ai_classification_confidence": "High"}]
+        out = drop_known_wrong_answers(sug, rows)
+        self.assertEqual([s["ai_suggested_classification"] for s in out], [None, None, "preamble", "line_item"])
+        self.assertEqual(out[0]["ai_suggested_parent"], 0)
+        self.assertIsNone(out[1]["ai_classification_confidence"])

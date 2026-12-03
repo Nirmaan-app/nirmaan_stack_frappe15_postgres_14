@@ -338,7 +338,7 @@ def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) ->
         if failed:
             c["sheets with a failed chunk (scored without Claude)"] += 1
             sug = []
-        sug = _ai_modules()[0].drop_impossible_parents(sug, s["rows"])     # as run_ai_pass returns them
+        sug = _ai_modules()[0].drop_known_wrong_answers(sug, s["rows"])     # as run_ai_pass returns them
         view = apply_check(s["rows"], sug)
         excel_of = {r["row_index"]: r["source_row_number"] for r in s["rows"]}
         by_excel = {r["source_row_number"]: r["row_index"] for r in s["rows"]}
