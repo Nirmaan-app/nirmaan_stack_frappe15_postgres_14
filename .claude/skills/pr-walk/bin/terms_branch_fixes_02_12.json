@@ -1,0 +1,14 @@
+[
+ ["Credit note", "A vendor's paper that lowers what is owed on a PO. On this branch it goes in through Add Invoice: the user answers Invoice or Credit Note, and for a credit note whether goods were returned."],
+ ["Invoice Qty", "Per PO item, the quantity the counted invoices bill. A credit note for returned goods should lower it; a price-only credit note leaves it."],
+ ["Add Credit", "The separate credit-note button on the PO and WO pages before this branch. The branch removes it."],
+ ["Committed By", "A new column on a project's BoQ lists: who committed the BoQ's current sheet, and when. It reads \"Not committed\" when no sheet is current."],
+ ["Lost/Damaged", "An asset marked lost or damaged. This branch gives it its own tab on the category page and its own column on the Categories tab, and keeps it out of Unassigned."],
+ ["Download Approved Reports", "The commission-report button on the Project Tracker, called \"Bulk Approved Reports\" before this branch."],
+ ["HOD Document", "The handover documents of a project's systems, printed as PDFs from the HOD Tracker: an Inventory List and a Maintenance Checklist among them."],
+ ["Seal & signature", "The company's stamp image on a printed document. On this branch the Maintenance Checklist prints a blank space in its place."],
+ ["Pending Invoices Upload", "The Vendor Invoice Recon queue of card spends (Credit Card) and petty-cash lines (Cashbook) that still need their invoice."],
+ ["Payment Done", "The Project Payment & Expense tab of paid entries. Its Upload Inv and Edit Inv buttons attach or replace an expense's invoice."],
+ ["Joined PDF", "When two or more files are picked for one invoice, the server joins them, in the order shown, into one PDF of at most 25 MB and deletes the separate uploads."],
+ ["Before / after", "Before is the commit the branch starts from; after is the branch's last commit. Each runs on its own copy of the same data."]
+]
