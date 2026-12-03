@@ -11,7 +11,6 @@ import { ColumnDef } from "@tanstack/react-table";
 import { TruncatedText } from "@/components/common/TruncatedText";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/utils/FormatDate";
 import { formatForReport } from "@/utils/FormatPrice";
 import { dateFilterFn, facetedFilterFn } from "@/utils/tableFilters";
 
