@@ -8,11 +8,13 @@ Cashbook job still writes them on every line.
 The columns stay in the database: the already-run patch `v3_0.create_open_collect_payment_expenses` reads
 `stored_bill` (through `cashbook_open_lines.open_lines`) on a site that has not run it yet.
 
-Run: bench --site localhost run-tests --module nirmaan_stack.api.outflow_import.test_row_bill_fields_removed
+Run: DEVENV test --module nirmaan_stack.api.outflow_import.test_row_bill_fields_removed
 """
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+
+from nirmaan_stack.api.outflow_import.cashbook_open_lines import open_lines
 
 ROW = "Outflow Import Row"
 REMOVED = (
@@ -36,3 +38,17 @@ class TestRowBillFieldsStayRemoved(FrappeTestCase):
     def test_the_row_keeps_its_bill_links_and_not_copied_note(self):
         meta = frappe.get_meta(ROW)
         self.assertEqual([f for f in KEPT if not meta.get_field(f)], [], "the Cashbook job writes these")
+
+    def test_a_site_that_never_had_the_columns_still_lists_open_lines(self):
+        """A site set up after #1811 (CI's) never gets `stored_bill`, and the patches' `open_lines` must still run
+        there. The column is hidden inside this test's transaction (PostgreSQL DDL is transactional) and the rollback
+        brings it back with its data."""
+        frappe.db.rollback()
+        try:
+            if frappe.db.has_column(ROW, "stored_bill"):
+                frappe.db.sql(f'ALTER TABLE "tab{ROW}" RENAME COLUMN stored_bill TO stored_bill_hidden_by_test')
+            frappe.cache.hdel("table_columns", f"tab{ROW}")
+            self.assertEqual(open_lines(["Collect Payment"], lines=[]), [])
+        finally:
+            frappe.db.rollback()
+            frappe.cache.hdel("table_columns", f"tab{ROW}")

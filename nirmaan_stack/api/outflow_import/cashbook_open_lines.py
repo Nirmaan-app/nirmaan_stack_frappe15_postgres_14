@@ -69,10 +69,13 @@ def open_lines(kinds: Iterable[str], lines: list[str] | None = None) -> list[fra
     """Every open line of these statement Types (within `lines` when given), oldest first, with its import's
     uploader."""
     scope = "AND r.name IN %(lines)s" if lines is not None else ""
+    # `stored_bill` left the doctype (#1811); its column stays on a site that had it, where the open Collect
+    # payments patch files it. A site set up since never had the column, and no line there holds a bill.
+    stored_bill = "r.stored_bill" if frappe.db.has_column(ROW_DOCTYPE, "stored_bill") else "NULL AS stored_bill"
     return frappe.db.sql(
         f"""
         SELECT r.name, r.import_batch, r.transfer_id, r.amount, r.added_on, r.remarks, r.suggested_doctype,
-               r.suggested_expense_type, r.resolved_project, r.stored_bill, r.bill_links, b.uploaded_by
+               r.suggested_expense_type, r.resolved_project, {stored_bill}, r.bill_links, b.uploaded_by
         FROM "tabOutflow Import Row" r
         JOIN "tabOutflow Import Batch" b ON b.name = r.import_batch AND b.source = %(source)s
         WHERE r.row_kind IN %(kinds)s AND r.row_status = %(open)s AND r.amount > 0

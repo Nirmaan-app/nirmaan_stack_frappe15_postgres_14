@@ -5,7 +5,7 @@ the parent PO's or WO's `invoice_data` JSON. Invoices are `Vendor Invoices` reco
 (`api/invoices/approve_vendor_invoice.py`), no screen called the endpoint, and #1811 drops the `invoice_data`
 column it wrote. These tests fail if it, or a frontend name for it, comes back.
 
-Run: bench --site localhost run-tests --module nirmaan_stack.api.tasks.test_invoice_task_endpoint_removed
+Run: DEVENV test --module nirmaan_stack.api.tasks.test_invoice_task_endpoint_removed
 """
 
 import importlib
@@ -22,7 +22,7 @@ class TestInvoiceTaskEndpointStaysRemoved(FrappeTestCase):
     def test_the_endpoint_is_gone(self):
         with self.assertRaises(ImportError, msg=WHY):
             importlib.import_module(OLD_PATH)
-        with self.assertRaises(Exception, msg=WHY):
+        with self.assertRaises(ImportError, msg=WHY):
             frappe.get_attr(f"{OLD_PATH}.update_invoice_task_status")
 
     def test_nothing_names_the_endpoint(self):
@@ -30,7 +30,8 @@ class TestInvoiceTaskEndpointStaysRemoved(FrappeTestCase):
         callers = []
         for top in ("nirmaan_stack", os.path.join("frontend", "src")):
             for root, dirs, files in os.walk(os.path.join(app, top)):
-                dirs[:] = [d for d in dirs if d != "node_modules"]
+                # patches/ is append-only history: a patch may name what it cleans up after, and calls nothing.
+                dirs[:] = [d for d in dirs if d not in ("node_modules", "patches")]
                 for name in files:
                     if name == os.path.basename(__file__) or not name.endswith((".py", ".ts", ".tsx")):
                         continue

@@ -21,6 +21,7 @@ drops them anyway) and plants the GST Hold fixture's `TEST-GSTH-*` rows, purged 
 import frappe
 from frappe.utils import getdate
 
+from nirmaan_stack.api.invoices.test_drop_invoice_data_patch import put_back_columns
 from nirmaan_stack.api.service_requests.generated_invoices import get_generated_invoices
 from nirmaan_stack.api.service_requests.test_generated_invoices import SR, GeneratedInvoiceTestCase
 from nirmaan_stack.patches.v3_0 import rename_work_order_legacy_print_invoice_fields as patch
@@ -33,26 +34,10 @@ class TestLegacyPrintInvoiceFieldsPatch(GeneratedInvoiceTestCase):
         super().setUp()
         self.wo = self._wo()
         frappe.db.commit()
-        self._put_back_old_columns()
-        self.addCleanup(self._drop_old_columns)
-        frappe.db.sql('UPDATE "tabService Requests" SET invoice_no = %s, invoice_date = %s WHERE name = %s',
+        put_back_columns(self, [(patch.TABLE, "invoice_no", "varchar(140)"), (patch.TABLE, "invoice_date", "date")])
+        frappe.db.sql(f'UPDATE "{patch.TABLE}" SET invoice_no = %s, invoice_date = %s WHERE name = %s',
                       (OLD_NO, "2025-04-30", self.wo))
         frappe.db.commit()
-
-    @staticmethod
-    def _put_back_old_columns():
-        frappe.db.sql_ddl('ALTER TABLE "tabService Requests" ADD COLUMN IF NOT EXISTS invoice_no varchar(140)')
-        frappe.db.sql_ddl('ALTER TABLE "tabService Requests" ADD COLUMN IF NOT EXISTS invoice_date date')
-        frappe.cache.hdel("table_columns", "tabService Requests")
-
-    @staticmethod
-    def _drop_old_columns():
-        """Leave the table as the patch does, whatever a failed test left."""
-        frappe.db.rollback()
-        frappe.db.sql_ddl('ALTER TABLE "tabService Requests" DROP COLUMN IF EXISTS invoice_no')
-        frappe.db.sql_ddl('ALTER TABLE "tabService Requests" DROP COLUMN IF EXISTS invoice_date')
-        frappe.db.commit()  # sql_ddl commits before its statement, not after: the purge's rollback would undo it
-        frappe.cache.hdel("table_columns", "tabService Requests")
 
     def test_the_saved_number_and_date_move_to_the_legacy_fields(self):
         patch.execute()
