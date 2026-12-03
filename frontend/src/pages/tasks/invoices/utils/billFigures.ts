@@ -4,6 +4,8 @@
  * (optional). The Approve dialog of Pending Approval and the Payment Done upload that approves at once both ask for
  * them; the server checks the same rule (`services/expense_bills/bill_details.require_details`).
  */
+import { z } from "zod";
+
 import type { ExpenseBillDocType } from "@/types/doctypes/ExpenseBill";
 
 /** The bill fields, named as on the Expense bill (and on Vendor Invoices). */
@@ -52,6 +54,19 @@ export const billFiguresErrors = (values: BillFigures): Partial<Record<BillFigur
     if (base === 0 && gst === 0) errors.invoice_base_amount = "Enter the bill's base amount; base and GST cannot both be 0.";
     return errors;
 };
+
+/** The form of the figures alone (Confirm on Details missing, #1816): `billFiguresErrors`'s rule. */
+export const billFiguresSchema = z.object({
+    invoice_amount: z.string(),
+    invoice_base_amount: z.string(),
+    invoice_gst_amount: z.string(),
+    supplier_name: z.string(),
+    supplier_gstin: z.string(),
+}).superRefine((values, ctx) => {
+    for (const [path, message] of Object.entries(billFiguresErrors(values))) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
+    }
+});
 
 /** The figures as the endpoints take them: trimmed text, blanks as null. */
 export const billFiguresPayload = (values: BillFigures): Record<BillFigureField, string | null> => ({

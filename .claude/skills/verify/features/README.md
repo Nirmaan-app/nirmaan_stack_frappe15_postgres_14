@@ -169,6 +169,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   spec #1812): the Approve dialog shows them prefilled from the bill's own values, else the read ones, and refuses
   Approve without the total, base and GST (GST 0 and no GSTIN allowed). Walked by
   `BIN/walk_expense_bill_details.py`.
+- [Details missing](./details_missing.md): All Invoices -> Cashbook / Credit Card's Details filter lists the latest
+  approved Expense bills lacking their total, base or GST; Confirm (Admin, Accountants) shows the file beside the
+  prefilled figures and saves them, leaving the approval as it is (#1816, spec #1812). Walked by
+  `BIN/walk_details_missing.py`.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber
