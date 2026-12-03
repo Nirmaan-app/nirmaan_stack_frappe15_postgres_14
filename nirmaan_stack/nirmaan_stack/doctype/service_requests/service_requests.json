@@ -201,19 +201,21 @@
    "description": "The number the retired \"Generate Tax Invoice\" dialog saved for the old \"SR Invoice\" print. Nothing writes it now. An \"RA-n\" in it still counts towards the next RA number of a generated invoice.",
    "fieldname": "legacy_print_invoice_no",
    "fieldtype": "Data",
-   "label": "Legacy Print Invoice Number"
+   "label": "Legacy Print Invoice Number",
+   "read_only": 1
   },
   {
    "description": "The date the retired \"Generate Tax Invoice\" dialog saved for the old \"SR Invoice\" print. Nothing writes it now.",
    "fieldname": "legacy_print_invoice_date",
    "fieldtype": "Date",
-   "label": "Legacy Print Invoice Date"
+   "label": "Legacy Print Invoice Date",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 13:54:08.557497",
+ "modified": "2026-12-03 17:55:53.947472",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Service Requests",

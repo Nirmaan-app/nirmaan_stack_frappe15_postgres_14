@@ -5,7 +5,7 @@
 
 It held a PO's or WO's invoices as JSON before v3.0 moved them to `Vendor Invoices`
 (`v3_0.migrate_invoices_to_vendor_invoices`). No doctype has had the field since, and its last writer, the
-`update_invoice_task_status` endpoint, is removed in the same change; the column was left behind because a model
+invoice approval Task endpoint of `api/tasks/update_task_status.py`, is removed in the same change; the column was left behind because a model
 sync never drops one.
 
 This patch is **destructive**: the entries the v3.0 migration did not match to a Vendor Invoice go with the column.
