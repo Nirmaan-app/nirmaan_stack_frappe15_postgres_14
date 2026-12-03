@@ -718,13 +718,18 @@ PM raises  ->  Pending Approval  ->  routed reviewer
   too, so **no form may name a section `invoice`**; it never reaches the ledger description
   (`flatten_source_data(skip_sections=)`, `undeclared_pairs`). Approval copies it onto the Expense's
   invoice columns (`convert.create_ledger_row`; a form slot with `maps_to: invoice_attachment` is read
-  only for requests raised before, and the dialog no longer shows such a slot). **A missing invoice
+  only for requests raised before, and the dialog no longer shows such a slot). **Its file becomes the
+  Expense's Expense bill** through `expense_bills.receive.receive_bill` (#1818): Approved in the reviewer's name,
+  with the total, base and GST the approve dialog then asks for, when the reviewer approves Expense bills
+  (`convert.approves_bill_at_once`, the list's `approves_bill_at_once`); Pending otherwise (HR review, Records
+  without review). **A missing invoice
   date or number is a warning, never a refusal**: `flatten.invoice_warnings`, returned as `warnings`
   by create, update and Add invoice. **Added later** from the request's page
   (`/expense/requests/<name>`, `read.get_expense_request`) by the raiser or an Admin, until the Expense
   is Paid (`invoice.invoice_refusal`, the one rule; refused on a Rejected request).
   `invoice.add_request_invoice` REPLACES the request's invoice and writes the same three columns on
-  its Expense (`doc.save`, hooks fire). The file is uploaded when picked, so Gemini
+  its Expense (`expense_decision.save_raiser_invoice` -> `expense_bills.receive.put_invoice`: a new file is a
+  Pending Expense bill, #1818). The file is uploaded when picked, so Gemini
   (`invoice_autofill.extract_invoice_fields`) can fill the date and number; the amount is never
   filled, a differing total only warns (`utils/newExpenseForm.invoiceNotes`).
 - **A request reads against the form it was filled with (#1503, ADR-0016 decision 1).** Create and

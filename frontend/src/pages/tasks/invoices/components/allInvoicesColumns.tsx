@@ -18,6 +18,7 @@ import {
 import { billCheckText } from "../utils/expenseBillApprovalView";
 import {
     BillCheckResultCell, FileLinkCell, InvoiceNoDateCell, MoneyCell, invoiceNoDateText, rightAlignedHeader,
+    spendDate,
 } from "./ExpenseBillCells";
 
 interface AllExpenseBillColumnOptions {
@@ -59,8 +60,8 @@ export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOpti
         accessorKey: "payment_date",
         size: 120,
         header: ({ column }) => <DataTableColumnHeader column={column} title="Spend date" />,
-        cell: ({ row }) => <div className="whitespace-nowrap">{formatDate(row.original.payment_date)}</div>,
-        meta: { exportHeaderName: "Spend date", exportValue: (row: AllExpenseBillRow) => formatDate(row.payment_date) },
+        cell: ({ row }) => <div className="whitespace-nowrap">{spendDate(row.original.payment_date)}</div>,
+        meta: { exportHeaderName: "Spend date", exportValue: (row: AllExpenseBillRow) => spendDate(row.payment_date) },
     },
     {
         accessorKey: "expense",

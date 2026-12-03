@@ -13,8 +13,9 @@ import type { BillCheck } from "@/types/NirmaanStack/ExpenseBill";
 
 import { type BillFigureField, billFiguresDefaults, billFiguresErrors } from "./billFigures";
 
-/** The two pills of expense bills; the value the list endpoint takes as `kind`. */
-export type ExpenseBillKind = "cashbook" | "card";
+/** The three pills of expense bills (Other expenses: an ordinary expense's bill, #1818); the value the list endpoint
+ *  takes as `kind`. */
+export type ExpenseBillKind = "cashbook" | "card" | "other";
 
 /** One Expense bill waiting for a person, as `get_pending_expense_bills` returns it. */
 export interface PendingExpenseBillRow {
@@ -23,7 +24,8 @@ export interface PendingExpenseBillRow {
     expense: string;
     expense_doctype: "Project Expenses" | "Non Project Expenses";
     /** The spend date. */
-    payment_date: string;
+    /** None on an Other expenses bill whose Expense is not paid yet (#1818). */
+    payment_date: string | null;
     /** The amount of the statement line the bill was compared against. */
     line_amount: number;
     /** The bill's total (incl. GST) the reader found; null unless the bill was compared (Matched / Mismatched). */

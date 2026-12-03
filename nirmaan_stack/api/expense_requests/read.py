@@ -22,7 +22,7 @@ from nirmaan_stack.api.expense_requests.access import (
 	opens_expenses,
 	records_without_review,
 )
-from nirmaan_stack.api.expense_requests.convert import target_doctype, target_status
+from nirmaan_stack.api.expense_requests.convert import approves_bill_at_once, target_doctype, target_status
 from nirmaan_stack.api.expense_requests.delete import can_delete
 from nirmaan_stack.api.expense_requests.flatten import (
 	NATIVE_INVOICE_SECTION,
@@ -131,6 +131,9 @@ def get_my_expense_requests(status: str | None = None, limit: int = 200):
 		r["payee_rule"] = payee_rules.get(r["type"]) or NOT_ASKED
 		r["target_doctype"] = target_doctype(frappe._dict(r))
 		r["target_status"] = target_status(frappe._dict(r), user)
+		# Whether approving it approves its invoice as an Expense bill in the caller's name at once (#1818): the
+		# dialog then asks for the bill's total, base and GST. Only on a row the caller may review.
+		r["approves_bill_at_once"] = bool(r["can_review"]) and approves_bill_at_once(frappe._dict(r), user)
 
 	return {"role_profile": profile, "requests": rows}
 

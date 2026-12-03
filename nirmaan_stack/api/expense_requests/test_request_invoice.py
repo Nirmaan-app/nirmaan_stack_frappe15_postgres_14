@@ -21,6 +21,7 @@ from nirmaan_stack.api.expense_requests.invoice import add_request_invoice
 from nirmaan_stack.api.expense_requests.read import get_expense_request
 from nirmaan_stack.api.expense_requests.review import approve_expense_request, reject_expense_request
 from nirmaan_stack.api.expense_requests.test_expense_requests import _make_user
+from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_request_bills
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.expense_decision import decide
 from nirmaan_stack.services.expense_type_flag_guard import ExpenseTypeFlagGuard
@@ -101,6 +102,8 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		routing.clear_cache()
+		# Approved by the Administrator, a bill approver, a request's invoice is an Expense bill approved at once (#1818).
+		purge_request_bills(self, {"type": ["in", [self.expense_type, self.standard_type]]})
 
 	def tearDown(self):
 		routing.clear_cache()
@@ -130,7 +133,7 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 
 	def test_an_invoice_raised_with_the_request_appears_on_the_expense(self):
 		res = self._raise(_answers({"invoice_date": "2026-10-01", "invoice_ref": "GN/24/118"}, [FILE]))
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 
 		row = self._expense(out["created_expense"])
 		self.assertEqual(row.invoice_attachment, FILE)
@@ -160,14 +163,14 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 			"The invoice date is missing. Add it if you can.",
 			"The invoice number is missing. Add it if you can.",
 		])
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		self.assertEqual(self._expense(out["created_expense"]).invoice_attachment, FILE)
 
 	# --- added later ----------------------------------------------------------------------
 
 	def test_an_invoice_added_after_approval_updates_the_expense(self):
 		res = self._raise(_answers())
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 
 		later = self._add_later(res["name"], invoice_attachment=LATER_FILE,
 		                        invoice_date="2026-10-05", invoice_ref="GN/24/120")
@@ -180,7 +183,7 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 
 	def test_adding_an_invoice_to_a_paid_expense_is_refused(self):
 		res = self._raise(_answers())
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		_pay(out["created_expense"])
 
 		with self.assertRaises(frappe.ValidationError):
@@ -192,7 +195,7 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 		"""Story 15's cut-off is Paid, not money leaving the bank: an Expense marked done (Reconciliation
 		Pending) still takes the raiser's invoice; once Paid it is refused."""
 		res = self._raise(_answers())
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		expense = out["created_expense"]
 		decide("Non Project Expenses", expense, "mark_done", "Administrator")
 		self.assertEqual(frappe.db.get_value("Non Project Expenses", expense, "status"),
@@ -216,7 +219,7 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 			"The invoice number is missing. Add it if you can.",
 		])
 
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		self.assertEqual(self._expense(out["created_expense"]).invoice_attachment, LATER_FILE)
 
 	def test_only_the_raiser_or_an_admin_adds_the_invoice(self):
@@ -248,7 +251,7 @@ class TestRequestInvoice(ExpenseTypeFlagGuard, FrappeTestCase):
 		self.assertTrue(page["can_add_invoice"])
 		self.assertIsNone(page["expense"])
 
-		out = approve_expense_request(res["name"])
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		self._add_later(res["name"], invoice_attachment=LATER_FILE, invoice_ref="R-9")
 		_pay(out["created_expense"])
 

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { BillCheckResultCell, FileLinkCell, MoneyCell } from "./ExpenseBillCells";
+import { BillCheckResultCell, FileLinkCell, MoneyCell, spendDate } from "./ExpenseBillCells";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,5 +42,11 @@ describe("the expense bill tables' shared cells", () => {
         expect(show(<BillCheckResultCell row={{ bill_check: "Mismatched", bill_check_reason: "Totals differ." }} />).textContent)
             .toBe("MismatchedTotals differ.");
         expect(show(<BillCheckResultCell row={{ bill_check: "Matched", bill_check_reason: null }} />).textContent).toBe("Matched");
+    });
+
+    it("show the spend date, and -- for an Other expenses bill whose Expense is not paid yet (#1818)", () => {
+        expect(spendDate("2026-11-05")).toBe("05-Nov-2026");
+        expect(spendDate(null)).toBe("--");
+        expect(spendDate("")).toBe("--");
     });
 });

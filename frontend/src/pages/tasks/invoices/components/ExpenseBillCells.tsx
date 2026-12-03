@@ -68,3 +68,6 @@ export const InvoiceNoDateCell = ({ row }: InvoiceNoDateCellProps) => (
 /** The export value of the invoice number and date: "<number> / <date>", either left out when missing. */
 export const invoiceNoDateText = (row: InvoiceNoDateCellProps["row"]): string =>
     [row.invoice_no ?? "", row.invoice_date ? formatDate(row.invoice_date) : ""].filter(Boolean).join(" / ");
+
+/** The spend date, or "--" when the Expense is not paid yet (an Other expenses bill can be, #1818). */
+export const spendDate = (date: string | null | undefined): string => (date ? formatDate(date) : "--");

@@ -51,7 +51,7 @@ def _require_approver() -> str:
 
 @frappe.whitelist()
 def get_pending_expense_bills(kind: str) -> list[dict]:
-    """The expense bills waiting for a person on pill `kind` ("cashbook" or "card"), newest bill first.
+    """The expense bills waiting for a person on pill `kind` ("cashbook", "card" or "other", #1818), newest bill first.
 
     Each row: `name` (the Expense bill), `expense`, `expense_doctype`, `payment_date` (the spend date), `line_amount`, `read_total`
     (None unless the bill was compared: Matched or Mismatched), `bill_check` and `bill_check_reason`, `invoice_no` and `invoice_date` (to approve

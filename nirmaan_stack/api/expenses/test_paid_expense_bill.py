@@ -169,14 +169,3 @@ class TestReplacingAWalletSpendsBill(ReplaceOnPaymentDone, CashbookInvoiceCase):
         self.assertEqual(frappe.db.get_value(BILL, first, "is_latest"), 0)
         self.assertEqual(frappe.db.get_value(PE, self.pe, "invoice_attachment"), url)
 
-
-class TestOtherPaidExpenses(ReplaceOnPaymentDone, CardBillCase):
-    def test_an_expense_that_is_no_wallet_or_card_spend_gets_no_expense_bill(self):
-        hand_keyed = self._expense(None, amount=900)  # no statement: a hand-keyed Paid expense
-        lead = self.users.make(ACCOUNTANT_LEAD)
-
-        url = self._replace(lead, NPE, hand_keyed)
-
-        self.assertEqual(bills_of(NPE, hand_keyed), [])
-        self.assertEqual(frappe.db.get_value(NPE, hand_keyed, ["invoice_attachment", "invoice_ref"]), (url, "TYPED-77"))
-        self.assertEqual(readings_queued(self.jobs), [])

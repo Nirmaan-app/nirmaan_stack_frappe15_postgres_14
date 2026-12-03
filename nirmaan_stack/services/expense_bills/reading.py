@@ -36,6 +36,8 @@ from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.bill_check import (
     CHECKING,
     NOT_READ,
+    STATEMENT_LINE,
+    THE_EXPENSE,
     BillRead,
     BillVerdict,
     ReadFailed,
@@ -155,11 +157,13 @@ def read_again(bill: str) -> None:
 def check_expense_bill(bill: str) -> None:
     """THE JOB: read one Checking Expense bill and record its Bill check. Does nothing for a bill another job
     claimed or one already decided."""
-    claimed = claim(BILL_DOCTYPE, bill, "bill_file, line_amount")
+    claimed = claim(BILL_DOCTYPE, bill, "bill_file, line_amount, statement_line")
     if claimed is None:
         return
     reading = read_or_fail(claimed.bill_file, f"Expense bill {bill}")
-    verdict = check_bill(reading.read, money(claimed.line_amount))
+    # A bill with no statement line (an ordinary expense's, #1818) was compared with the expense's own amount.
+    against = STATEMENT_LINE if claimed.statement_line else THE_EXPENSE
+    verdict = check_bill(reading.read, money(claimed.line_amount), against=against)
     try:
         record_check(bill, reading, verdict)
         frappe.db.commit()

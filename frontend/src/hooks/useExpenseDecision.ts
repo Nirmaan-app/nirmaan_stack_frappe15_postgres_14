@@ -1,4 +1,4 @@
-import { useFrappeGetCall, useFrappePostCall, useFrappeUpdateDoc } from "frappe-react-sdk";
+import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { useCallback, useMemo } from "react";
 
 import {
@@ -89,13 +89,36 @@ export function useExpenseEditAccess(): readonly string[] {
   return useExpenseFieldAccess().editable_statuses;
 }
 
+type ExpenseDoctype = "Project Expenses" | "Non Project Expenses";
+
+/** The edit dialogs' save (`api/expenses/expense_edit.save_expense_edit`, #1818). */
+export const SAVE_EXPENSE_EDIT_API = "nirmaan_stack.api.expenses.expense_edit.save_expense_edit";
+
+/**
+ * The save of an Expense's edit dialogs (Edit Project / Non-Project Expense, Update Invoice Details, the pay dialog's
+ * plain update), in place of the REST resource API (#1818): the server saves the fields with the caller's
+ * permissions, and a new invoice file becomes the Expense's Expense bill. `values` take null to clear a field.
+ */
+export function useSaveExpenseEdit(doctype: ExpenseDoctype) {
+  const { call, loading } = useFrappePostCall(SAVE_EXPENSE_EDIT_API);
+
+  const save = useCallback(
+    async (name: string, values: Record<string, unknown>): Promise<void> => {
+      await call({ doctype, name, values });
+    },
+    [call, doctype],
+  );
+
+  return { save, loading };
+}
+
 /**
  * The save of both ledgers' pay dialog (`UpdatePaymentDetailsDialog`): Mark as Paid sends the payment
  * and the invoice details to the decision call as ONE write, so a refused Mark as Paid saves nothing;
- * a plain update of the payment details is an ordinary save.
+ * a plain update of the payment details is the edit dialogs' save (`useSaveExpenseEdit`).
  */
-export function useSavePaymentDetails(doctype: "Project Expenses" | "Non Project Expenses") {
-  const { updateDoc, loading: updating } = useFrappeUpdateDoc();
+export function useSavePaymentDetails(doctype: ExpenseDoctype) {
+  const { save: saveEdit, loading: updating } = useSaveExpenseEdit(doctype);
   const { decideOne, loading: deciding } = useExpenseDecision();
 
   const save = useCallback(
@@ -103,10 +126,10 @@ export function useSavePaymentDetails(doctype: "Project Expenses" | "Non Project
       if (markAsPaid) {
         await decideOne(name, "mark_paid", splitMarkPaid(form));
       } else {
-        await updateDoc(doctype, name, form);
+        await saveEdit(name, form);
       }
     },
-    [decideOne, updateDoc, doctype],
+    [decideOne, saveEdit],
   );
 
   return { save, loading: updating || deciding };
