@@ -11,6 +11,10 @@ export type VendorType = (typeof VENDOR_TYPES)[number];
 
 export const isExpenseVendor = (vendorType: string | null | undefined): boolean => vendorType === EXPENSE_VENDOR;
 
+/** Must a Vendor of this type have a GSTIN? Every type but Service (an Expense Vendor is made from one). */
+export const requiresGst = (vendorType: string | null | undefined): boolean =>
+    VENDOR_TYPES.some((type) => type === vendorType && type !== "Service");
+
 /** The `get_counts` specs behind the dashboards' Total Vendors card: every Vendor, and the Expense Vendors. */
 export const VENDOR_COUNT_SPECS: CountSpec[] = [
     { key: "vendors", doctype: "Vendors" },

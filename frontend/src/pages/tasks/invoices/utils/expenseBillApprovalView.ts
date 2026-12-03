@@ -11,7 +11,7 @@ import { z } from "zod";
 import { NOT_SET_FACET_VALUE } from "@/components/data-table/facetConfig";
 import type { BillCheck } from "@/types/NirmaanStack/ExpenseBill";
 
-import { type BillFigureField, billFiguresDefaults, billFiguresErrors } from "./billFigures";
+import { type BillFigureField, billFiguresDefaults, billFiguresFields, refineBillFigures } from "./billFigures";
 
 /** The three pills of expense bills (Other expenses: an ordinary expense's bill, #1818); the value the list endpoint
  *  takes as `kind`. */
@@ -72,21 +72,12 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
  * The approve form: the number and date are optional; a date is a calendar date no later than `today` (yyyy-mm-dd).
  * The total, base and GST are required, the supplier name and GSTIN optional (`billFigures`).
  */
-export const approveBillSchema = (today: string) => z.object({
+export const approveBillSchema = (today: string) => billFiguresFields.extend({
     invoice_no: z.string().trim(),
     invoice_date: z.string()
         .refine((v) => v === "" || (ISO_DATE.test(v) && !Number.isNaN(Date.parse(v))), "Give the date as a calendar date.")
         .refine((v) => !ISO_DATE.test(v) || v <= today, "The invoice date cannot be after today."),
-    invoice_amount: z.string(),
-    invoice_base_amount: z.string(),
-    invoice_gst_amount: z.string(),
-    supplier_name: z.string(),
-    supplier_gstin: z.string(),
-}).superRefine((values, ctx) => {
-    for (const [path, message] of Object.entries(billFiguresErrors(values))) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
-    }
-});
+}).superRefine(refineBillFigures);
 export type ApproveBillValues = z.infer<ReturnType<typeof approveBillSchema>>;
 
 /** The reject form: a reason is required. */

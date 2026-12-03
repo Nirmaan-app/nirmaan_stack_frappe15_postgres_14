@@ -55,18 +55,25 @@ export const billFiguresErrors = (values: BillFigures): Partial<Record<BillFigur
     return errors;
 };
 
-/** The form of the figures alone (Confirm on Details missing, #1816): `billFiguresErrors`'s rule. */
-export const billFiguresSchema = z.object({
+/** The figures' fields as text, before `billFiguresErrors`'s rule: a form that asks for more extends it, then
+ *  refines with `refineBillFigures` (the Approve form, `expenseBillApprovalView.approveBillSchema`). */
+export const billFiguresFields = z.object({
     invoice_amount: z.string(),
     invoice_base_amount: z.string(),
     invoice_gst_amount: z.string(),
     supplier_name: z.string(),
     supplier_gstin: z.string(),
-}).superRefine((values, ctx) => {
+});
+
+/** `billFiguresErrors`'s rule as zod issues, one per field. */
+export const refineBillFigures = (values: BillFigures, ctx: z.RefinementCtx): void => {
     for (const [path, message] of Object.entries(billFiguresErrors(values))) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
     }
-});
+};
+
+/** The form of the figures alone (Confirm on Details missing, #1816): `billFiguresErrors`'s rule. */
+export const billFiguresSchema = billFiguresFields.superRefine(refineBillFigures);
 
 /** The figures as the endpoints take them: trimmed text, blanks as null. */
 export const billFiguresPayload = (values: BillFigures): Record<BillFigureField, string | null> => ({

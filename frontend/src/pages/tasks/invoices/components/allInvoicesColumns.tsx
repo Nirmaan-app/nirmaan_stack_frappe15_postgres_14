@@ -79,9 +79,9 @@ export const getAllExpenseBillColumns = ({ readAgain, onConfirm }: AllExpenseBil
     {
         accessorKey: "line_amount",
         size: 120,
-        header: rightAlignedHeader<AllExpenseBillRow>("Line amount"),
+        header: rightAlignedHeader<AllExpenseBillRow>("Compared amount"),
         cell: ({ row }) => <MoneyCell value={row.original.line_amount} />,
-        meta: { exportHeaderName: "Line amount", exportValue: (row: AllExpenseBillRow) => formatForReport(row.line_amount), isNumeric: true },
+        meta: { exportHeaderName: "Compared amount", exportValue: (row: AllExpenseBillRow) => formatForReport(row.line_amount), isNumeric: true },
     },
     {
         accessorKey: "read_total",

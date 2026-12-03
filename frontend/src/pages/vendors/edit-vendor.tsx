@@ -24,7 +24,7 @@ import { VendorTdsRateHint } from "./components/VendorTdsRateHint";
 import { VendorMsmeFields } from "./components/VendorMsmeFields";
 import { msmeValuesToSave, readMsmeJson } from "./utils/msme";
 import { getVendorFormSchema } from "./utils/editVendorSchema";
-import { isExpenseVendor } from "@/utils/vendorTypes";
+import { isExpenseVendor, requiresGst } from "@/utils/vendorTypes";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useEditVendorData, usePincodeData, useExistingVendors } from './data/useVendorQueries';
 import { useUpdateVendorDoc } from './data/useVendorMutations';
@@ -199,7 +199,7 @@ export const EditVendor: React.FC<EditVendorProps> = ({ toggleEditSheet, onRenam
   const tdsChangeNote = tdsRateChangeNote(data?.tds_deduction_percentage, form.watch("tds_deduction_percentage"));
   // A PAN another vendor already holds is allowed — warn, never block.
   const samePanVendors = findVendorsByPan(existingVendors, watchedPan);
-  const gstRequired = vendorChange || ["Material", "Material & Service", "Expense Vendor"].includes(data?.vendor_type ?? "");
+  const gstRequired = vendorChange || requiresGst(data?.vendor_type);
 
   return (
     <div className="flex-1 space-y-4">

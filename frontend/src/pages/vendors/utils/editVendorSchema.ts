@@ -53,20 +53,6 @@ export const getVendorFormSchema = ({ vendorType, existingVendors, pincodeData: 
                 message: "Address Line 1 Required"
             })),
         address_line_2: z.string().optional(),
-        // vendor_city: z
-        //     .string({
-        //         required_error: "Must Provide City"
-        //     })
-        //     .min(1, {
-        //         message: "Must Provide City"
-        //     }),
-        // vendor_state: z
-        //     .string({
-        //         required_error: "Must Provide State"
-        //     })
-        //     .min(1, {
-        //         message: "Must Provide State"
-        //     }),
         pin: optionalForExpense(z
             .string({
                 required_error: "Must provide pincode"
@@ -103,16 +89,6 @@ export const getVendorFormSchema = ({ vendorType, existingVendors, pincodeData: 
             .min(10, { message: "Alternate mobile number must be of 10 digits" })
             .optional()
             .or(z.literal("")),
-        // vendor_gst: z
-        //     .string({
-        //         required_error: "Vendor GST Required"
-        //     })
-        //     .min(1, {
-        //         message: "Vendor GST Required"
-        //     })
-        //     .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}[Z]{1}[0-9A-Z]{1}$/, {
-        //         message: "Invalid GST format. Example: 22AAAAA0000A1Z5"
-        //     }),
         // GST required unless Service; PAN required for every vendor.
         ...vendorTaxIdSchemas(existingVendors, service),
         // MSME (Udyam) details: optional, but ID and certificate come together (refineMsmePair).

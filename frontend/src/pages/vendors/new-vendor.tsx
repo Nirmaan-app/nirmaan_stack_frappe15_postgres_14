@@ -29,6 +29,7 @@ import { usePincodeData, useExistingVendors } from './data/useVendorQueries'
 import { useCreateVendorAndAddress } from './data/useVendorMutations'
 import { ListChecks, ListRestart } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
+import { flushSync } from "react-dom"
 import { useForm } from "react-hook-form"
 import { useNavigate } from "react-router-dom"
 import * as z from "zod"
@@ -189,17 +190,19 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
     const offeredVendor = promotableVendor(existingVendors, watchedGst)
     const promotingVendor = offeredVendor && offeredVendor.name === promotion ? offeredVendor : undefined
 
+    // The GST's message depends on the accepted promotion: render with the new schema at once (`flushSync`, so the
+    // form's resolver has it), then check the GST again.
+    const changePromotion = (next: string | null) => {
+        flushSync(() => setPromotion(next))
+        if (form.getValues("vendor_gst")) form.trigger("vendor_gst")
+    }
+
     const acceptPromotion = (vendor: Vendors) => {
-        setPromotion(vendor.name)
+        changePromotion(vendor.name)
         // The bill's supplier name and the GSTIN's PAN start the form; the user may change them.
         if (!form.getValues("vendor_name") && vendor.vendor_name) form.setValue("vendor_name", vendor.vendor_name, { shouldValidate: true })
         if (!form.getValues("vendor_pan") && vendor.vendor_pan) form.setValue("vendor_pan", vendor.vendor_pan, { shouldValidate: true })
     }
-
-    // The GST's message depends on the accepted promotion: check it again once the schema has it.
-    useEffect(() => {
-        if (form.getValues("vendor_gst")) form.trigger("vendor_gst")
-    }, [promotion])
 
     useEffect(() => {
         if (service) {
@@ -478,7 +481,7 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
                                                     Promoting the Expense Vendor <span className="font-semibold">{offeredVendor.vendor_name}</span> ({offeredVendor.name}).
                                                     Submit makes it a {vendorType} Vendor with this form's details. It keeps its ID, and its bills stay linked.
                                                 </p>
-                                                <Button type="button" variant="outline" size="sm" onClick={() => setPromotion(null)}>
+                                                <Button type="button" variant="outline" size="sm" onClick={() => changePromotion(null)}>
                                                     Don't promote
                                                 </Button>
                                             </>
