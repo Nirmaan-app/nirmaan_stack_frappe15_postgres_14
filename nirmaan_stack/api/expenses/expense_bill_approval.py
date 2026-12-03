@@ -5,7 +5,9 @@
 GLOSSARY *Expense bill approval*, ADR-0045).
 
 URLs: /api/method/nirmaan_stack.api.expenses.expense_bill_approval.<get_pending_expense_bills | approve_expense_bill |
-reject_expense_bill | read_expense_bill_again>
+reject_expense_bill | read_expense_bill_again | get_expense_bill_to_confirm | confirm_expense_bill>
+
+Confirm (#1816) completes an approved bill listed in All Invoices' Details missing filter, by the same approvers.
 
 Gate: the Vendor Invoice approvers (`role_profiles.INVOICE_APPROVAL_PROFILES`: Admin, Accountant, Accountant Lead),
 checked here on the server, not only by the screen. Read again (#1645): Admin and Accountant Lead
@@ -17,7 +19,12 @@ import frappe
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.approval import approve_bill, reject_bill
 from nirmaan_stack.services.expense_bills.bill_check import CHECKING
-from nirmaan_stack.services.expense_bills.bill_details import DETAIL_FIELDS, prefill_sql, require_details
+from nirmaan_stack.services.expense_bills.bill_details import (
+    DETAIL_FIELDS,
+    confirm_bill,
+    prefill_sql,
+    require_details,
+)
 from nirmaan_stack.services.expense_bills.bill_rows import KINDS, bill_rows_sql
 from nirmaan_stack.services.expense_bills.reading import read_again
 from nirmaan_stack.services.expense_invoices import require_profile
@@ -102,6 +109,48 @@ def approve_expense_bill(
     user = _require_approver()
     details = require_details(invoice_amount, invoice_base_amount, invoice_gst_amount, supplier_name, supplier_gstin)
     approve_bill(bill, invoice_no, invoice_date, details, user)
+    frappe.db.commit()
+    return {"name": bill}
+
+
+@frappe.whitelist()
+def get_expense_bill_to_confirm(bill: str) -> dict:
+    """The Confirm view of Expense bill `bill` from Details missing (#1816): `name`, `bill_file`, and the values it
+    starts from, `invoice_amount`, `invoice_base_amount`, `invoice_gst_amount`, `supplier_name` and `supplier_gstin`
+    (the bill's own, else what was read, as the Approve form; None where neither has one).
+
+    Example: `{"bill": "EB-2026-00042"}` -> `{"name": "EB-2026-00042", "bill_file": "https://...", "invoice_amount":
+    1180.0, "invoice_base_amount": null, "invoice_gst_amount": null, "supplier_name": "A Shop", "supplier_gstin": null}`.
+    """
+    _require_approver()
+    columns = ", ".join(f"{sql} AS {column}" for column, sql in prefill_sql("b").items())
+    rows = frappe.db.sql(
+        f'SELECT b.name, b.bill_file, {columns} FROM "tab{BILL_DOCTYPE}" b WHERE b.name = %s', bill, as_dict=True
+    )
+    if not rows:
+        frappe.throw(f"Expense bill {bill} not found.", frappe.DoesNotExistError)
+    return rows[0]
+
+
+@frappe.whitelist(methods=["POST"])
+def confirm_expense_bill(
+    bill: str,
+    invoice_amount: str | None = None,
+    invoice_base_amount: str | None = None,
+    invoice_gst_amount: str | None = None,
+    supplier_name: str | None = None,
+    supplier_gstin: str | None = None,
+) -> dict:
+    """Confirm Expense bill `bill`, listed in Details missing (#1816): the total, base and GST are required (GST may
+    be 0, but base and GST not both 0), `supplier_name` and `supplier_gstin` optional, as on Approve. They become the
+    bill's own values and the bill leaves the list; its approval stays as it is.
+
+    Example: `{"bill": "EB-2026-00042", "invoice_amount": 1180, "invoice_base_amount": 1000, "invoice_gst_amount":
+    180, "supplier_name": "A Shop", "supplier_gstin": ""}` -> `{"name": "EB-2026-00042"}`.
+    """
+    _require_approver()
+    details = require_details(invoice_amount, invoice_base_amount, invoice_gst_amount, supplier_name, supplier_gstin)
+    confirm_bill(bill, details)
     frappe.db.commit()
     return {"name": bill}
 

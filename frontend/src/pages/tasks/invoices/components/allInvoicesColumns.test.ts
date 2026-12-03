@@ -16,6 +16,7 @@ const BILL: AllExpenseBillRow = {
     approved_on: null, rejected_by: "test-approver@example.com", rejected_by_name: "Test Approver", rejected_on: "2026-09-12 16:30:00", is_latest: 0, invoice_no: null, invoice_date: null,
     paid_by: "TEST HOLDER", project: null, project_name: null, uploaded_by: "walk-accountant@example.com",
     uploaded_by_name: "Walk Accountant", bill_file: "/private/files/bill.pdf", creation: "2026-09-11 10:00:00",
+    details_missing: 0,
 };
 
 const PORTER: PorterInvoiceListRow = {
@@ -42,7 +43,7 @@ describe("All Invoices -> Cashbook / Credit Card columns", () => {
     it("show what the spec lists, each id a field the server sorts or filters by", () => {
         expect(columns.map(idOf)).toEqual([
             "payment_date", "expense", "line_amount", "read_total", "invoice_no", "bill_check", "approval", "decided", "is_latest",
-            "paid_by", "project_name", "uploaded_by_name", "creation", "bill_file",
+            "details_missing", "paid_by", "project_name", "uploaded_by_name", "creation", "bill_file",
         ]);
     });
 
@@ -98,6 +99,35 @@ describe("Read again on All Invoices -> Cashbook / Credit Card", () => {
 
     it("has no column for someone who may not read a bill again", () => {
         expect((getAllExpenseBillColumns({}) as AnyColumn[]).map(idOf)).not.toContain("actions");
+    });
+});
+
+describe("Details missing on All Invoices -> Cashbook / Credit Card", () => {
+    const MISSING = {
+        ...BILL, details_missing: 1, approval: "Auto-approved", is_latest: 1, rejection_reason: null, rejected_by: null,
+        rejected_by_name: null, rejected_on: null, approved_by: "System", approved_on: "2026-09-13 09:15:00",
+    } as const;
+
+    const cellFor = (row: AllExpenseBillRow) => {
+        const confirmed: string[] = [];
+        const columns = getAllExpenseBillColumns({ onConfirm: (bill) => confirmed.push(bill.name) }) as AnyColumn[];
+        const el = render(columns, "details_missing", row);
+        const button = el.querySelector("button");
+        return { text: el.textContent, button, click: () => act(() => button?.click()), confirmed };
+    };
+
+    it("names a listed bill and opens Confirm on it", () => {
+        const cell = cellFor(MISSING);
+        expect(cell.text).toContain("Details missing");
+        expect(cell.button?.textContent).toBe("Confirm");
+        cell.click();
+        expect(cell.confirmed).toEqual(["EB-2026-00001"]);
+    });
+
+    it("is blank on a bill that is not listed", () => {
+        const cell = cellFor({ ...MISSING, details_missing: 0 });
+        expect(cell.text).toBe("");
+        expect(cell.button).toBeNull();
     });
 });
 
