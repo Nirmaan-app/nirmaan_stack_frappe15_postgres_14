@@ -173,7 +173,8 @@ class TestAttachingInTheCreditCardTab(CardBillCase):
         _, name = self._attach()
 
         with patch.object(reading, "_fill_expense", side_effect=frappe.ValidationError("expense refused the save")):
-            run_reading(name, FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9))))
+            # Its base and GST read: the system approves it, so it fills the Expense (whose save fails here).
+            run_reading(name, FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9), **READ_SPLIT)))
 
         self.assertEqual(
             frappe.db.get_value(BILL, name, ["bill_check", "bill_check_reason", "status"]),
@@ -376,7 +377,7 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
 
     def test_a_matched_reading_filling_the_expense(self):
         _, name = self._attach()
-        reader = FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9)))
+        reader = FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9), **READ_SPLIT))
 
         taken = self._locks_taken(lambda: run_reading(name, reader))
 

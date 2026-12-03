@@ -14,9 +14,10 @@ under its row lock and committed before the reader is called. A second job for t
 started while the first still reads) finds it claimed and does nothing, so one bill is read once.
 
 A Matched bill is auto-approved (`approved_by` "System", as an auto-approved Vendor Invoice) when its base and GST
-were read (spec #1812), and fills the bill's and the Expense's number and date, and the bill's total, supplier name,
-GSTIN, base and GST, where they are empty (a typed one stands) -- the Expense's only while it is still its
-latest bill. Every other bill stays Pending, and a result other than Matched writes nothing to the Expense. A bill
+were read (spec #1812), and fills the bill's number and date, total, supplier name, GSTIN, base and GST, where they
+are empty (a typed one stands). Only an approved one (by the system, now or on arrival) fills the Expense's number
+and date too, and only while it is still its latest bill. Every other bill stays Pending and writes nothing to the
+Expense: a person's Approve does. A bill
 the Cashbook import copied in was approved by the system on arrival (#1755): its result is recorded, and a Matched
 one fills as above. A bill a
 person approved before it was read (an approver's replace on Payment Done, #1643) keeps its approval and the number
@@ -219,10 +220,10 @@ def claim(doctype: str, name: str, columns: str, still_open=None) -> frappe._dic
 
 def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
     """The verdict on the bill (through the document layer, so a Version is kept), what was read in the bill's
-    `read_*` fields, and a Matched one's number and date on the bill and on its Expense, and its total, supplier name,
-    GSTIN, base and GST on the bill, each only where empty (what a person typed wins, as on the Expense;
-    `bill_details.fill_from_reading`). A Matched bill is auto-approved only when its base and GST were read
-    (`BillVerdict.auto_approves`, spec #1812 story 19).
+    `read_*` fields, and a Matched one's number and date, total, supplier name, GSTIN, base and GST on the bill, each
+    only where empty (what a person typed wins, as on the Expense; `bill_details.fill_from_reading`). A Matched bill
+    is auto-approved only when its base and GST were read (`BillVerdict.auto_approves`, spec #1812 story 19), and
+    only a bill the system approved puts its number and date on its Expense.
 
     Approval moves only a Pending bill: one a person approved or rejected while it was read keeps that decision, its
     number, date, total, base, GST and supplier, and its Expense is left alone. A bill the system approved on arrival
@@ -247,7 +248,9 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
         doc.update(system_approval())
     link_vendor(doc, trusted=verdict.matched and undecided)
     doc.save(ignore_permissions=True)
-    if undecided and verdict.matched and doc.is_latest and expense is not None:
+    # Only a bill the system approves (now, or on arrival) fills its Expense, as before spec #1812: one left Pending
+    # waits for a person, whose Approve writes the number and date (`approval.approve_bill`).
+    if undecided and verdict.matched and doc.status == APPROVED and doc.is_latest and expense is not None:
         _fill_expense(expense, doc, verdict)
 
 

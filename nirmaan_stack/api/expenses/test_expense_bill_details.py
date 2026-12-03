@@ -123,6 +123,23 @@ class TestAutoApproval(CardBillCase):
         listed = self._as(self.users.make(ACCOUNTANT), get_pending_expense_bills, "card")
         self.assertIn(bill, {r["name"] for r in listed})
 
+    def test_a_matched_upload_left_pending_writes_nothing_to_the_expense_until_a_person_approves_it(self):
+        """As before spec #1812: only a bill the system approves fills its Expense's number and date; one left
+        Pending waits for the person, whose Approve writes them (#1812 review)."""
+        _, bill = self._attach()
+
+        run_reading(bill, FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9), supplier_name=SUPPLIER)))
+
+        self.assertEqual(frappe.db.get_value(BILL, bill, ["bill_check", "status", "invoice_no"]),
+                         ("Matched", "Pending", "INV-1"))
+        self.assertEqual(frappe.db.get_value(NPE, self.spend, ["invoice_ref", "invoice_date"]), (None, None))
+
+        self._as(self.users.make(ACCOUNTANT), approve_expense_bill, bill, invoice_amount="1180",
+                 invoice_base_amount="1000", invoice_gst_amount="180")
+
+        self.assertEqual(frappe.db.get_value(NPE, self.spend, ["invoice_ref", "invoice_date"]),
+                         ("INV-1", date(2026, 9, 9)))
+
 
 class TestApproveNeedsTheTotalBaseAndGst(CardBillCase):
     """A Mismatched bill waits; its Approve form starts from what was read, and the approver gives the figures."""
