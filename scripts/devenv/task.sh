@@ -33,7 +33,9 @@
 #                            Enter into the env's terminal, the way start reached the agent: the laptop's Orca (box.<box>
 #                            .orca), or the box's own (launch = box). An idle agent misses `orca orchestration send`.
 #                            Nothing changes when the box has no brief or no way to its terminals. With no terminal in
-#                            the env it STOPs after adding the note, and says so.
+#                            the env it STOPs after adding the note, and says so. It records when it ran, in TOLD beside
+#                            the brief: a report older than that is a draft for wait, watch, pick and prune, whatever
+#                            its Status says, until the agent writes it again.
 #   task.sh done <name>      bring the agent's commits back to the laptop and print its report, kept at
 #                            ${XDG_STATE_HOME:-~/.local/state}/devbox/reports/<name>.md (review, merge and
 #                            push stay with you), and, for a box launch, who started it as which account
@@ -191,6 +193,11 @@ for n in "$@"; do
     END {w = "(^|[^a-z0-9])(provisional|in[ -]*progress)([^a-z0-9]|$)"
       if (tolower(s) ~ w && tolower(p) !~ w) p = p " (draft: Status says provisional or in progress further down)"
       print p}' ~/claude-artifacts/dod/box-"$n"/REPORT.md 2>/dev/null)"
+  # A report older than the last task.sh tell (its TOLD file) predates the note: a draft until the agent writes it
+  # again, whatever its Status says (#1837: on #1806 wait ended on the old BLOCKED report while the agent reworked).
+  # The note leads the row, so report_word reads DRAFT as its first word.
+  d=~/claude-artifacts/dod/box-"$n"
+  [ ! "$d/TOLD" -nt "$d/REPORT.md" ] || [ ! -f "$d/REPORT.md" ] || line="(draft: written before the last task.sh tell) $line"
   printf '%s\t%s\t%s\t%s\t%s\n' "$n" "$alive" "$dod" "${idle:--}" "$line"
 done
 # One more row, "@hooks\t<core.hooksPath>", from the box checkout's shared git config. Anything but the relative
@@ -862,7 +869,8 @@ case "$CMD" in
     RC=0
     { printf '\n## Note from the laptop, %s\n\n%s' "$(date '+%Y-%m-%d %H:%M')" "$BODY"
       case "$BODY" in *$'\n') ;; *) echo ;; esac; } \
-      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\"" || RC=$?
+      | box_ssh "f=~/$DIR/BRIEF.md; [ -f \"\$f\" ] || exit 4; cat >> \"\$f\" && date '+%Y-%m-%d %H:%M:%S' > ~/$DIR/TOLD" \
+      || RC=$?
     case "$RC" in
       0) ok "the note is at the end of $BOX_NAME:~/$DIR/BRIEF.md" ;;
       3) exit 3 ;;
