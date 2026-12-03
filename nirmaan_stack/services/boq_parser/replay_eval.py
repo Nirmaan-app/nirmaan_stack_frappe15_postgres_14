@@ -189,13 +189,13 @@ def _features(cr) -> dict:
     }
 
 
-def _replay_boq(args: tuple[str, dict, str]) -> dict:
+def parse_dataset_boq(name: str, b: dict, data: str):
+    """Re-run this checkout's parser on one dataset BoQ with its saved sheet configs: (ParsedBoq, None), or
+    (None, error text). The workbook is read through a per-workbook reader cache (see _CachingReader)."""
     from nirmaan_stack.services.boq_parser import orchestrator
     from nirmaan_stack.services.boq_parser.config import MappingConfig, MasterBoqMetadata, SheetConfig
     from nirmaan_stack.services.boq_parser.workbook_repair import repair_in_place
 
-    name, b, data = args
-    t0 = time.monotonic()
     src = Path(data) / b["workbook"]
     cache_dir = Path(data) / "reader_cache"
     cache_dir.mkdir(exist_ok=True)
@@ -207,8 +207,6 @@ def _replay_boq(args: tuple[str, dict, str]) -> dict:
         return readers[-1]
 
     orchestrator.BoqReader = make_reader
-    parse_boq = orchestrator.parse_boq
-    out: dict = {"boq": name, "error": None, "sheets": {}}
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, src.name)
         shutil.copy2(src, path)
@@ -216,21 +214,28 @@ def _replay_boq(args: tuple[str, dict, str]) -> dict:
             repair_in_place(path)
         except Exception:
             pass
-        sheet_configs = []
-        for sheet_name, s in b["sheets"].items():
-            sheet_configs.append(SheetConfig.model_validate({**s["config"], "sheet_name": sheet_name}))
+        sheet_configs = [SheetConfig.model_validate({**s["config"], "sheet_name": sn}) for sn, s in b["sheets"].items()]
         try:
-            parsed = parse_boq(path, MappingConfig(
+            parsed = orchestrator.parse_boq(path, MappingConfig(
                 project=b["project"] or "",
                 master_boq=MasterBoqMetadata(boq_name=b["boq_name"] or "", version=b["version"],
                                              tax_treatment=b["tax_treatment"]),
                 sheets=sheet_configs,
             ))
         except Exception as exc:
-            out["error"] = f"{type(exc).__name__}: {exc}"[:300]
-            return out
+            return None, f"{type(exc).__name__}: {exc}"[:300]
         for r in readers:
             r.save()
+    return parsed, None
+
+
+def _replay_boq(args: tuple[str, dict, str]) -> dict:
+    name, b, data = args
+    t0 = time.monotonic()
+    out: dict = {"boq": name, "error": None, "sheets": {}}
+    parsed, out["error"] = parse_dataset_boq(name, b, data)
+    if parsed is None:
+        return out
     for sheet in parsed.sheets:
         rr = sheet.resolved_rows
         excel = [r.classified_row.raw_row.row_number for r in rr]

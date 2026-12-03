@@ -1,0 +1,362 @@
+"""Replay the parser plus the Claude check offline on past production sheets, and score what the reviewer would face.
+
+Built on replay_eval's data folder (dataset.json, workbooks, frozen.json). Per run:
+
+    python ai_check_eval.py prepare --data DIR --run NAME --split test --sample 100 [--seed 1]
+        replays this checkout's parser, builds the review rows, the guidance (examples from TRAIN projects only,
+        never the checked project) and every chunk prompt exactly as production renders it -> DIR/ai/NAME/
+    python ai_check_eval.py submit  --data DIR --run NAME      # one Message Batch (half price); needs a key
+    python ai_check_eval.py collect --data DIR --run NAME      # waits for the batch, parses every answer
+    python ai_check_eval.py score   --data DIR --run NAME [--run NAME2 ...]
+
+Score, per scored row (replay_eval's truth and frozen rules): the answer shown is the parser's after the sure
+changes; a row is FLAGGED by the review screen's rules (review_flags.row_flags with no user edit yet). Then
+    missed      = shown answer wrong, no flag on it        (the reviewer has to find it alone)
+    wrong flag  = shown answer right, flagged anyway        (the reviewer checks it for nothing)
+    caught      = shown answer wrong and flagged; "fix right" when Claude's own answer is the reviewer's.
+Headline: missed + wrong flags, labels and parents added, lower is better. "no Claude" is the same rows with
+every Claude answer removed (only the unit / quantity rule flags), so it shows what the check adds.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing
+import os
+import random
+import sys
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+sys.path.insert(0, str(HERE.parents[3]))
+
+from nirmaan_stack.services.boq_parser.replay_eval import (  # noqa: E402
+    NO_STRUCTURE, parse_dataset_boq, row_verdict, split_of,
+)
+
+# Production settings (BOQ Upload Review AI Settings, read 2026-12-03). No thinking or effort is sent, so
+# claude-opus-5-5 runs adaptive thinking at its default effort, as production does.
+MODEL = "claude-opus-5-5"
+MAX_TOKENS = 100000
+PRICE_IN, PRICE_OUT = 4.0, 20.0           # $ per million tokens, claude-opus-5-5
+BATCH_FACTOR = 0.5
+CHARS_PER_TOKEN = 3.0                      # the prepare estimate only; collect reports the real usage
+
+
+def _ai_modules():
+    """boq_ai_assist and boq_ai_guidance (imported late: they need frappe, which on a machine without a bench is a
+    stand-in on PYTHONPATH giving logger, log_error, get_traceback and conf; see boq-parse-eval-data/ai-eval.sh)."""
+    from nirmaan_stack.services import boq_ai_assist, boq_ai_guidance
+    return boq_ai_assist, boq_ai_guidance
+
+
+def _derived_levels(rows: list[dict]) -> None:
+    """commit_validation.derive_effective_levels with no user edit: a preamble is 1 + its preamble ancestors."""
+    by_idx = {r["row_index"]: r for r in rows}
+    for r in rows:
+        if r["classification"] != "preamble":
+            r["effective_level"] = None
+            continue
+        level, seen, cur = 1, {r["row_index"]}, r["parent_index"]
+        while cur not in (None, -1) and cur not in seen and len(seen) < 61 and cur in by_idx:
+            seen.add(cur)
+            level += by_idx[cur]["classification"] == "preamble"
+            cur = by_idx[cur]["parent_index"]
+        r["effective_level"] = level
+
+
+def _review_rows(args: tuple[str, dict, str]) -> dict:
+    """{sheet_name: [review row dict]} as parse_run.flatten_resolved_row stores them (the fields the check reads)."""
+    name, b, data = args
+    parsed, error = parse_dataset_boq(name, b, data)
+    if parsed is None:
+        return {"boq": name, "error": error, "sheets": {}}
+    sheets = {}
+    for sheet in parsed.sheets:
+        rows = []
+        for i, rr in enumerate(sheet.resolved_rows):
+            cr = rr.classified_row
+            rows.append({
+                "row_index": i, "source_row_number": cr.raw_row.row_number, "classification": cr.classification.value,
+                "parent_index": rr.parent_index if rr.parent_index is not None else -1, "level": rr.level,
+                "sl_no_value": cr.sl_no_value, "description": cr.description, "unit": cr.unit,
+                "qty_total": rr.qty_total, "qty_by_area": rr.qty_by_area,
+                "merged_into_row": cr.raw_row.merged_into_row or 0,
+            })
+        _derived_levels(rows)
+        sheets[sheet.sheet_name] = rows
+    return {"boq": name, "error": None, "sheets": sheets}
+
+
+def _library(boqs: dict, replayed: dict, A, G):
+    """Examples from every truth row of the TRAIN projects (text from the replayed parse, type from the reviewer)."""
+    rows = []
+    for name, b in boqs.items():
+        if split_of(name, b["project"]) != "train":
+            continue
+        for sn, s in b["sheets"].items():
+            by_excel = {r["source_row_number"]: r for r in replayed.get(name, {}).get(sn, [])}
+            for t in s["rows"]:
+                r = by_excel.get(t["excel_row"])
+                if r is None or t["skip"]:
+                    continue
+                rows.append({"boq": name, "sheet": sn, "excel_row": t["excel_row"],
+                             "sl_no": (r["sl_no_value"] or "").strip(), "description": (r["description"] or "").strip(),
+                             "unit": (r["unit"] or "").strip(), "has_qty": A._row_has_qty(r),
+                             "truth_type": t["final_label"]})
+    return G.ExamplesLibrary(rows)
+
+
+def _eligible(boqs: dict, frozen: dict, split: str) -> list[tuple[str, str]]:
+    out = []
+    for name, b in sorted(boqs.items()):
+        if split_of(name, b["project"]) != split:
+            continue
+        for sn, s in sorted(b["sheets"].items()):
+            if f"{name}|{sn}" in frozen["skip_sheets"]:
+                continue
+            if any(not t["skip"] and t["final_label"] not in NO_STRUCTURE for t in s["rows"]):
+                out.append((name, sn))
+    return out
+
+
+_SHARED: dict = {}   # set before the render pool forks, so every worker reads the one library
+
+
+def _render_sheet(job: tuple[int, str, str, frozenset]) -> dict | None:
+    """One sheet's guidance (the slow part: about a minute on a big sheet) and every chunk prompt."""
+    A, G = _ai_modules()
+    k, name, sn, exclude = job
+    rows = _SHARED["replayed"].get(name, {}).get(sn)
+    if not rows:
+        return None
+    guidance = G.guidance_for_rows(rows, _SHARED["library"], exclude)
+    idx_map, plan = A.plan_chunks(rows)
+    chunks, requests = [], []
+    for c, (chunk, context, allowed) in enumerate(plan):
+        cid = f"s{k:04d}c{c:02d}"
+        prompt = A._render_chunk_prompt(sn, chunk, context, guidance)
+        requests.append({"custom_id": cid, "params": {
+            "model": MODEL, "max_tokens": MAX_TOKENS, "messages": [{"role": "user", "content": prompt}]}})
+        chunks.append({"id": cid, "allowed": None if allowed is None else sorted(allowed)})
+    return {"sheet": {"boq": name, "sheet": sn, "rows": rows, "chunks": chunks,
+                      "idx_map": {str(e): i for e, i in idx_map.items()}}, "requests": requests}
+
+
+def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: int) -> None:
+    A, G = _ai_modules()
+    boqs = json.loads((data / "dataset.json").read_text())
+    frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
+    eligible = _eligible(boqs, frozen, split)
+    chosen = sorted(random.Random(seed).sample(eligible, min(sample, len(eligible))))
+    need = sorted({n for n, b in boqs.items() if split_of(n, b["project"]) == "train"} | {n for n, _ in chosen})
+    replayed = {}
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        for res in pool.map(_review_rows, [(n, boqs[n], str(data)) for n in need], chunksize=1):
+            if res["error"]:
+                print(f"parse error {res['boq']}: {res['error']}", file=sys.stderr)
+            replayed[res["boq"]] = res["sheets"]
+    library = _library(boqs, replayed, A, G)
+    _SHARED.update(replayed=replayed, library=library)
+    by_project: dict[str, set] = {}
+    for n, b in boqs.items():
+        by_project.setdefault(b["project"] or n, set()).add(n)
+
+    out = data / "ai" / run
+    out.mkdir(parents=True, exist_ok=True)
+    jobs = [(k, name, sn, frozenset(by_project[boqs[name]["project"] or name])) for k, (name, sn) in enumerate(chosen)]
+    sheets, chars = [], 0
+    with open(out / "requests.jsonl", "w") as req, ProcessPoolExecutor(
+            max_workers=workers, mp_context=multiprocessing.get_context("fork")) as pool:
+        for res in pool.map(_render_sheet, jobs, chunksize=1):
+            if res is None:
+                continue
+            sheets.append(res["sheet"])
+            for r in res["requests"]:
+                chars += len(r["params"]["messages"][0]["content"])
+                req.write(json.dumps(r) + "\n")
+    meta = {"split": split, "sample": sample, "seed": seed, "model": MODEL, "prompt_version": A.PROMPT_VERSION,
+            "library_rows": library.N, "sheets": len(sheets), "requests": sum(len(s["chunks"]) for s in sheets),
+            "rows": sum(len(s["rows"]) for s in sheets), "prompt_chars": chars}
+    (out / "sheets.json").write_text(json.dumps(sheets))
+    (out / "meta.json").write_text(json.dumps(meta, indent=1))
+    tokens = chars / CHARS_PER_TOKEN
+    est = tokens / 1e6 * PRICE_IN * BATCH_FACTOR
+    print(f"prepared {meta['sheets']} sheets, {meta['requests']} requests, {meta['rows']:,} rows; library "
+          f"{library.N:,} train rows; prompts {chars:,} chars = about {tokens:,.0f} input tokens; input cost about "
+          f"${est:.2f} in a batch (output not included) -> {out}")
+
+
+def submit(data: Path, run: str) -> None:
+    import anthropic
+    out = data / "ai" / run
+    requests = [json.loads(line) for line in open(out / "requests.jsonl")]
+    batch = anthropic.Anthropic().messages.batches.create(requests=requests)
+    (out / "batch.json").write_text(json.dumps({"id": batch.id, "requests": len(requests)}))
+    print(f"submitted batch {batch.id} with {len(requests)} requests")
+
+
+def collect(data: Path, run: str, wait: bool) -> None:
+    import time
+
+    import anthropic
+    A, _ = _ai_modules()
+    out = data / "ai" / run
+    client = anthropic.Anthropic()
+    batch_id = json.loads((out / "batch.json").read_text())["id"]
+    while True:
+        b = client.messages.batches.retrieve(batch_id)
+        if b.processing_status == "ended" or not wait:
+            break
+        print(f"  {batch_id}: {b.request_counts}", flush=True)
+        time.sleep(60)
+    if b.processing_status != "ended":
+        sys.exit(f"batch {batch_id} is {b.processing_status}: {b.request_counts}")
+    plan = {c["id"]: (s, c) for s in json.loads((out / "sheets.json").read_text()) for c in s["chunks"]}
+    answers, usage = {}, Counter()
+    for res in client.messages.batches.results(batch_id):
+        s, c = plan[res.custom_id]
+        if res.result.type != "succeeded":
+            answers[res.custom_id] = {"error": res.result.type}
+            usage["errors"] += 1
+            continue
+        msg = res.result.message
+        usage["input"] += msg.usage.input_tokens
+        usage["output"] += msg.usage.output_tokens
+        try:
+            idx_map = {int(e): i for e, i in s["idx_map"].items()}
+            allowed = None if c["allowed"] is None else set(c["allowed"])
+            answers[res.custom_id] = {"suggestions": A.parse_ai_response(A._safe_text(msg), idx_map, allowed)}
+        except Exception as exc:
+            answers[res.custom_id] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+            usage["unreadable"] += 1
+    cost = (usage["input"] * PRICE_IN + usage["output"] * PRICE_OUT) / 1e6 * BATCH_FACTOR
+    (out / "answers.json").write_text(json.dumps({"usage": dict(usage), "cost": round(cost, 2), "answers": answers}))
+    print(f"collected {len(answers)} answers: {dict(usage)}; cost ${cost:.2f} (batch price)")
+
+
+def apply_check(rows: list[dict], suggestions: list[dict]) -> dict:
+    """{row_index: (shown_label, shown_parent_index, type_flag, parent_flag, claude_label, claude_parent_index)}
+    after the sure changes, by the rules of review_flags.apply_sure_changes and review_flags.row_flags for a
+    sheet no one has edited yet. Parent indexes are row_index, None for the root."""
+    A, _ = _ai_modules()
+    sug = {s["row_index"]: s for s in suggestions}
+    parent = {r["row_index"]: (None if r["parent_index"] in (None, -1) else r["parent_index"]) for r in rows}
+    preamble_parents = {parent[r["row_index"]] for r in rows
+                        if r["classification"] == "preamble" and parent[r["row_index"]] is not None}
+    out = {}
+    for r in rows:
+        i, label = r["row_index"], r["classification"]
+        s = sug.get(i, {})
+        c_label = s.get("ai_suggested_classification")
+        if (c_label == "line_item" and s.get("ai_classification_confidence") == "High" and label == "preamble"
+                and i not in preamble_parents):
+            label = "line_item"
+        if s.get("ai_suggested_is_root"):
+            c_parent, parent_flag = None, parent[i] is not None
+        elif s.get("ai_suggested_parent") is not None and s["ai_suggested_parent"] >= 0:
+            c_parent = s["ai_suggested_parent"]
+            parent_flag = c_parent != parent[i]
+        else:
+            c_parent, parent_flag = parent[i], False
+        type_flag = bool(c_label and c_label != label) or (
+            label != "line_item" and bool((r.get("unit") or "").strip() or A._row_has_qty(r)))
+        if (r.get("merged_into_row") or 0) > 0:
+            type_flag = parent_flag = False
+        out[i] = (label, parent[i], type_flag, parent_flag, c_label or label, c_parent)
+    return out
+
+
+def score_run(data: Path, run: str, no_claude: bool = False) -> Counter:
+    boqs = json.loads((data / "dataset.json").read_text())
+    frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
+    out = data / "ai" / run
+    answers = {} if no_claude else json.loads((out / "answers.json").read_text())["answers"]
+    c = Counter()
+    for s in json.loads((out / "sheets.json").read_text()):
+        sug, failed = [], False
+        for ch in s["chunks"]:
+            a = answers.get(ch["id"], {})
+            failed |= not no_claude and "suggestions" not in a
+            sug.extend(a.get("suggestions", []))
+        if failed:
+            c["sheets with a failed chunk (scored without Claude)"] += 1
+            sug = []
+        view = apply_check(s["rows"], sug)
+        excel_of = {r["row_index"]: r["source_row_number"] for r in s["rows"]}
+        by_excel = {r["source_row_number"]: r["row_index"] for r in s["rows"]}
+        sheet_key = f"{s['boq']}|{s['sheet']}"
+        for t in boqs[s["boq"]]["sheets"][s["sheet"]]["rows"]:
+            if t["skip"] or t["final_label"] in NO_STRUCTURE or t["excel_row"] not in by_excel:
+                continue
+            label, par, tflag, pflag, c_label, c_par = view[by_excel[t["excel_row"]]]
+            px = None if par is None else excel_of[par]
+            row_key = f"{sheet_key}|{t['excel_row']}"
+            lu, pu, lok, pok = row_verdict(t, (label, px), row_key in frozen["unseen_label"],
+                                           row_key in frozen["unseen_parent"])
+            c["rows"] += 1
+            for field, unseen, ok, flag, fix in (
+                ("label", lu, lok, tflag, c_label == t["final_label"]),
+                ("parent", pu, pok, pflag, (None if c_par is None else excel_of[c_par]) == t["final_parent"]),
+            ):
+                if unseen:
+                    c[f"{field} unscored"] += 1
+                elif ok:
+                    c[f"{field} wrong flag" if flag else f"{field} right"] += 1
+                elif flag:
+                    c[f"{field} caught"] += 1
+                    c[f"{field} caught, fix right"] += fix
+                else:
+                    c[f"{field} missed"] += 1
+        c["sure changes"] += sum(1 for r in s["rows"] if view[r["row_index"]][0] != r["classification"])
+    c["headline"] = sum(c[f"{f} {k}"] for f in ("label", "parent") for k in ("missed", "wrong flag"))
+    return c
+
+
+def _line(name: str, c: Counter) -> str:
+    def part(f):
+        wrong = c[f"{f} missed"] + c[f"{f} caught"]
+        caught = f"{100 * c[f'{f} caught'] / wrong:.1f}%" if wrong else "-"
+        return (f"{f}: missed {c[f'{f} missed']:,}, wrong flags {c[f'{f} wrong flag']:,}, caught "
+                f"{c[f'{f} caught']:,}/{wrong:,} = {caught} (fix right {c[f'{f} caught, fix right']:,})")
+    return f"{name:16} HEADLINE {c['headline']:,} | {part('label')} | {part('parent')} | rows {c['rows']:,}"
+
+
+def score(data: Path, runs: list[str]) -> None:
+    print(_line("no Claude", score_run(data, runs[0], no_claude=True)))
+    results = {}
+    for run in runs:
+        results[run] = c = score_run(data, run)
+        print(_line(run, c))
+        extra = {k: v for k, v in c.items() if k.startswith("sheets with") or k == "sure changes"}
+        if extra:
+            print(f"{'':16} {extra}")
+    (data / "ai" / runs[0] / "score.json").write_text(json.dumps({r: dict(c) for r, c in results.items()}, indent=1))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("cmd", choices=["prepare", "submit", "collect", "score"])
+    ap.add_argument("--data", required=True, type=Path)
+    ap.add_argument("--run", required=True, action="append")
+    ap.add_argument("--split", choices=["train", "test"], default="test")
+    ap.add_argument("--sample", type=int, default=100)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--no-wait", action="store_true")
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    a = ap.parse_args()
+    if a.cmd == "prepare":
+        prepare(a.data, a.run[0], a.split, a.sample, a.seed, a.workers)
+    elif a.cmd == "submit":
+        submit(a.data, a.run[0])
+    elif a.cmd == "collect":
+        collect(a.data, a.run[0], not a.no_wait)
+    else:
+        score(a.data, a.run)
+
+
+if __name__ == "__main__":
+    main()

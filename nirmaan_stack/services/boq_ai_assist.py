@@ -929,21 +929,43 @@ def run_ai_pass(
     Token logging (decision 7): per-chunk usage at .debug; ONE aggregated info line
     per pass (replacing the former per-call _log_usage line).
     """
-    rowidx_to_excel, idx_map = _build_excel_maps(review_rows)
-    payloads = [_build_row_payload(row, rowidx_to_excel) for row in review_rows]
-    chunks = chunk_rows(payloads)
+    idx_map, plan = plan_chunks(review_rows)
 
     # max_retries=0: the client's OWN hidden retries are off, so request_timeout_seconds is the
     # real limit of one request and the retry loop in _classify_chunk is the only one (S2).
     client = anthropic.Anthropic(api_key=api_key, max_retries=0)
 
     all_suggestions: list = []
-    spine: dict = {"open_sections": [], "last_sl_no": None}
     total_in = 0
     total_out = 0
-    n_chunks = len(chunks)
-    single_call = n_chunks <= 1  # one chunk -> NO forward-ref guard (every parent is in-scope)
+    n_chunks = len(plan)
     _report(progress, "start", chunks_total=n_chunks)
+    for i, (chunk, context, allowed_parent_excels) in enumerate(plan):
+        suggestions, tin, tout = _classify_chunk(
+            client, sheet_name, chunk, context, idx_map, allowed_parent_excels,
+            settings, i + 1, n_chunks, guidance, progress,
+        )
+        all_suggestions.extend(suggestions)
+        total_in += tin
+        total_out += tout
+        _report(progress, "chunk", chunks_done=i + 1, input_tokens=total_in,
+                output_tokens=total_out)
+
+    _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
+    return all_suggestions
+
+
+def plan_chunks(review_rows: list) -> tuple[dict, list]:
+    """(idx_map, [(chunk, context, allowed_parent_excels), ...]) for one sheet: the chunks in order,
+    each with its carried {CONTEXT} and the parents its answer may name. None of it depends on the
+    model's answers, so an offline evaluation can render every prompt up front with
+    _render_chunk_prompt and send them as one batch."""
+    rowidx_to_excel, idx_map = _build_excel_maps(review_rows)
+    payloads = [_build_row_payload(row, rowidx_to_excel) for row in review_rows]
+    chunks = chunk_rows(payloads)
+    single_call = len(chunks) <= 1  # one chunk -> NO forward-ref guard (every parent is in-scope)
+    spine: dict = {"open_sections": [], "last_sl_no": None}
+    plan = []
     for i, chunk in enumerate(chunks):
         context = render_context(spine, is_first_chunk=(i == 0))
         # Allowed parents = this chunk's rows + the carried open sections. None for the
@@ -955,17 +977,7 @@ def run_ai_pass(
             allowed_parent_excels.update(
                 s.get("excel_row") for s in (spine.get("open_sections") or [])
             )
-        suggestions, tin, tout = _classify_chunk(
-            client, sheet_name, chunk, context, idx_map, allowed_parent_excels,
-            settings, i + 1, n_chunks, guidance, progress,
-        )
-        all_suggestions.extend(suggestions)
-        total_in += tin
-        total_out += tout
-        _report(progress, "chunk", chunks_done=i + 1, input_tokens=total_in,
-                output_tokens=total_out)
+        plan.append((chunk, context, allowed_parent_excels))
         # Advance the spine over this chunk for the NEXT chunk's {CONTEXT}.
         spine = update_spine(spine, chunk)
-
-    _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
-    return all_suggestions
+    return idx_map, plan
