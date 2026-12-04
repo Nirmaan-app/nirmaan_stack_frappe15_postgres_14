@@ -2,8 +2,13 @@
 on its env and on an env of develop, before vs after. The branch has no PR: its claims are its 7 commits
 (9e4fe0d61..c80cbad52 on develop 64e696ddb), listed as c1-c17 in the task brief.
 
-    python3 .claude/skills/pr-walk/bin/walk_branch_tds_stakeholders.py <out dir> --after <env> --before <env> \
-        --admin <email> --pmo <email> --pm <email> --data-note <text> [--password <pw>] [function ...]
+    python3 .claude/skills/pr-walk/bin/walk_branch_tds_stakeholders.py <out dir> --after <env> [--before <env>] \
+        --admin <email> --pmo <email> --pm <email> --data-note <text> [--password <pw>] [--claims c2,c3,...] \
+        [function ...]
+
+`--before` is needed only by before_pm and before_admin. `--claims` records only those claims: a step of another
+claim still clicks its control (so the walk moves on as before) but is not shot, and its checks are dropped. A
+re-walk of some claims names the functions that reach them and passes `--claims`.
 
 Run it from the checkout root with the three users' passwords set on both envs and both envs served. `--pm` is a
 Project Manager with two projects that have a TDS setup and one that has none (`free_users.py` lists unlocked PMs).
@@ -42,23 +47,49 @@ ap = argparse.ArgumentParser()
 ap.add_argument("out")
 ap.add_argument("only", nargs="*")
 ap.add_argument("--after", required=True)
-ap.add_argument("--before", required=True)
+ap.add_argument("--before", default="")
+ap.add_argument("--claims", default="", help="record only these claim ids (comma-separated)")
 ap.add_argument("--admin", required=True, help="an Admin (or Software Developer)")
 ap.add_argument("--pmo", required=True, help="a PMO Executive")
 ap.add_argument("--pm", required=True, help="a Project Manager (see the docstring)")
 ap.add_argument("--password", default="WalkPw-Tds-2026")
 ap.add_argument("--data-note", required=True)
 a = ap.parse_args()
-ENVS = {"after": a.after, "before": a.before}
+ENVS = {"after": a.after, "before": a.before or "(not walked)"}
+SEL = {c.strip() for c in a.claims.split(",") if c.strip()}
 out = Path(a.out)
 RUN = time.strftime("%H%M%S")
 # WALK_TRIAL=1: a trial run while the walk is written. It cancels the two setup dialogs instead of confirming them, so
 # the PM's one project with no setup is still unset for the real run.
 TRIAL = os.environ.get("WALK_TRIAL") == "1"
 
-w = Walk(out, pr={"number": "tds/stakeholders",
+
+
+class PartWalk(Walk):
+    """A Walk that records only the claims in SEL (all when SEL is empty). A step of another claim still clicks."""
+
+    def step(self, page, cid, side, role, user, caption, click=None, pins=(), settle_ms=1200):
+        if not SEL or cid in SEL:
+            return super().step(page, cid, side, role, user, caption, click=click, pins=pins, settle_ms=settle_ms)
+        page.wait_for_timeout(settle_ms)
+        if click is not None:
+            click.first.click()
+            page.wait_for_load_state("networkidle")
+        return {}
+
+    def check(self, cid, role, expect, seen, ok, kind="must"):
+        if not SEL or cid in SEL:
+            return super().check(cid, role, expect, seen, ok, kind)
+        return ok
+
+    def status(self, cid, status, reason=""):
+        if not SEL or cid in SEL:
+            super().status(cid, status, reason)
+
+
+w = PartWalk(out, pr={"number": "tds/stakeholders",
                   "title": "TDS: Import from Other Project, and the TDS Stakeholders list (seed, setup picks, manager)",
-                  "url": "", "author": "", "head": "c80cbad52", "base": "64e696ddb"},
+                  "url": "", "author": "", "head": "57bfca0e8", "base": "64e696ddb"},
          envs=ENVS, data_note=a.data_note)
 
 C = [
@@ -69,9 +100,10 @@ C = [
     ("c3", "3 · Row verdicts", "A Repository pick is tickable; a row already on this project is greyed \"Already on this "
      "project\"; a Rejected-by-Client row here is greyed; a row whose TDS Item + Make left the Repository is greyed \"No "
      "longer in TDS Repository\"; a custom/New Make row whose file is missing is greyed \"Datasheet missing\". Old rows "
-     "(ITEM-/CUS- ids) are not listed; the line under the list counts them."),
+     "(ITEM-/CUS- ids) are not listed; the line under the list counts them. A New Make row whose TDS Item was deleted is "
+     "greyed \"TDS Item no longer exists\" (fix 57bfca0e8; a Project Custom row is untouched), and a cart without it sends."),
     ("c4", "4 · Badges", "A Project Custom row shows the yellow \"PROJECT CUSTOM\" badge and a New Make row the blue \"NEW "
-     "MAKE\" badge, in the dialog and again in the cart."),
+     "MAKE\" badge, in the dialog and again in the cart (a cart that holds both kinds)."),
     ("c5", "5 · Admin/PMO only", "For a role that is not Admin, Developer or PMO Executive, Project Custom and New Make rows "
      "are greyed \"Admin/PMO only\". As PMO they are tickable."),
     ("c6", "6 · Add to cart and Send", "Ticked rows go to the cart; every cart row's BOQ Ref is editable (multi-line, 500 "
@@ -82,7 +114,8 @@ C = [
     ("c8", "8 · Setup boxes pick from the list", "Each setup box's menu lists the companies having that box's role first, "
      "then \"Other companies\"; each company's full name on its own line with its Types as coloured tags; a company with "
      "two Types is listed first in both its boxes. Typing searches with the app's fuzzy search (words in any order). The "
-     "menu scrolls with the mouse wheel. Before: free-text name inputs and logo uploads."),
+     "menu scrolls with the mouse wheel. Typing a name not in the list does not crash the page; the \"+ Add '<typed>' as a new "
+     "stakeholder\" row is drawn on its own, in blue (fix 57bfca0e8). Before: free-text name inputs and logo uploads."),
     ("c9", "9 · No typed names; adding", "A typed name that is not picked is refused on Confirm (\"Pick a company from the "
      "list, or add it\"). \"+ Add '<typed>' as a new stakeholder\" opens the add dialog with the box's Type picked; more "
      "Types can be added; saving picks the new company. A name already in the list (any capitals) is refused. The "
@@ -94,7 +127,8 @@ C = [
     ("c12", "12 · Old project unchanged", "A project set up before the list (a saved typed name) opens in edit with that "
      "name accepted until the box is edited: Confirm works without picking."),
     ("c13", "13 · Manager tab", "TDS Repository › \"TDS Stakeholders\" tab: every company; the Types column shows every "
-     "Type as coloured tags; the Type filter takes several Types (companies having any); the Customer facet; \"Only "
+     "Type as coloured tags; the Type filter takes several Types (companies having any; a Type picked quickly after "
+     "another is not lost, fix 57bfca0e8); the Customer facet; \"Only "
      "companies with no logo\"; search by Name and by ID; Export. Admin/Developer have Edit and Delete; PMO has "
      "neither but can add. Before: no such tab."),
     ("c14", "14 · Edit dialog", "Editing a company with two Types shows both. The Logo field shows the logo large with "
@@ -106,12 +140,14 @@ C = [
      "every role as a Type, Nirmaan with a logo, nothing named only on the test project, every company with a Type."),
     ("c17", "17 · Phone and tablet", "At 390 px and 820 px: the manager tab, the edit dialog (Save visible, scrolls "
      "inside), the TDS setup dialog (title above \"Add TDS Stakeholder\" at 390; boxes one column at 390, two at 820) and "
-     "the Import dialog (filters stacked at 390; its table scrolls sideways). The page never scrolls sideways."),
+     "the Import dialog (filters stacked at 390; its table scrolls sideways); the TDS Repository tab strip shows all four "
+     "tabs, scrolling sideways on a phone (fix 57bfca0e8). The page never scrolls sideways."),
     ("c18", "Not walked: list load failure; docs commit", "\"Couldn't load the company list\" needs the list call to fail; "
      "commit 14d158c9b is docs only."),
 ]
 for cid, title, claim in C:
-    w.change(cid, title, claim)
+    if not SEL or cid in SEL:
+        w.change(cid, title, claim)
 w.status("c18", "not_walked", "the \"Couldn't load the company list\" message needs the list call to fail (covered by "
          "vitest companyMenuMessage); commit 14d158c9b (glossary, domain doc, ADR-0056) changes no screen")
 
@@ -123,8 +159,8 @@ import frappe
 from collections import Counter
 from nirmaan_stack.api.tds.import_rows import get_import_rows
 
-# A port of importVerdict (frontend/src/utils/tdsRequestRules.ts): legacy, notInRepository, datasheetMissing,
-# adminOnly, inCart, onProject / clientRejected, then importable (with the Rejected row it replaces).
+# A port of importVerdict (frontend/src/utils/tdsRequestRules.ts at 57bfca0e8): legacy, itemGone, notInRepository,
+# datasheetMissing, adminOnly, inCart, onProject / clientRejected, then importable (with the Rejected row it replaces).
 def legacy(r):
     i = r.get("tds_item_id") or ""
     return not i.startswith("PCUS-") and (not i or i.startswith(("ITEM-", "CUS-")))
@@ -146,6 +182,8 @@ def same(row, cand):
 
 def verdict(r, can_new, trows):
     if legacy(r): return None, "legacy", None
+    # A non-custom row whose TDS Item was deleted: get_import_rows sends item_name None for it.
+    if not (r.get("tds_item_id") or "").startswith("PCUS-") and r.get("item_name") is None: return None, "itemGone", None
     k = kind_of(r)
     if not k: return None, "notInRepository", None
     if k != "pick" and not r.get("own_datasheet"): return k, "datasheetMissing", None
@@ -175,7 +213,8 @@ def rows_seen(user, source, target, can_new):
     for r in as_user(user, get_import_rows, source):
         k, b, rep = verdict(r, can_new, trows)
         res.append({"name": r.name, "item": r.tds_item_name, "make": r.tds_make, "kind": k, "block": b,
-                    "replaces": rep, "attachment": r.tds_attachment, "item_exists": bool(r.item_name)})
+                    "replaces": rep, "attachment": r.tds_attachment, "item_exists": bool(r.item_name),
+                    "new_make_like": r.get("tds_status") == "New" or bool(r.get("own_datasheet"))})
     return res
 
 def project_name(p):
@@ -215,7 +254,7 @@ for t in settings:
     for s in settings:
         if s == t: continue
         c = Counter(verdict(r, True, trows)[1] for r in cache[s])
-        score = (sum(1 for k in ("onProject", "clientRejected", "notInRepository", "datasheetMissing", "legacy", None) if c[k]),
+        score = (sum(1 for k in ("onProject", "clientRejected", "notInRepository", "itemGone", "datasheetMissing", "legacy", None) if c[k]),
                  sum(1 for r in cache[s] if kind_of(r) == "newMake" and not legacy(r)), c["clientRejected"])
         if best is None or score > best[0]:
             best = (score, t, s)
@@ -235,19 +274,26 @@ for s in settings:
     if p and cu:
         picks = {"source": s, "pick": p, "custom": cu}
         break
-# A New Make row whose TDS Item still exists (sent), and one whose TDS Item is gone (the dialog offers it too).
+# A New Make row whose TDS Item still exists (sent), and a row whose TDS Item is gone (greyed "TDS Item no longer
+# exists" since 57bfca0e8): a New Make one (its own datasheet) first, from the source holding the most of them.
 nm, gone = None, None
 for s in settings:
     if s == t6: continue
-    for r in rows_seen(pmo, s, t6, True):
-        if r["kind"] == "newMake" and not r["block"]:
-            if r["item_exists"] and not nm:
-                nm = {"source": s, "row": r}
-            if not r["item_exists"] and not gone:
-                gone = {"source": s, "row": r}
+    seen = rows_seen(pmo, s, t6, True)
+    if not nm:
+        r = next((r for r in seen if r["kind"] == "newMake" and not r["block"] and r["item_exists"]), None)
+        nm = r and {"source": s, "row": r}
+    g = [r for r in seen if r["block"] == "itemGone"]
+    rank = (sum(r["new_make_like"] for r in g), len(g))
+    if g and (not gone or rank > gone["rank"]):
+        gone = {"source": s, "row": next((r for r in g if r["new_make_like"]), g[0]), "n": len(g), "rank": rank}
 f["c6"] = {"target": t6, "picks": picks, "newmake": nm, "gone": gone}
-f["gone_rows_anywhere"] = sum(1 for s in settings for r in cache[s]
-                              if not legacy(r) and kind_of(r) == "newMake" and not r.get("item_name"))
+f["gone_rows_anywhere"] = sum(1 for s in settings for r in cache[s] if verdict(r, True, [])[1] == "itemGone")
+f["newmake_live_anywhere"] = sum(1 for s in settings for r in cache[s] if not legacy(r) and kind_of(r) == "newMake"
+                                 and verdict(r, True, [])[1] != "itemGone")
+f["not_in_repo_anywhere"] = sum(1 for s in settings for r in cache[s] if verdict(r, True, [])[1] == "notInRepository")
+f["gone_newmake_anywhere"] = sum(1 for s in settings for r in cache[s] if verdict(r, True, [])[1] == "itemGone"
+                                 and (r.get("tds_status") == "New" or r.get("own_datasheet")))
 # c7: any importable row that would replace a Rejected row on the c6 target.
 f["c7"] = next(({"source": s, "row": r} for s in settings if s != t6 for r in rows_seen(pmo, s, t6, True)
                 if r["replaces"] and not r["block"]), None)
@@ -366,6 +412,34 @@ for n in src:
 print("JSON " + json.dumps({"rows": rows, "sources": sources}, default=str))
 '''
 
+# The Source project list as the DB gives it now, for a user and a target: every Project TDS Setting the user can read
+# but the target's, by project name. Read at the moment the menu is read, so a setup made earlier in the walk counts.
+SOURCES_NOW = r'''
+import json, sys
+import frappe
+user, target = sys.argv[1], sys.argv[2]
+frappe.set_user(user)
+rows = frappe.get_list("Project TDS Setting", fields=["name", "tds_project_name"], limit_page_length=0)
+frappe.set_user("Administrator")
+# Stripped as the menu's text is (a project name may end in a space).
+names = sorted((r.tds_project_name or r.name).strip() for r in rows if r.name != target)
+print("JSON " + json.dumps({"n_all": len(rows), "names": names}))
+'''
+
+# Companies in TDS Stakeholders having any of the given Types, now.
+TYPE_COUNT = r'''
+import json, sys
+import frappe
+types = json.loads(sys.argv[1])
+n = len(set(frappe.get_all("TDS Stakeholder Type", filters={"parenttype": "TDS Stakeholders", "stakeholder_type": ["in", types]},
+                           pluck="parent", limit_page_length=0)) & set(frappe.get_all("TDS Stakeholders", pluck="name", limit_page_length=0)))
+print("JSON " + json.dumps(n))
+'''
+
+
+def sources_now(tag: str, user: str, target: str) -> dict:
+    return db_json(a.after, f"sources_now_{tag}", SOURCES_NOW, user, target)
+
 
 def db_json(task: str, name: str, code: str, *args: str) -> dict:
     src = out / "db" / f"{name}.py"
@@ -381,7 +455,9 @@ def db_json(task: str, name: str, code: str, *args: str) -> dict:
 
 ARGS = json.dumps({"admin": a.admin, "pmo": a.pmo, "pm": a.pm})
 F = db_json(a.after, "facts_after", FACTS, ARGS)
-FB = db_json(a.before, "facts_before", FACTS_BEFORE, ARGS)
+FB = db_json(a.before, "facts_before", FACTS_BEFORE, ARGS) if a.before else {}
+if not a.before and {"before_pm", "before_admin"} & set(a.only or ["before_pm"]):
+    sys.exit("walk: before_pm and before_admin need --before")
 N = F["names"]
 C5, C3, C6 = F["c5"], F["c3"], F["c6"]
 if not C5:
@@ -654,9 +730,11 @@ def after_pm() -> None:
         cb.click()
         page.wait_for_timeout(800)
         opts = [o.strip() for o in page.get_by_role("option").all_inner_texts()]
-        want = sorted(N.get(s, s) for s in F["pm_settings"] if s != C5["target"])
-        w.check("c2", role, f"source list = the PM's projects with a TDS setup but this one: {want}", str(opts),
+        want = sources_now("pm", user, C5["target"])["names"]
+        w.check("c2", role, f"source list = the PM's projects with a TDS setup but this one, DB now: {want}", str(opts),
                 sorted(opts) == want)
+        w.check("c2", role, f"the current project ({N.get(C5['target'])}) is not offered", str(N.get(C5["target"]) in opts),
+                N.get(C5["target"]) not in opts)
         w.step(page, "c2", side, role, user, f"The Source project menu, as a PM: {len(opts)} project(s).",
                pins=[pin(page.get_by_role("option").first, "Only projects with a TDS setup the PM can read.", "info")])
         page.get_by_role("option").filter(has_text=N[C5["source"]]).first.click()
@@ -800,6 +878,23 @@ def first_setup(page, side: str, role: str, user: str) -> None:
     dlg = setup_dialog(page)
     client = page.get_by_role("combobox", name="Client company")
     if typed:
+        # Fix 57bfca0e8: the "+ Add '<typed>'" row is drawn on its own (no Type tags), in blue, and the page lives.
+        add_opt = page.get_by_role("option", name=f"+ Add '{new}' as a new stakeholder")
+        look = add_opt.first.evaluate("""o => { const s = o.querySelector('span') || o;
+            return {color: getComputedStyle(s).color, cls: s.className, text: o.innerText.trim(),
+                    tags: o.querySelectorAll('span span').length}; }""") if add_opt.count() else None
+        rgb = re.match(r"rgba?\((\d+), (\d+), (\d+)", look["color"]) if look else None
+        r_, _, b_ = map(int, rgb.groups()) if rgb else (0, 0, 0)
+        blue = b_ > 150 and b_ > r_ + 60
+        crashed = page.get_by_text("Oops! Something went wrong.").count()
+        w.check("c8", role, f"typing \"{new}\" (not in the list) does not crash the page", f"error screen {crashed}",
+                crashed == 0)
+        w.check("c8", role, "the \"+ Add '<typed>' as a new stakeholder\" row shows", str(look and look["text"]), bool(look))
+        w.check("c8", role, "that row is blue and drawn on its own (no Type tags under it)", str(look),
+                blue and bool(look) and look["tags"] == 0)
+        w.step(page, "c8", side, role, user, f"Typed \"{new}\", a name not in the list: no crash; the menu offers \"+ Add\".",
+               pins=[pin(add_opt if add_opt.count() else client, f"+ Add row: {look and look['color']}, no tags.",
+                         "info" if blue else "must")])
         blur(page, "Set up TDS Repository")
     else:
         w.check("c9", role, "a typed name can be typed into a box", "the page crashed on typing", False)
@@ -972,8 +1067,12 @@ def after_pmo() -> None:
         page.wait_for_timeout(800)
         opts = [o.strip() for o in page.get_by_role("option").all_inner_texts()]
         cur = N.get(C3["target"])
-        w.check("c2", role, f"{F['pmo_settings_n'] - 1} projects (every TDS setup but this one, DB)", str(len(opts)),
-                len(opts) == F["pmo_settings_n"] - 1)
+        now = sources_now("pmo", user, C3["target"])
+        w.check("c2", role, f"{len(now['names'])} projects: every TDS setup but this one, DB read now ({now['n_all']} setups; "
+                f"{F['pmo_settings_n']} at the run's start, the walk's own first setup since counted in)", str(len(opts)),
+                len(opts) == len(now["names"]))
+        w.check("c2", role, "the menu's names are the DB's", str(sorted(set(opts) ^ set(now["names"]))) or "same",
+                sorted(opts) == now["names"])
         w.check("c2", role, f"the current project ({cur}) is not offered", str(cur in opts), cur not in opts)
         w.step(page, "c2", side, role, user, f"As PMO the Source project menu lists {len(opts)} projects by name; "
                f"{cur} itself is not one.", pins=[pin(page.get_by_role("option").first, "By project name.", "info")])
@@ -985,13 +1084,15 @@ def after_pmo() -> None:
         ce, cs = Counter(r["block"] or "" for r in exp), Counter(r["block"] for r in rows)
         w.check("c3", role, f"verdicts as the DB rules give them: {dict(ce)}", str(dict(cs)), ce == cs)
         labels = {"onProject": "Already on this project", "clientRejected": "Rejected by Client on this project",
-                  "notInRepository": "No longer in TDS Repository", "datasheetMissing": "Datasheet missing"}
+                  "notInRepository": "No longer in TDS Repository", "itemGone": "TDS Item no longer exists",
+                  "datasheetMissing": "Datasheet missing"}
         pins = []
         for b, label in labels.items():
             ex = next((r for r in exp if r["block"] == b), None)
             if not ex:
-                w.check("c3", "DB", f"recorded: the data has no \"{label}\" case to walk", "none on this pair (nor anywhere, for Datasheet "
-                        f"missing: {F['datasheet_missing_anywhere']})" if b == "datasheetMissing" else "none on this pair",
+                anywhere = {"datasheetMissing": F["datasheet_missing_anywhere"], "notInRepository": F["not_in_repo_anywhere"]}
+                w.check("c3", "DB", f"recorded: the data has no \"{label}\" case to walk",
+                        f"none on this pair; {anywhere[b]} in every source" if b in anywhere else "none on this pair",
                         True, "info")
                 continue
             row = row_of(dlg, ex["item"], ex["make"])
@@ -1027,6 +1128,11 @@ def after_pmo() -> None:
         tick = dlg.get_by_role("checkbox", name=f"Tick {r0['item']} ({r0['make']})")
         dis = tick.is_disabled()
         w.check("c5", role, "as PMO the same Admin/PMO-only row is tickable", f"disabled {dis}", not dis)
+        if r0["kind"] == "custom":
+            row0 = row_of(dlg, r0["item"], r0["make"])
+            blk = row0.first.get_attribute("data-blocked") if row0.count() else "(row not found)"
+            w.check("c3", role, f"a Project Custom row ({r0['item']}; the server sends it no TDS Item name) is not greyed "
+                    "\"TDS Item no longer exists\"", f"block {blk!r}; tick disabled {dis}", row0.count() > 0 and blk != "itemGone" and not dis)
         badge = row_of(dlg, r0["item"], r0["make"]).get_by_test_id("tds-request-type-badge")
         cls = badge.get_attribute("class") if badge.count() else ""
         w.check("c4", role, "the Project Custom row shows the yellow PROJECT CUSTOM badge in the dialog",
@@ -1037,7 +1143,9 @@ def after_pmo() -> None:
         dlg.get_by_role("button", name="Cancel").click()
         dlg.wait_for(state="hidden")
         send_cart(page, side, role, user)
-        if F["c12"]:
+        if SEL and "c12" not in SEL:
+            pass  # a partial run: old_setup re-saves an unrelated project's setup, so it runs only when c12 is walked
+        elif F["c12"]:
             old_setup(page, side, role, user)
         else:
             w.status("c12", "not_walked", "no setup from before the list with every switched-on box named")
@@ -1099,6 +1207,7 @@ def send_cart(page, side: str, role: str, user: str) -> None:
                f"{NM['row']['item']}. Add to cart.", click=dlg.get_by_role("button", name="Add to cart"))
         dlg.wait_for(state="hidden", timeout=90_000)
         settle(page, 1000)
+    gone_case(page, side, role, user)
     refs = page.get_by_test_id("tds-cart-boq-ref")
     n = refs.count()
     exp_n = 3 if NM else 2
@@ -1112,23 +1221,40 @@ def send_cart(page, side: str, role: str, user: str) -> None:
     refs.nth(1).fill("Made-up BOQ 7.1")
     if n > 2:
         refs.nth(2).fill("Made-up BOQ 9.9")
-    badges = [b.inner_text().upper() for b in page.locator("table").get_by_test_id("tds-request-type-badge").all()]
-    w.check("c4", role, "the cart shows PROJECT CUSTOM and NEW MAKE badges", str(badges),
-            "PROJECT CUSTOM" in badges and (not NM or "NEW MAKE" in badges))
-    w.step(page, "c4", side, role, user, "The cart: the imported rows keep their badges.",
-           pins=[pin(page.locator("table").get_by_test_id("tds-request-type-badge").first, f"{badges}", "info")])
+    # The badges the cart's rows call for, from the kinds the walk put in it (a pick has none).
+    BADGE = {"custom": ("PROJECT CUSTOM", "amber"), "newMake": ("NEW MAKE", "sky")}
+    kinds = [P["pick"]["kind"], P["custom"]["kind"]] + ([NM["row"]["kind"]] if NM else [])
+    want = sorted(BADGE[k][0] for k in kinds if k in BADGE)
+    cart_badges = page.locator("table").get_by_test_id("tds-request-type-badge")
+    seen = [(b.inner_text().strip().upper(), b.get_attribute("class") or "") for b in cart_badges.all()]
+    badges = sorted(t for t, _ in seen)
+    w.check("c4", role, f"the cart holds both kinds, Project Custom and New Make (importable New Make rows whose TDS Item "
+            f"exists, in every source: {F['newmake_live_anywhere']})", f"cart kinds {kinds}",
+            "custom" in kinds and "newMake" in kinds, "should")
+    w.check("c4", role, f"the cart's badges are those of its rows: {want}", str(badges), badges == want)
+    w.check("c4", role, "each badge in its colour (PROJECT CUSTOM amber, NEW MAKE sky blue)",
+            str([(t, c) for t, c in seen]),
+            all(any(BADGE[k][1] in c for k in BADGE if BADGE[k][0] == t) for t, c in seen) and bool(seen))
+    w.step(page, "c4", side, role, user, f"The cart: {len(kinds)} rows ({', '.join(kinds)}); the imported rows keep their "
+           "badges.", pins=[pin(cart_badges.nth(i), t, "info") for i, (t, _) in enumerate(seen)])
     since = db_json(a.after, "c6_clock", "import json, frappe\nprint('JSON ' + json.dumps(str(frappe.utils.now_datetime())))")
     srcs = [P["pick"]["name"], P["custom"]["name"]] + ([NM["row"]["name"]] if NM else [])
     pre = db_json(a.after, "c6_sources_before", SENT_ROWS, C6["target"], since, json.dumps(srcs))
     send = page.get_by_role("button", name="Send For Approval")
-    w.step(page, "c6", side, role, user, "Every cart row's BOQ Ref typed (one on two lines). Send For Approval.", click=send,
+    if TRIAL:
+        w.status("c6", "not_walked", "trial run: Send not clicked")
+        return
+    gone = C6.get("gone")
+    w.step(page, "c3" if gone else "c6", side, role, user, "Every cart row's BOQ Ref typed (one on two lines); the cart "
+           "holds no row whose TDS Item is gone. Send For Approval.", click=send,
            pins=[pin(refs.first, "Multi-line BOQ Ref, editable.", "info")])
     page.get_by_text(re.compile("^(Request Submitted|Submission Failed)$")).first.wait_for(timeout=90_000)
     failed = page.get_by_text("Submission Failed", exact=True)
     if failed.count():
         why = failed.first.locator("xpath=..").inner_text().replace("\n", " ")
         w.check("c6", role, "Send For Approval creates the rows", f"the app said: {why}", False)
-        w.step(page, "c6", side, role, user, "Send refused.", pins=[pin(failed.first, why[:300], "must")])
+        w.check("c3", role, "a cart without the TDS-Item-gone row sends", f"the app said: {why}", False)
+        w.step(page, "c3", side, role, user, "Send refused.", pins=[pin(failed.first, why[:300], "must")])
         db_json(a.after, "c6_after_refusal", SENT_ROWS, C6["target"], since, json.dumps(srcs))
         return
     settle(page, 1500)
@@ -1149,50 +1275,41 @@ def send_cart(page, side: str, role: str, user: str) -> None:
     same = all(pre["sources"][k]["row"] == post["sources"][k]["row"] and pre["sources"][k]["files"] == post["sources"][k]["files"]
                for k in srcs)
     w.check("c6", "DB", "the source rows and their Files are unchanged", str(same), same)
-    w.step(page, "c6", side, role, user, "Sent: TDS History shows the new request.",
+    w.check("c3", "DB", f"a cart without the TDS-Item-gone row sends: {exp_n} new rows, one Request ID",
+            str([(r["tds_item_name"], r["tds_status"], r["tds_request_id"]) for r in rows]),
+            len(rows) == exp_n and len(rids) == 1)
+    w.step(page, "c3" if gone else "c6", side, role, user, "Sent: TDS History shows the new request.",
            pins=[pin(page.get_by_text(next(iter(rids)) if rids else "Pending").first, f"Request {sorted(rids)}.", "info")])
-    gone_case(page, side, role, user)
 
 
 def gone_case(page, side: str, role: str, user: str) -> None:
-    """A New Make row whose TDS Item no longer exists: does the dialog offer it, and what does Send do?"""
+    """A row whose TDS Item no longer exists (New Make, its TDS Item deleted): greyed "TDS Item no longer exists" since
+    57bfca0e8, its tick off. Shown from the Create New Request form, with the cart already filled; nothing is added."""
     G = C6.get("gone")
-    w.check("c3", "DB", "New Make rows (not old) whose TDS Item no longer exists, in every source", str(F["gone_rows_anywhere"]),
-            True, "info")
+    w.check("c3", "DB", "rows whose TDS Item no longer exists (verdict itemGone), in every source",
+            f"{F['gone_rows_anywhere']} ({F['gone_newmake_anywhere']} of them New Make)", True, "info")
     if not G:
+        w.check("c3", "DB", "a source with a TDS-Item-gone row to walk", "none in this data", False, "should")
         return
     item, make = G["row"]["item"], G["row"]["make"]
-    page.get_by_role("button", name="Create New Request").click()
-    settle(page, 800)
-    dlg = open_import(page)
+    dlg = open_import(page, from_form=True)
     pick_source(page, dlg, G["source"])
+    row = row_of(dlg, item, make)
     tick = dlg.get_by_role("checkbox", name=f"Tick {item} ({make})").first
-    offered = not tick.is_disabled()
-    w.check("c3", role, f"{item} ({make}): its TDS Item no longer exists, yet it is offered", f"tickable {offered}",
-            not offered, "should")
-    tick.click()
+    label = "TDS Item no longer exists"
+    rows = import_rows(dlg)
+    gone_seen = [r for r in rows if r["block"] == "itemGone"]
+    w.check("c3", role, f"{N.get(G['source'])}: {G['n']} row(s) whose TDS Item is gone, greyed \"{label}\", tick off (DB "
+            f"port of importVerdict)", f"{len(gone_seen)} greyed; labelled {all(label in r['text'] for r in gone_seen)}; "
+            f"disabled {all(r['disabled'] for r in gone_seen)}",
+            len(gone_seen) == G["n"] and all(label in r["text"] and r["disabled"] for r in gone_seen))
+    dis = tick.is_disabled() if tick.count() else None
+    w.check("c3", role, f"{item} ({make}): its tick is off", f"disabled {dis}", dis is True)
     w.step(page, "c3", side, role, user, f"{N.get(G['source'])}: {item} ({make}) is a New Make whose TDS Item was deleted. "
-           "The dialog offers it. Add to cart.", click=dlg.get_by_role("button", name="Add to cart"),
-           pins=[pin(row_of(dlg, item, make), "Offered as a New Make, though its TDS Item no longer exists.", "should")])
-    dlg.wait_for(state="hidden", timeout=90_000)
-    settle(page, 1000)
-    send = page.get_by_role("button", name="Send For Approval")
-    w.step(page, "c3", side, role, user, "Send For Approval.", click=send)
-    page.get_by_text(re.compile("^(Request Submitted|Submission Failed)$")).first.wait_for(timeout=90_000)
-    failed = page.get_by_text("Submission Failed", exact=True)
-    why = failed.first.locator("xpath=..").inner_text().replace("\n", " ") if failed.count() else "Request Submitted"
-    w.check("c3", role, "an offered row can be sent", why, not failed.count(), "should")
-    w.step(page, "c3", side, role, user, "The whole Send is refused: the cart's other rows would be lost with it.",
-           pins=[pin(failed.first if failed.count() else page.get_by_text("Request Submitted").first, why[:300],
-                     "should" if failed.count() else "info")])
-    if page.get_by_role("button", name="Reset").count():
-        page.get_by_role("button", name="Reset").click()
-        settle(page, 600)
-        confirm = page.get_by_role("alertdialog")
-        if confirm.count():
-            confirm.get_by_role("button").filter(has_text=re.compile("Reset|Yes|Clear|Confirm")).first.click()
-    if page.get_by_role("button", name="Back to TDS History").is_visible():
-        page.get_by_role("button", name="Back to TDS History").click()
+           f"Greyed \"{label}\".", pins=[pin(row, f"{label}: tick off.", "info" if dis else "should")])
+    dlg.get_by_role("button", name="Cancel").click()
+    dlg.wait_for(state="hidden")
+    settle(page, 600)
 
 
 def old_setup(page, side: str, role: str, user: str) -> None:
@@ -1316,30 +1433,42 @@ def after_admin() -> None:
                          pin(two_row.locator('button[title^="Edit "]'), "Admin: Edit and Delete.", "info")])
             mgr.get_by_role("textbox").first.fill("")
             page.wait_for_timeout(1500)
-        # Type filter, several Types.
-        pickt = ["Architect", "Consultant"]
+        # Type filter. Architect then Consultant picked at once after it (the 12-04 walk saw 20 against 40: a load asked
+        # for while another ran was dropped; fix 57bfca0e8), three times; then one Type, then three.
         tf = mgr.get_by_role("combobox", name="Type filter")
-        for t in pickt:
+
+        def filter_by(types: list[str], tag: str) -> tuple[int, int, int, list[str]]:
+            for t in types:
+                tf.click()
+                tf.fill(t)
+                page.keyboard.press("Enter")
+            page.keyboard.press("Escape")
+            exp = db_json(a.after, f"c13_types_{tag}", TYPE_COUNT, json.dumps(types))
+            got = table_total(page)
+            page.wait_for_timeout(5000)
+            again = table_total(page)
+            return exp, got, again, mgr.locator('[class*="multiValue"]').all_inner_texts()
+
+        def clear_filter(n: int) -> None:
             tf.click()
-            tf.fill(t)
-            page.keyboard.press("Enter")
-        page.keyboard.press("Escape")
-        exp = sum(1 for s in F["stk"] if set(s["types"]) & set(pickt)) + (1 if STATE.get("pmo_added") else 0) \
-            + (1 if new and STATE.get("new_id") else 0)
-        got = table_total(page)
-        page.wait_for_timeout(5000)
-        again = table_total(page)
-        chips = mgr.locator('[class*="multiValue"]').all_inner_texts()
-        w.check("c13", role, f"Type filter {pickt}: companies having any of them ({exp}, DB incl. the walk's adds)",
-                f"{got} when settled, {again} 5 s later; chips {chips}", got == exp == again)
-        got = again
-        w.step(page, "c13", side, role, user, f"Type filter takes several Types: {pickt} -> {got} companies.",
-               pins=[pin(tf, f"{' + '.join(pickt)}: {got}.", "info")])
-        tf.click()
-        for _ in pickt:
-            page.keyboard.press("Backspace")
-        page.keyboard.press("Escape")
-        page.wait_for_timeout(1200)
+            for _ in range(n):
+                page.keyboard.press("Backspace")
+            page.keyboard.press("Escape")
+            table_total(page)
+
+        runs = [["Architect", "Consultant"]] * 3 + [["Architect"], ["Architect", "Consultant", "Client"]]
+        counts = []
+        for i, types in enumerate(runs, 1):
+            exp, got, again, chips = filter_by(types, str(i))
+            counts.append((types, exp, got, again))
+            label = " + ".join(types) + (f" (try {i} of 3, the second Type picked at once)" if i <= 3 else "")
+            w.check("c13", role, f"Type filter {label}: {exp} companies having any of them (DB now)",
+                    f"{got} when settled, {again} 5 s later; chips {chips}", got == exp == again)
+            if i in (1, 4, 5) or got != exp or again != exp:
+                w.step(page, "c13", side, role, user, f"Type filter {label}: {again} companies (DB: {exp}).",
+                       pins=[pin(tf, f"{' + '.join(types)}: {again} (DB {exp}).", "info" if got == exp == again else "must")])
+            clear_filter(len(types))
+        STATE["c13_filter_counts"] = counts
         # No logo.
         nol = mgr.get_by_text("Only companies with no logo")
         nol.click()
@@ -1556,6 +1685,28 @@ def after_sizes() -> None:
     with session(a.after, user, a.password) as (page, _):
         open_repo_tab(page)
         mgr = page.get_by_test_id("tds-stakeholders-manager")
+        # The TDS Repository tab strip (fix 57bfca0e8: at 390 px the fourth label was cut off; it now scrolls sideways).
+        tabs = ["TDS Items", "Repository Entries", "Items SKUs", "TDS Stakeholders"]
+        last = page.get_by_role("button", name=tabs[-1], exact=True)
+        strip = last.locator("xpath=..")
+
+        def strip_checks(wd):
+            n = sum(page.get_by_role("button", name=t, exact=True).count() for t in tabs)
+            sw, cw = strip.evaluate("e => [e.scrollWidth, e.clientWidth]")
+            strip.evaluate("e => { e.scrollLeft = e.scrollWidth; }")
+            page.wait_for_timeout(300)
+            sb, lb = strip.bounding_box(), last.bounding_box()
+            inside = bool(sb and lb) and lb["x"] >= sb["x"] - 1 and lb["x"] + lb["width"] <= sb["x"] + sb["width"] + 1 \
+                and lb["x"] + lb["width"] <= wd
+            whole = last.evaluate("e => e.scrollWidth <= e.clientWidth")
+            w.check("c17", role, f"tab strip at {wd} px: all four tabs", f"{n} of 4", n == 4)
+            w.check("c17", role, f"tab strip at {wd} px: \"{tabs[-1]}\" readable after scrolling the strip "
+                    f"(strip {sw} wide in {cw}{', scrolls' if sw > cw else ''})",
+                    f"label box {lb and (round(lb['x']), round(lb['width']))} in strip {sb and (round(sb['x']), round(sb['width']))}; "
+                    f"label whole {whole}", inside and whole)
+            return [pin(last, f"\"{tabs[-1]}\" after scrolling the strip: {'whole' if inside and whole else 'cut'}.",
+                        "info" if inside and whole else "nit")]
+        sizes(page, "c17", side, role, user, "The TDS Repository tab strip, scrolled to its end", strip_checks)
         sizes(page, "c17", side, role, user, "The TDS Stakeholders tab",
               lambda wd: [pin(page.get_by_role("button", name="Add TDS Stakeholder"), "Add TDS Stakeholder.", "info")])
         eb = mgr.locator('button[title^="Edit "]').first
