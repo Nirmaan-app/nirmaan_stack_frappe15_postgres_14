@@ -81,3 +81,34 @@ export function holderAuditRecord(
 
   return { lastSent, lastAnswers: last ? parseAuditAnswers(last.audit_answers) : [], openNow, owes: pending };
 }
+
+/** Where an asset sits on its category's page and in the Categories tab counts (owner, 2026-12-02). */
+export type CategoryAssetGroup = "assigned" | "unassigned" | "lostDamaged";
+
+/** The two Asset Master fields that decide an asset's group. */
+export interface CategoryAssetFields {
+  current_assignee?: string | null;
+  lost_damaged?: 0 | 1 | boolean | null;
+}
+
+/**
+ * Lost/Damaged first, then Assigned (someone holds it now), else Unassigned. Marking Lost/Damaged ends the
+ * assignment at once, so a marked asset never has a holder; it would still count as Lost/Damaged if it did.
+ */
+export function categoryAssetGroup(asset: CategoryAssetFields): CategoryAssetGroup {
+  if (asset.lost_damaged) return "lostDamaged";
+  if (asset.current_assignee) return "assigned";
+  return "unassigned";
+}
+
+/** A category's assets in the three tabs of its page, each in the given order. */
+export function groupCategoryAssets<T extends CategoryAssetFields>(assets: readonly T[]): Record<CategoryAssetGroup, T[]> {
+  const groups: Record<CategoryAssetGroup, T[]> = { assigned: [], unassigned: [], lostDamaged: [] };
+  for (const asset of assets) groups[categoryAssetGroup(asset)].push(asset);
+  return groups;
+}
+
+/** Unassigned = all − assigned − Lost/Damaged, never below 0: the same set the summary cards count. */
+export function unassignedAssetCount(total: number, assigned: number, lostDamaged: number): number {
+  return Math.max(total - assigned - lostDamaged, 0);
+}

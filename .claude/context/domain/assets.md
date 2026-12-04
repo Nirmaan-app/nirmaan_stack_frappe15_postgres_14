@@ -86,6 +86,10 @@ The detailed rules live in the code's own docstrings, cited below; this page is 
     does not mark the asset. Past unassigns with them were not converted, and the Condition field is untouched.
   - The asset page's assignment card shows the newest "Asset Lost/Damaged" row (who had it, by whom, why) to every
     viewer of the page; the Lost/Damaged sub-tab's "Marked" column reads the history API, so Admin and HR only.
+  - Lost/Damaged is never counted as Unassigned (owner, 2026-12-02): the Categories tab has Assets · Assigned ·
+    Unassigned · Lost/Damaged columns (Unassigned = Assets − Assigned − Lost/Damaged, as the summary cards), and a
+    category's page has three tabs, Assigned · Unassigned · Lost/Damaged. One rule for both:
+    `categoryAssetGroup` / `unassignedAssetCount` in `src/utils/assetLostDamaged.ts`.
 
 ### Monthly audit
 

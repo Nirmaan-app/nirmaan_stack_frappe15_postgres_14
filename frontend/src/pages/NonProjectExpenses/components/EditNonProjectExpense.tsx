@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useState, useMemo } from "react";
 import {
     useFrappeUpdateDoc, // Changed from useFrappeCreateDoc
-    useFrappeFileUpload,
     useFrappeGetDocList,
     GetDocListArgs,
     FrappeDoc
@@ -21,7 +20,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { CustomAttachment, AcceptedFileType } from "@/components/helpers/CustomAttachment";
+import { InvoiceFilesPicker } from "@/components/common/InvoiceFilesPicker";
+import { useInvoiceFilesUpload } from "@/hooks/useInvoiceFilesUpload";
+import { joinedInvoicePlan } from "@/utils/expenses/joinedInvoice";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isPaidExpense } from "@/pages/ProjectPayments/config/queueRowActions";
 import { useExpenseFieldAccess } from "@/hooks/useExpenseDecision";
@@ -70,7 +71,6 @@ interface EditExpenseFormState {
     invoice_ref: string;
 }
 
-const ATTACHMENT_ACCEPTED_TYPES: AcceptedFileType[] = ["image/*", "application/pdf", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 type AttachmentUpdateAction = "keep" | "replace" | "remove";
 
 interface EditNonProjectExpenseProps {
@@ -128,7 +128,8 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
     const [recordInvoiceDetails, setRecordInvoiceDetails] = useState(false);
 
     // New files staged for upload
-    const [newInvoiceAttachmentFile, setNewInvoiceAttachmentFile] = useState<File | null>(null);
+    // Up to 20 (`InvoiceFilesPicker`): one replaces the invoice as it is, two or more as one joined PDF.
+    const [newInvoiceAttachmentFiles, setNewInvoiceAttachmentFiles] = useState<File[]>([]);
 
     // Existing attachment URLs from expenseToEdit
     const [existingInvoiceAttachmentUrl, setExistingInvoiceAttachmentUrl] = useState<string | undefined>(undefined);
@@ -139,7 +140,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
     const [expenseTypePopoverOpen, setExpenseTypePopoverOpen] = useState(false);
 
     const { updateDoc, loading: updateLoading } = useFrappeUpdateDoc(); // Changed
-    const { upload, loading: uploadLoading } = useFrappeFileUpload();
+    const { uploadInvoiceFiles, uploading: uploadLoading } = useInvoiceFilesUpload();
 
     const expenseTypeFetchOptions = useMemo(() => getNonProjectExpenseTypeListOptions(), []);
     const expenseTypeQueryKey = queryKeys.expenseTypes.list(expenseTypeFetchOptions);
@@ -186,7 +187,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
 
             setInvoiceAttachmentAction(expenseToEdit.invoice_attachment ? "keep" : "remove");
 
-            setNewInvoiceAttachmentFile(null);
+            setNewInvoiceAttachmentFiles([]);
             setFormErrors({});
             setExpenseTypePopoverOpen(false);
         }
@@ -212,9 +213,6 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
             setFormErrors(prev => ({ ...prev, type: undefined }));
         }
     }, [formState.type, formErrors.type]);
-    const handleAttachmentError = useCallback(({ message }: { type: "size" | "type", message: string }) => { /* Same as New... */
-        toast({ title: "Attachment Error", description: message, variant: "destructive", });
-    }, [toast]);
 
     const validateForm = useCallback((): boolean => { /* Same as New... */
         const errors: Partial<Record<keyof EditExpenseFormState, string>> = {};
@@ -224,19 +222,19 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         // Marking Paid (Record Payment Details) makes BOTH dates mandatory.
         if ((recordPaymentDetails || recordInvoiceDetails) && !formState.invoice_date) errors.invoice_date = "Invoice date is required.";
         // An invoice attachment (kept existing or newly staged) requires an Invoice Ref.
-        const hasInvoiceAttachment = !!newInvoiceAttachmentFile || (invoiceAttachmentAction !== "remove" && !!existingInvoiceAttachmentUrl);
+        const hasInvoiceAttachment = newInvoiceAttachmentFiles.length > 0 || (invoiceAttachmentAction !== "remove" && !!existingInvoiceAttachmentUrl);
         if (recordInvoiceDetails && hasInvoiceAttachment && !formState.invoice_ref.trim()) errors.invoice_ref = "Invoice reference is required when an invoice is attached.";
         setFormErrors(errors);
         return Object.keys(errors).length === 0;
-    }, [formState, recordPaymentDetails, recordInvoiceDetails, newInvoiceAttachmentFile, invoiceAttachmentAction, existingInvoiceAttachmentUrl]);
+    }, [formState, recordPaymentDetails, recordInvoiceDetails, newInvoiceAttachmentFiles, invoiceAttachmentAction, existingInvoiceAttachmentUrl]);
 
     // Attachment Handlers (similar to UpdatePayment/InvoiceDetailsDialog)
-    const handleNewInvoiceFileSelected = (file: File | null) => {
-        setNewInvoiceAttachmentFile(file);
-        setInvoiceAttachmentAction(file ? "replace" : (existingInvoiceAttachmentUrl ? "keep" : "remove"));
+    const handleNewInvoiceFilesSelected = (files: File[]) => {
+        setNewInvoiceAttachmentFiles(files);
+        setInvoiceAttachmentAction(files.length ? "replace" : (existingInvoiceAttachmentUrl ? "keep" : "remove"));
     };
     const handleRemoveExistingInvoiceAttachment = () => {
-        setNewInvoiceAttachmentFile(null);
+        setNewInvoiceAttachmentFiles([]);
         setInvoiceAttachmentAction("remove");
     };
 
@@ -249,7 +247,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         setFormErrors({});
         setRecordPaymentDetails(false);
         setRecordInvoiceDetails(false);
-        setNewInvoiceAttachmentFile(null);
+        setNewInvoiceAttachmentFiles([]);
         setExistingInvoiceAttachmentUrl(undefined);
         setInvoiceAttachmentAction("keep");
         setExpenseTypePopoverOpen(false);
@@ -259,6 +257,11 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
     const handleSubmit = useCallback(async () => {
         if (!validateForm()) {
             toast({ title: "Validation Error", description: "Please correct the form errors.", variant: "destructive" });
+            return;
+        }
+        const joinProblem = recordInvoiceDetails ? joinedInvoicePlan(newInvoiceAttachmentFiles.map((f) => f.name)).problem : null;
+        if (joinProblem) {
+            toast({ title: "Invoice files", description: joinProblem, variant: "destructive" });
             return;
         }
 
@@ -287,9 +290,11 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         if (recordInvoiceDetails) {
             dataToUpdate.invoice_date = formState.invoice_date;
             dataToUpdate.invoice_ref = formState.invoice_ref.trim() || null;
-            if (invoiceAttachmentAction === "replace" && newInvoiceAttachmentFile) {
-                const uploaded = await upload(newInvoiceAttachmentFile, { doctype: "Non Project Expenses", docname: expenseToEdit.name, fieldname: "invoice_attachment", isPrivate: true });
-                dataToUpdate.invoice_attachment = uploaded.file_url;
+            if (invoiceAttachmentAction === "replace" && newInvoiceAttachmentFiles.length > 0) {
+                dataToUpdate.invoice_attachment = await uploadInvoiceFiles(
+                    newInvoiceAttachmentFiles,
+                    { doctype: "Non Project Expenses", docname: expenseToEdit.name, fieldname: "invoice_attachment" },
+                );
             } else if (invoiceAttachmentAction === "remove") {
                 dataToUpdate.invoice_attachment = null;
             }
@@ -312,14 +317,14 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
             toast({ title: "Failed!", description: getFrappeError(error) || "Failed to update expense.", variant: "destructive" });
         }
     }, [
-        updateDoc, expenseToEdit.name, formState, validateForm, toast, onSuccess, upload, mayEdit, payTo, closeDialog,
-        recordInvoiceDetails, invoiceAttachmentAction, newInvoiceAttachmentFile
+        updateDoc, expenseToEdit.name, formState, validateForm, toast, onSuccess, uploadInvoiceFiles, mayEdit, payTo, closeDialog,
+        recordInvoiceDetails, invoiceAttachmentAction, newInvoiceAttachmentFiles
     ]);
 
 
 
     const isLoadingOverall = updateLoading || uploadLoading || expenseTypesLoading || payTo.busy;
-    const editHasInvoiceAttachment = !!newInvoiceAttachmentFile || (invoiceAttachmentAction !== "remove" && !!existingInvoiceAttachmentUrl);
+    const editHasInvoiceAttachment = newInvoiceAttachmentFiles.length > 0 || (invoiceAttachmentAction !== "remove" && !!existingInvoiceAttachmentUrl);
     const isSubmitDisabled = isLoadingOverall || !!payTo.problem || (!formState.type && !reimbursement) || !formState.description.trim() || !formState.amount || (recordPaymentDetails && !formState.invoice_date) || (recordInvoiceDetails && !formState.invoice_date) || (recordInvoiceDetails && editHasInvoiceAttachment && !formState.invoice_ref.trim());
     const selectedExpenseTypeLabel = expenseTypeOptionsForCommand.find(option => option.value === formState.type)?.label || "Select Expense Type...";
 
@@ -327,9 +332,9 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
     // --- Attachment Display Logic (similar to UpdatePaymentDetailsDialog) ---
     const renderAttachmentSection = (
         existingUrl: string | undefined,
-        newFile: File | null,
+        newFiles: File[],
         action: AttachmentUpdateAction,
-        onNewFileSelected: (file: File | null) => void,
+        onNewFilesSelected: (files: File[]) => void,
         onRemoveExisting: () => void,
         labelPrefix: string,
     ) => {
@@ -340,7 +345,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
                 <Label className="text-right col-span-1 pt-2">{labelPrefix} Attachment</Label>
                 <div className="col-span-3 space-y-2">
                     {/* Existing saved file — hidden once a replacement is staged. */}
-                    {effectiveExistingUrl && !newFile && (
+                    {effectiveExistingUrl && newFiles.length === 0 && (
                         <div className="flex items-center justify-between p-2 bg-muted/60 rounded-md text-sm">
                             <div className="flex items-center gap-2 min-w-0">
                                 <DownloadIcon className="h-4 w-4 text-primary flex-shrink-0" />
@@ -349,20 +354,15 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
                             <Button variant="ghost" size="icon" onClick={onRemoveExisting} className="h-7 w-7 text-destructive hover:bg-destructive/10" disabled={isLoadingOverall}><XIcon className="h-4 w-4" /><span className="sr-only">Remove existing</span></Button>
                         </div>
                     )}
-                    {action === "remove" && existingUrl && !newFile && (
+                    {action === "remove" && existingUrl && newFiles.length === 0 && (
                         <div className="flex items-center gap-2 p-2 bg-amber-50 dark:bg-amber-900/30 rounded-md text-sm text-amber-700 dark:text-amber-400 border border-amber-200 dark:border-amber-700">
                             <AlertTriangle className="h-4 w-4 flex-shrink-0" /><span>Attachment will be removed.</span>
                         </div>
                     )}
-                    {/* Same uploader format as the create dialog — CustomAttachment shows the
-                        staged file (with its own remove) exactly like creation. */}
-                    <CustomAttachment
-                        label={effectiveExistingUrl ? `Replace ${labelPrefix} Attachment` : `Upload ${labelPrefix} Attachment`}
-                        selectedFile={newFile}
-                        onFileSelect={onNewFileSelected}
-                        onError={handleAttachmentError}
-                        maxFileSize={5 * 1024 * 1024}
-                        acceptedTypes={ATTACHMENT_ACCEPTED_TYPES}
+                    <InvoiceFilesPicker
+                        files={newFiles}
+                        onFilesChange={onNewFilesSelected}
+                        label={effectiveExistingUrl ? "Replace with New Files" : `Upload ${labelPrefix} Attachments`}
                         disabled={isLoadingOverall}
                     />
                 </div>
@@ -508,7 +508,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
                                 <Input id="invoice_ref_edit_npe" name="invoice_ref" value={formState.invoice_ref} onChange={handleInputChange} className={cn("col-span-3", ((editHasInvoiceAttachment && !formState.invoice_ref.trim()) || formErrors.invoice_ref) && "border-destructive")} disabled={isLoadingOverall} />
                                 {((editHasInvoiceAttachment && !formState.invoice_ref.trim()) || formErrors.invoice_ref) && <p className="col-span-3 col-start-2 text-xs text-destructive mt-1">{formErrors.invoice_ref || "Invoice Ref is required because an invoice is attached."}</p>}
                             </div>
-                            {renderAttachmentSection(existingInvoiceAttachmentUrl, newInvoiceAttachmentFile, invoiceAttachmentAction, handleNewInvoiceFileSelected, handleRemoveExistingInvoiceAttachment, "Invoice")}
+                            {renderAttachmentSection(existingInvoiceAttachmentUrl, newInvoiceAttachmentFiles, invoiceAttachmentAction, handleNewInvoiceFilesSelected, handleRemoveExistingInvoiceAttachment, "Invoice")}
                         </div>
                     )}
 

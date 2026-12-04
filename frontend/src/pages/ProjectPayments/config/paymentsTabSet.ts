@@ -13,7 +13,7 @@
  */
 
 import { CEO_AUTHORIZED_USER } from "@/constants/ceoHold";
-import { HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE, PAYMENT_L1_PROFILES, PMO_EXECUTIVE_PROFILE } from "@/constants/roles";
+import { HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE, PAYMENT_L1_PROFILES, PMO_EXECUTIVE_PROFILE, isProcurementProfile } from "@/constants/roles";
 
 import { PP_ACCOUNTANT_ROLES, PP_ADMIN_ROLES, PP_PROJECT_ROLES, PP_TABS, type PPTabValue } from "./ppTabs.constants";
 
@@ -42,6 +42,7 @@ const canSettle: Rule = (v) => PP_ADMIN_ROLES.includes(v.role) || PP_ACCOUNTANT_
 const isAccountant: Rule = (v) => PP_ACCOUNTANT_ROLES.includes(v.role);
 const isPMO: Rule = (v) => v.role === PMO_EXECUTIVE_PROFILE;
 const isProjectRole: Rule = (v) => PP_PROJECT_ROLES.includes(v.role);
+const isProcurement: Rule = (v) => isProcurementProfile(v.role);
 const everyone: Rule = () => true;
 
 /**
@@ -81,8 +82,9 @@ const STRIP: readonly { tab: PPTabValue; shownTo: Rule }[] = [
     // GST payments waiting for an Accountant: the deciders, who are the settlers (`gst_payment_requests.can_decide`).
     { tab: PP_TABS.GST_REQUESTS, shownTo: canSettle },
     { tab: PP_TABS.NEW_PAYMENTS, shownTo: canSettle },
-    // Viewable by view-only profiles too, without the Mark Reconciled action.
-    { tab: PP_TABS.RECONCILIATION_PENDING, shownTo: (v) => canSettle(v) || isViewOnly(v) },
+    // Viewable by view-only profiles and Procurement too (owner, 2026-12-04), without the Mark Reconciled
+    // action: AllPayments drops the Actions column for anyone who cannot settle.
+    { tab: PP_TABS.RECONCILIATION_PENDING, shownTo: (v) => canSettle(v) || isViewOnly(v) || isProcurement(v) },
     // Everyone but PMO (owner, 2026-10-31).
     { tab: PP_TABS.PAYMENTS_DONE, shownTo: (v) => !isPMO(v) },
     // Own rows for every caller, Admin included (scoped server-side).

@@ -9,6 +9,10 @@
     Margins come from the top-level `.print-format { ... }` rule below (Custom HTML formats ignore the
     Print Format's own margin fields).
 -->
+{#- Corporate address = Project GST 29ABFCS9095N1Z9 (Bengaluru), read at print time -#}
+{%- set corp_gst = frappe.db.get_value("Project GST", {"gstin": "29ABFCS9095N1Z9"}, ["address", "city", "state", "pincode"], as_dict=True) -%}
+{%- set corporate_address = [corp_gst.address, [corp_gst.city, corp_gst.pincode] | select | join(" - "), corp_gst.state] | select | join(", ") if corp_gst else "" -%}
+
 {%- set ctx = hod_checklist_context(doc.name, hod_system if hod_system is defined else none) -%}
 {%- set h = ctx.header -%}
 
@@ -201,7 +205,7 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
        the CIN line is not clipped. (A Jinja comment: an HTML comment here prints as text in the PDF.) #}
     <div class="letter-head-footer" style="text-align: center; border-top: 1px solid #000;  background: #fff; font-family: 'Inter', Helvetica, Arial, sans-serif; line-height:1">
         <span style="text-align: center; font-size: 9px; color: #333;">Registered Address: Flat 403, Fine Aura Co-operative Housing Society, Marol Military Road, Andheri East, Mumbai, Maharashtra - 400059</span></br>
-        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: No.234, 1st Floor, 9th Main, 16th Cross, 6th Sector, HSR Layout, Bangalore, Karnataka, 560102</span></br>
+        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: {{ corporate_address }}</span></br>
         <span style="text-align: center; font-size: 9px; font-weight: 700; color: #333;">CIN: U74999MH2021PTC358936</span>
     </div>
 </div>

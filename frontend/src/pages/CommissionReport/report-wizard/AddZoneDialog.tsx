@@ -42,6 +42,10 @@ interface Props {
     /** Labels of all zones that already exist — shown as badges for context. */
     existingLabels: string[];
     onConfirm: (result: AddZoneResult) => void;
+    /** The line under the title. Default: the commissioning wizard's (each zone runs every step). */
+    description?: string;
+    /** The confirm button. Default "Create & continue". */
+    confirmLabel?: string;
 }
 
 export const AddZoneDialog: React.FC<Props> = ({
@@ -50,6 +54,8 @@ export const AddZoneDialog: React.FC<Props> = ({
     currentLabel,
     existingLabels,
     onConfirm,
+    description = 'Name the new zone(s). Each new zone runs the full workflow (Header → Checklist → Signatures → Review).',
+    confirmLabel = 'Create & continue',
 }) => {
     // Offer the rename only while the current zone still has its default name.
     const canRename = isDefaultZoneLabel(currentLabel);
@@ -89,10 +95,7 @@ export const AddZoneDialog: React.FC<Props> = ({
             <DialogContent className="sm:max-w-md">
                 <DialogHeader>
                     <DialogTitle>Add another zone</DialogTitle>
-                    <DialogDescription>
-                        Name the new zone(s). Each new zone runs the full workflow
-                        (Header → Checklist → Signatures → Review).
-                    </DialogDescription>
+                    <DialogDescription>{description}</DialogDescription>
                 </DialogHeader>
 
                 <div className="space-y-4 py-2">
@@ -187,7 +190,7 @@ export const AddZoneDialog: React.FC<Props> = ({
                         Cancel
                     </Button>
                     <Button onClick={handleConfirm} disabled={!canConfirm}>
-                        Create &amp; continue
+                        {confirmLabel}
                     </Button>
                 </DialogFooter>
             </DialogContent>

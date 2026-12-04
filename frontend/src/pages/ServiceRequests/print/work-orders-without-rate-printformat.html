@@ -33,7 +33,7 @@
 
 {# D. Extract Data #}
 {%- set final_gst     = gst_doc.gstin if gst_doc else "29ABFCS9095N1Z9" -%}
-{%- set final_address = (gst_doc.address ~ ", " ~ gst_doc.city ~ "- " ~ gst_doc.pincode ~ ", " ~ gst_doc.state) if gst_doc else "Address Details N/A" -%}
+{%- set final_address = (gst_doc.address ~ ", " ~ gst_doc.city ~ " - " ~ gst_doc.pincode ~ ", " ~ gst_doc.state) if gst_doc else "Address Details N/A" -%}
 
 {# E. Company details #}
 {%- set company_details = {

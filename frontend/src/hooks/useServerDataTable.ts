@@ -244,7 +244,9 @@ export interface ServerDataTableResult<TData> {
     // setGlobalFilter: React.Dispatch<React.SetStateAction<string>>;
     // isGlobalSearchEnabled: boolean;
     // toggleGlobalSearch: () => void;
-    refetch: () => void; // Function to manually trigger data refetch
+    /** Fetch the rows again. Returns the fetch, so a caller may wait for the fresh rows (a dialog that closes only once
+     *  its list is up to date); a caller that doesn't wait is unaffected. */
+    refetch: () => Promise<void> | void;
     // --- NEW ---
     // isItemSearchEnabled: boolean;
     // toggleItemSearch: () => void;
@@ -932,7 +934,7 @@ export function useServerDataTable<TData extends { name: string }>({
     const refetch = useCallback(() => {
         if (!isClientSideMode) {
             // console.log(`[useServerDataTable ${doctype}] Manual refetch triggered (server-side mode).`);
-            fetchData(true);
+            return fetchData(true);
         } else {
             // console.log(`[useServerDataTable ${doctype}] Manual refetch triggered (client-side mode) - no server action.`);
             // In client mode, a "refetch" might mean re-evaluating the clientData source,

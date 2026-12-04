@@ -200,9 +200,11 @@ const REGISTRY: Record<
       // trash icon beside it (removed 15 Sep, restored 18 Sep). Each icon added on a row
       // (the expense pencil, the payment revert) takes 32 more.
       (ctx.tab === PP_TABS.NEW_PAYMENTS ? (ctx.onDelete ? 180 : 148) + (ctx.onToggleHold ? 32 : 0)
-        : ctx.tab === PP_TABS.RECONCILIATION_PENDING ? (ctx.onRevert ? 192 : 160)
-        // 140 with the invoice button: the small "Upload Inv" button is ~88px, plus the pencil beside it.
-        : ctx.tab === PP_TABS.PAYMENTS_DONE ? (ctx.onUploadInvoice ? 140 : 80)
+        // Measured in Chrome with Inter (2026-12-04): the compact Mark Reconciled is 114px, 178 with
+        // Revert and the pencil; plus the cell's 16px padding and ~8px to spare.
+        : ctx.tab === PP_TABS.RECONCILIATION_PENDING ? (ctx.onRevert ? 176 : 144)
+        // 148 with the invoice button: "Upload Inv" + the pencil measure 118px, plus the cell's padding.
+        : ctx.tab === PP_TABS.PAYMENTS_DONE ? (ctx.onUploadInvoice ? 148 : 80)
         // 64 for the pencil + delete; the invoice button adds its ~88px, as on the Paid tab.
         : ctx.tab === PP_TABS.PAYMENT_BY_ME ? (ctx.onUploadInvoice ? 152 : 64)
         : 72) + (ctx.onEdit && ctx.tab !== PP_TABS.PAYMENTS_DONE ? 32 : 0),
@@ -347,8 +349,10 @@ const REGISTRY: Record<
       if (ctx.tab === PP_TABS.RECONCILIATION_PENDING) {
         return (
           <div className="flex items-center gap-1">
+            {/* Compact, like Upload Inv: at the default `sm` padding it was wider than the column and
+                painted over Type. */}
             <Button size="sm" variant="outline"
-              className="h-7 border-primary text-primary"
+              className="h-7 px-2 text-xs border-primary text-primary"
               onClick={() => ctx.onMarkReconciled?.(r)}>
               Mark Reconciled
             </Button>

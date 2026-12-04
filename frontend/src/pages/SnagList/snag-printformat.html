@@ -115,7 +115,7 @@
 
 {%- if found_name -%}
     {%- set gst_doc = frappe.get_doc("Project GST", found_name) -%}
-    {%- set city_pin_list = [gst_doc.city, gst_doc.pincode] | select | join("-") -%}
+    {%- set city_pin_list = [gst_doc.city, gst_doc.pincode] | select | join(" - ") -%}
     {%- set addr_parts = [gst_doc.address, city_pin_list, gst_doc.state] -%}
     {%- set full_addr = addr_parts | select | join(", ") -%}
     {%- set _ = company_info.update({

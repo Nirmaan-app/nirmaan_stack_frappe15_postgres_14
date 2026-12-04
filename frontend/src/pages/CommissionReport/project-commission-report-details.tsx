@@ -322,7 +322,7 @@ export const ProjectCommissionReportDetail: React.FC<ProjectCommissionReportType
     // Bulk Update is ADMIN + PMO only — narrower than hasEditStructureAccess, which
     // also carries Design Lead. Shared with the server via commissionBulk.ts.
     const canBulkUpdate = canBulkEdit(role, user_id);
-    // Who may open the "Bulk Approved Reports" export: Administrator + Admin + PMO + Project Manager
+    // Who may open the "Download Approved Reports" export: Administrator + Admin + PMO + Project Manager
     // (the tracker-access roles) + Design Lead (kept from the prior hasEditStructureAccess gate).
     const canExportApprovedReports = user_id === "Administrator" || [
         ADMIN_PROFILE,
@@ -724,7 +724,7 @@ export const ProjectCommissionReportDetail: React.FC<ProjectCommissionReportType
                                             className="h-7 text-xs gap-1 ml-auto"
                                             onClick={() => setIsApprovedReportsOpen(true)}
                                         >
-                                            <Download className="h-3 w-3" /> Bulk Approved Reports
+                                            <Download className="h-3 w-3" /> Download Approved Reports
                                         </Button>
                                     )}
                                     {/* <TooltipProvider>
@@ -778,7 +778,7 @@ export const ProjectCommissionReportDetail: React.FC<ProjectCommissionReportType
                                     className="h-8 text-xs gap-1"
                                     onClick={() => setIsApprovedReportsOpen(true)}
                                 >
-                                    <Download className="h-3 w-3" /> Bulk Approved Reports
+                                    <Download className="h-3 w-3" /> Download Approved Reports
                                 </Button>
                             )}
                         </div>

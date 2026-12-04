@@ -1,14 +1,16 @@
 import React, { useState, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useFrappeGetDoc, useFrappeGetDocList } from 'frappe-react-sdk';
-import { ArrowLeft, Package, Users, UserX, Boxes, Search, X, Briefcase, Laptop } from 'lucide-react';
+import { ArrowLeft, Package, Users, UserX, Boxes, Search, X, Briefcase, Laptop, ShieldAlert } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AlertDestructive } from '@/components/layout/alert-banner/error-alert';
 import { useUserData } from '@/hooks/useUserData';
+import { groupCategoryAssets, type CategoryAssetGroup } from '@/utils/assetLostDamaged';
 
 import { AssetCard } from './components/AssetCard';
 import { AssignAssetDialog } from './components/AssignAssetDialog';
@@ -36,6 +38,46 @@ const categoryTypeIconMap: Record<AssetCategoryType, React.ReactNode> = {
     Project: <Briefcase className="h-3 w-3 mr-1" />,
     IT: <Laptop className="h-3 w-3 mr-1" />,
 };
+
+/** The category page's three tabs (owner, 2026-12-02), in order. */
+const CATEGORY_TABS: {
+    id: CategoryAssetGroup;
+    label: string;
+    noun: string;
+    emptyText: string;
+    icon: React.ComponentType<{ className?: string }>;
+    activeText: string;
+    badge: string;
+    emptyBox: string;
+    emptyIcon: string;
+    emptyTitle: string;
+    emptyHint: string;
+}[] = [
+    {
+        id: 'assigned', label: 'Assigned', noun: 'assigned assets',
+        emptyText: 'Assets assigned to users will appear here',
+        icon: Users, activeText: 'data-[state=active]:text-emerald-700',
+        badge: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        emptyBox: 'border-emerald-200 bg-emerald-50/30', emptyIcon: 'text-emerald-300',
+        emptyTitle: 'text-emerald-600', emptyHint: 'text-emerald-500',
+    },
+    {
+        id: 'unassigned', label: 'Unassigned', noun: 'unassigned assets',
+        emptyText: 'All assets in this category are currently assigned',
+        icon: UserX, activeText: 'data-[state=active]:text-slate-700',
+        badge: 'bg-slate-100 text-slate-600 border-slate-200',
+        emptyBox: 'border-slate-200 bg-slate-50/30', emptyIcon: 'text-slate-300',
+        emptyTitle: 'text-slate-600', emptyHint: 'text-slate-500',
+    },
+    {
+        id: 'lostDamaged', label: 'Lost/Damaged', noun: 'Lost/Damaged assets',
+        emptyText: 'Assets marked Lost/Damaged will appear here',
+        icon: ShieldAlert, activeText: 'data-[state=active]:text-red-700',
+        badge: 'bg-red-50 text-red-700 border-red-200',
+        emptyBox: 'border-red-200 bg-red-50/30', emptyIcon: 'text-red-300',
+        emptyTitle: 'text-red-600', emptyHint: 'text-red-500',
+    },
+];
 
 interface AssetMaster {
     name: string;
@@ -193,21 +235,10 @@ const AssetCategoryViewContent: React.FC<{ categoryId: string }> = ({ categoryId
         });
     }, [assets, assigneeMap, normalizedQuery]);
 
-    // Separate assigned and unassigned assets (post-filter)
-    const { assignedAssets, unassignedAssets } = useMemo(() => {
-        const assigned: AssetMaster[] = [];
-        const unassigned: AssetMaster[] = [];
-
-        filteredAssets.forEach((asset) => {
-            if (asset.current_assignee) {
-                assigned.push(asset);
-            } else {
-                unassigned.push(asset);
-            }
-        });
-
-        return { assignedAssets: assigned, unassignedAssets: unassigned };
-    }, [filteredAssets]);
+    // Assigned / Unassigned / Lost/Damaged tabs (owner, 2026-12-02), post-filter so each tab's count
+    // follows the search. A Lost/Damaged asset has its own tab and is no longer listed as Unassigned.
+    const groups = useMemo(() => groupCategoryAssets(filteredAssets), [filteredAssets]);
+    const [activeTab, setActiveTab] = useState<CategoryAssetGroup>('assigned');
 
     const hasActiveSearch = normalizedQuery.length > 0;
     const totalAssetsInCategory = assets?.length ?? 0;
@@ -323,94 +354,78 @@ const AssetCategoryViewContent: React.FC<{ categoryId: string }> = ({ categoryId
                     ))}
                 </div>
             ) : (
-                <div className="space-y-8">
-                    {/* Assigned Assets Section */}
-                    <section>
-                        <div className="flex items-center gap-2 mb-4">
-                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100">
-                                <Users className="h-4 w-4 text-emerald-600" />
-                            </div>
-                            <h2 className="text-lg font-medium text-gray-900">Assigned Assets</h2>
-                            <Badge variant="secondary" className="bg-emerald-50 text-emerald-700 border-emerald-200">
-                                {assignedAssets.length}
-                            </Badge>
-                        </div>
+                <Tabs
+                    value={activeTab}
+                    onValueChange={(v) => {
+                        if (v === 'assigned' || v === 'unassigned' || v === 'lostDamaged') setActiveTab(v);
+                    }}
+                    className="space-y-4"
+                >
+                    <TabsList className="w-fit bg-gray-100/80 p-1">
+                        {CATEGORY_TABS.map((tab) => (
+                            <TabsTrigger
+                                key={tab.id}
+                                value={tab.id}
+                                className={`gap-2 data-[state=active]:bg-white data-[state=active]:shadow-sm ${tab.activeText}`}
+                            >
+                                <tab.icon className="h-4 w-4" />
+                                {tab.label}
+                                <Badge variant="secondary" className={`tabular-nums ${tab.badge}`}>
+                                    {groups[tab.id].length}
+                                </Badge>
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
 
-                        {assignedAssets.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12 px-4 rounded-lg border border-dashed border-emerald-200 bg-emerald-50/30">
-                                <Users className="h-10 w-10 text-emerald-300 mb-3" />
-                                <p className="text-sm text-emerald-600 font-medium">
-                                    {hasActiveSearch ? 'No matching assigned assets' : 'No assigned assets'}
-                                </p>
-                                <p className="text-xs text-emerald-500 mt-1">
-                                    {hasActiveSearch
-                                        ? 'Try a different search term'
-                                        : 'Assets assigned to users will appear here'}
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                                {assignedAssets.map((asset) => (
-                                    <AssetCard
-                                        key={asset.name}
-                                        assetId={asset.name}
-                                        assetName={asset.asset_name}
-                                        serialNumber={asset.asset_serial_number}
-                                        condition={asset.asset_condition}
-                                        assigneeName={asset.current_assignee ? assigneeMap[asset.current_assignee] : null}
-                                        isAssigned={true}
-                                        isDeclarationPending={declarationPendingMap[asset.name] ?? false}
-                                        showUnassignAction={canAssignThisType}
-                                        onUnassignClick={() => handleUnassignClick(asset)}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </section>
-
-                    {/* Unassigned Assets Section */}
-                    <section>
-                        <div className="flex items-center gap-2 mb-4">
-                            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100">
-                                <UserX className="h-4 w-4 text-slate-500" />
-                            </div>
-                            <h2 className="text-lg font-medium text-gray-900">Unassigned Assets</h2>
-                            <Badge variant="secondary" className="bg-slate-100 text-slate-600 border-slate-200">
-                                {unassignedAssets.length}
-                            </Badge>
-                        </div>
-
-                        {unassignedAssets.length === 0 ? (
-                            <div className="flex flex-col items-center justify-center py-12 px-4 rounded-lg border border-dashed border-slate-200 bg-slate-50/30">
-                                <UserX className="h-10 w-10 text-slate-300 mb-3" />
-                                <p className="text-sm text-slate-600 font-medium">
-                                    {hasActiveSearch ? 'No matching unassigned assets' : 'No unassigned assets'}
-                                </p>
-                                <p className="text-xs text-slate-500 mt-1">
-                                    {hasActiveSearch
-                                        ? 'Try a different search term'
-                                        : 'All assets in this category are currently assigned'}
-                                </p>
-                            </div>
-                        ) : (
-                            <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                                {unassignedAssets.map((asset) => (
-                                    <AssetCard
-                                        key={asset.name}
-                                        assetId={asset.name}
-                                        assetName={asset.asset_name}
-                                        serialNumber={asset.asset_serial_number}
-                                        condition={asset.asset_condition}
-                                        isAssigned={false}
-                                        lostDamaged={!!asset.lost_damaged}
-                                        showAssignAction={canAssignThisType && !asset.lost_damaged}
-                                        onAssignClick={() => handleAssignClick(asset)}
-                                    />
-                                ))}
-                            </div>
-                        )}
-                    </section>
-                </div>
+                    {CATEGORY_TABS.map((tab) => (
+                        <TabsContent key={tab.id} value={tab.id} className="mt-0">
+                            {groups[tab.id].length === 0 ? (
+                                <div className={`flex flex-col items-center justify-center py-12 px-4 rounded-lg border border-dashed ${tab.emptyBox}`}>
+                                    <tab.icon className={`h-10 w-10 mb-3 ${tab.emptyIcon}`} />
+                                    <p className={`text-sm font-medium ${tab.emptyTitle}`}>
+                                        {hasActiveSearch ? `No matching ${tab.noun}` : `No ${tab.noun}`}
+                                    </p>
+                                    <p className={`text-xs mt-1 ${tab.emptyHint}`}>
+                                        {hasActiveSearch ? 'Try a different search term' : tab.emptyText}
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                                    {groups[tab.id].map((asset) =>
+                                        tab.id === 'assigned' ? (
+                                            <AssetCard
+                                                key={asset.name}
+                                                assetId={asset.name}
+                                                assetName={asset.asset_name}
+                                                serialNumber={asset.asset_serial_number}
+                                                condition={asset.asset_condition}
+                                                assigneeName={asset.current_assignee ? assigneeMap[asset.current_assignee] : null}
+                                                isAssigned={true}
+                                                isDeclarationPending={declarationPendingMap[asset.name] ?? false}
+                                                showUnassignAction={canAssignThisType}
+                                                onUnassignClick={() => handleUnassignClick(asset)}
+                                            />
+                                        ) : (
+                                            // Unassigned or Lost/Damaged: a Lost/Damaged card shows its red badge and
+                                            // never an Assign button (AssetCard enforces it too).
+                                            <AssetCard
+                                                key={asset.name}
+                                                assetId={asset.name}
+                                                assetName={asset.asset_name}
+                                                serialNumber={asset.asset_serial_number}
+                                                condition={asset.asset_condition}
+                                                isAssigned={false}
+                                                lostDamaged={tab.id === 'lostDamaged'}
+                                                showAssignAction={canAssignThisType && tab.id === 'unassigned'}
+                                                onAssignClick={() => handleAssignClick(asset)}
+                                            />
+                                        )
+                                    )}
+                                </div>
+                            )}
+                        </TabsContent>
+                    ))}
+                </Tabs>
             )}
 
             {/* Dialogs */}
