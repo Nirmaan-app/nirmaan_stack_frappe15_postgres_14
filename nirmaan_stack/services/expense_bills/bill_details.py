@@ -33,6 +33,7 @@ TOTAL_REQUIRED = "Enter the bill's total."
 BASE_REQUIRED = "Enter the bill's base amount."
 GST_REQUIRED = "Enter the bill's GST (0 when the bill has none)."
 SPLIT_REQUIRED = "Enter the bill's base amount; base and GST cannot both be 0."
+NOT_NEGATIVE = "The bill's {figure} cannot be negative."
 # Confirm refused: the bill would stay listed as Vendor not confirmed (#1820).
 VENDOR_NAME_REQUIRED = "No Vendor holds GSTIN {gstin} yet. Enter the supplier name: its Expense Vendor is named with it."
 GSTIN_UNFIT = (
@@ -56,8 +57,9 @@ class BillDetails:
 def require_details(
     invoice_amount=None, invoice_base_amount=None, invoice_gst_amount=None, supplier_name=None, supplier_gstin=None
 ) -> BillDetails:
-    """A person's typed values as `BillDetails`, or a refusal naming the first one missing: the total (not 0), the
-    base and the GST (0 allowed, but not both 0). The supplier name and GSTIN are optional and kept trimmed."""
+    """A person's typed values as `BillDetails`, or a refusal naming the first one missing or negative: the total (not
+    0), the base and the GST (0 allowed, but not both 0). Text that is not a finite number ('NaN') counts as missing.
+    The supplier name and GSTIN are optional and kept trimmed."""
     total = _amount(invoice_amount)
     if not total:
         frappe.throw(TOTAL_REQUIRED, title="Bill total required")
@@ -67,6 +69,9 @@ def require_details(
     gst = _amount(invoice_gst_amount)
     if gst is None:
         frappe.throw(GST_REQUIRED, title="Bill GST required")
+    for figure, value in (("total", total), ("base amount", base), ("GST", gst)):
+        if value < 0:
+            frappe.throw(NOT_NEGATIVE.format(figure=figure), title="Bill amount negative")
     if not base and not gst:
         frappe.throw(SPLIT_REQUIRED, title="Bill base amount required")
     return BillDetails(
@@ -215,10 +220,11 @@ def prefill_sql(alias: str) -> dict[str, str]:
 
 
 def _amount(value) -> Decimal | None:
-    """A typed amount as rupees to the paisa; None when blank or not a number."""
+    """A typed amount as rupees to the paisa; None when blank or not a finite number ('NaN', 'Infinity')."""
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     try:
-        return money(str(value).replace(",", "").strip())
+        amount = money(str(value).replace(",", "").strip())
     except InvalidOperation:
         return None
+    return amount if amount.is_finite() else None

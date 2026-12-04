@@ -1,6 +1,6 @@
 /**
  * An Expense bill's figures a person gives when they approve it (spec #1812, #1814, GLOSSARY *Expense bill*): the
- * total, base and GST (required; GST may be 0, but base and GST not both 0) and the supplier name and GSTIN
+ * total, base and GST (required, none negative; GST may be 0, but base and GST not both 0) and the supplier name and GSTIN
  * (optional). The Approve dialog of Pending Approval and the Payment Done upload that approves at once both ask for
  * them; the server checks the same rule (`services/expense_bills/bill_details.require_details`).
  */
@@ -52,6 +52,9 @@ export const billFiguresErrors = (values: BillFigures): Partial<Record<BillFigur
     if (base === null) errors.invoice_base_amount = "Enter the bill's base amount.";
     if (gst === null) errors.invoice_gst_amount = "Enter the bill's GST (0 when the bill has none).";
     if (base === 0 && gst === 0) errors.invoice_base_amount = "Enter the bill's base amount; base and GST cannot both be 0.";
+    if (total !== null && total < 0) errors.invoice_amount = "The bill's total cannot be negative.";
+    if (base !== null && base < 0) errors.invoice_base_amount = "The bill's base amount cannot be negative.";
+    if (gst !== null && gst < 0) errors.invoice_gst_amount = "The bill's GST cannot be negative.";
     return errors;
 };
 

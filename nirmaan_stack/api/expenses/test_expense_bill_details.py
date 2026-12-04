@@ -171,6 +171,15 @@ class TestApproveNeedsTheTotalBaseAndGst(CardBillCase):
 
         self.assertEqual(frappe.db.get_value(BILL, self.bill, "status"), "Pending")
 
+    def test_approve_is_refused_for_a_total_base_or_gst_that_is_not_a_number_or_is_negative(self):
+        given = {"invoice_amount": "1250", "invoice_base_amount": "1059.32", "invoice_gst_amount": "190.68"}
+        for field in given:
+            for bad in ("NaN", "nan", "-190.68"):
+                with self.subTest(field=field, value=bad), self.assertRaises(frappe.ValidationError):
+                    self._approve(**{**given, field: bad})
+
+        self.assertEqual(frappe.db.get_value(BILL, self.bill, "status"), "Pending")
+
     def test_a_gst_of_0_and_no_supplier_gstin_are_approved_and_the_approvers_figures_kept(self):
         self._approve(
             invoice_amount="1250", invoice_base_amount="1250", invoice_gst_amount="0",
