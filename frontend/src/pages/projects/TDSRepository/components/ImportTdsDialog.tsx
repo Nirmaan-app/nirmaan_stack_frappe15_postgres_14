@@ -215,10 +215,10 @@ export const ImportTdsDialog: React.FC<ImportTdsDialogProps> = ({
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
                             placeholder="Search item, make, Request ID..."
-                            className="max-w-xs"
+                            className="w-full sm:max-w-xs"
                             aria-label="Search source rows"
                         />
-                        <div className="min-w-[220px]">
+                        <div className="w-full sm:w-auto sm:min-w-[220px]">
                             <ReactSelect<{ value: string; label: string }>
                                 options={wpOptions}
                                 value={wpOptions.find(o => o.value === workPackage) ?? null}
@@ -237,7 +237,7 @@ export const ImportTdsDialog: React.FC<ImportTdsDialogProps> = ({
                     </div>
                 )}
 
-                <div className="flex-1 overflow-y-auto rounded-md border border-gray-200 min-h-[120px]">
+                <div className="flex-1 overflow-auto rounded-md border border-gray-200 min-h-[120px]">
                     {!sourceProject ? (
                         <p className="p-6 text-sm text-gray-500">Pick the project to import from.</p>
                     ) : isLoading ? (
@@ -251,7 +251,7 @@ export const ImportTdsDialog: React.FC<ImportTdsDialogProps> = ({
                     ) : visible.length === 0 ? (
                         <p className="p-6 text-sm text-gray-500">No rows match the search.</p>
                     ) : (
-                        <table className="w-full text-sm">
+                        <table className="w-full min-w-[640px] text-sm">
                             <thead className="bg-gray-50 sticky top-0">
                                 <tr className="text-left text-gray-600">
                                     <th className="w-10 p-2" />

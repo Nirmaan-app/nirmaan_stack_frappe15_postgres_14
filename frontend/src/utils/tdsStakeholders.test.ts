@@ -9,6 +9,9 @@ import {
   companyMenuMessage,
   stakeholderChanges,
   stakeholderTypes,
+  withListTypes,
+  logoFieldState,
+  namesWithAnyType,
   STAKEHOLDER_TYPE_COLORS,
   stakeholderTypeColor,
   stakeholderNameTaken,
@@ -226,5 +229,36 @@ describe("Type tag colours", () => {
     expect(Object.keys(STAKEHOLDER_TYPE_COLORS)).toEqual([...STAKEHOLDER_TYPES]);
     expect(new Set(colours).size).toBe(STAKEHOLDER_TYPES.length);
     expect(stakeholderTypeColor("Saved on this project")).toBe("bg-gray-100 text-gray-600");
+  });
+});
+
+describe("withListTypes (the manager's Edit gets the company's Types)", () => {
+  it("adds the Types the full list has for a table row, which carries only the old single Type", () => {
+    const row = { name: "TDS-STK-00009", stakeholder_name: "Made-up Works", stakeholder_type: "GC Contractor", logo: null };
+    const typesByName = new Map([["TDS-STK-00009", ["Project Manager", "GC Contractor"] as StakeholderType[]]]);
+    expect(stakeholderTypes(withListTypes(row, typesByName))).toEqual(["Project Manager", "GC Contractor"]);
+    expect(stakeholderTypes(withListTypes(row, new Map()))).toEqual(["GC Contractor"]);
+  });
+});
+
+describe("logoFieldState (the edit dialog's Logo field)", () => {
+  const file = new File(["made-up logo"], "new.png");
+
+  it("shows the current logo, a newly chosen one, a removed one or none", () => {
+    expect(logoFieldState("/logo.png", null, false)).toBe("current");
+    expect(logoFieldState("/logo.png", file, false)).toBe("new");
+    expect(logoFieldState(null, file, false)).toBe("new");
+    expect(logoFieldState("/logo.png", null, true)).toBe("removed");
+    expect(logoFieldState(null, null, false)).toBe("none");
+    expect(logoFieldState(null, null, true)).toBe("none");
+  });
+});
+
+describe("namesWithAnyType (the manager's Type filter, several Types)", () => {
+  it("keeps the companies that have any of the picked Types; nothing picked keeps no filter", () => {
+    expect(namesWithAnyType(list, ["Client"])).toEqual(["TDS-STK-00001", "TDS-STK-00002"]);
+    expect(namesWithAnyType(list, ["GC Contractor", "Consultant"])).toEqual(["TDS-STK-00003", "TDS-STK-00004"]);
+    expect(namesWithAnyType(list, ["Architect"])).toEqual([]);
+    expect(namesWithAnyType(list, [])).toBeNull();
   });
 });

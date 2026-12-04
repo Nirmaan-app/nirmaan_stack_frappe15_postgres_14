@@ -147,7 +147,7 @@ export const SetupTDSRepositoryDialog: React.FC<SetupTDSRepositoryDialogProps> =
             <DialogContent className="max-w-[1000px]  p-0 gap-0 overflow-hidden">
                 {/* Header */}
                 <div className="px-6 py-4 bg-gray-100 border-b border-gray-300">
-                    <div className="flex items-start justify-between gap-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                         <div className="flex items-start gap-4">
                             <div className="p-2 bg-blue-50 rounded-lg text-blue-600">
                                 <Settings2 className="w-6 h-6" />
@@ -164,7 +164,7 @@ export const SetupTDSRepositoryDialog: React.FC<SetupTDSRepositoryDialogProps> =
                         <Button
                             variant="outline"
                             size="sm"
-                            className="mr-6 shrink-0"
+                            className="self-start shrink-0 sm:mr-6"
                             onClick={() => setAddRequest({ box: null, type: null, name: '', seq: Date.now() })}
                         >
                             <Plus className="w-4 h-4 mr-1" />

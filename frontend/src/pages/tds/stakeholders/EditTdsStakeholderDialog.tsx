@@ -12,7 +12,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CustomAttachment } from "@/components/helpers/CustomAttachment";
 import { toast } from "@/components/ui/use-toast";
 import { getSelectStyles } from "@/config/selectTheme";
 import { getFrappeError } from "@/utils/frappeErrors";
@@ -25,6 +24,7 @@ import {
     type TdsStakeholder,
 } from "@/utils/tdsStakeholders";
 import { useUploadTdsFile } from "@/pages/projects/data/tds/useTdsMutations";
+import { StakeholderLogoField } from "./StakeholderLogoField";
 import {
     useStakeholderCustomerOptions,
     useUpdateTdsStakeholder,
@@ -107,11 +107,9 @@ export const EditTdsStakeholderDialog: React.FC<EditTdsStakeholderDialogProps> =
         }
     };
 
-    const showCurrentLogo = !!stakeholder.logo && !removeLogo && !newLogo;
-
     return (
         <Dialog open onOpenChange={(open) => { if (!open && !isSaving) onClose(); }}>
-            <DialogContent className="max-w-md" data-testid="tds-edit-stakeholder-dialog">
+            <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto" data-testid="tds-edit-stakeholder-dialog">
                 <DialogHeader>
                     <DialogTitle>Edit TDS Stakeholder</DialogTitle>
                     <DialogDescription>
@@ -152,28 +150,15 @@ export const EditTdsStakeholderDialog: React.FC<EditTdsStakeholderDialogProps> =
                             menuPosition="fixed"
                         />
                     </div>
-                    <div className="space-y-1">
-                        <Label>Logo</Label>
-                        {showCurrentLogo ? (
-                            <div className="flex items-center gap-3">
-                                <img
-                                    src={stakeholder.logo ?? undefined}
-                                    alt={`${stakeholder.stakeholder_name} logo`}
-                                    className="h-12 w-12 rounded border border-gray-200 object-contain bg-white"
-                                />
-                                <Button variant="outline" size="sm" onClick={() => setRemoveLogo(true)}>
-                                    Remove or replace
-                                </Button>
-                            </div>
-                        ) : (
-                            <CustomAttachment
-                                selectedFile={newLogo}
-                                onFileSelect={(file) => setNewLogo(file ?? null)}
-                                acceptedTypes="image/*"
-                                label="Upload Logo"
-                            />
-                        )}
-                    </div>
+                    <StakeholderLogoField
+                        companyName={stakeholder.stakeholder_name}
+                        current={stakeholder.logo}
+                        chosen={newLogo}
+                        removed={removeLogo}
+                        onChoose={(file) => { setNewLogo(file); setRemoveLogo(false); }}
+                        onRemove={() => { setNewLogo(null); setRemoveLogo(true); }}
+                        onUndo={() => { setNewLogo(null); setRemoveLogo(false); }}
+                    />
                 </div>
                 <DialogFooter>
                     <Button variant="outline" onClick={onClose} disabled={isSaving}>Cancel</Button>

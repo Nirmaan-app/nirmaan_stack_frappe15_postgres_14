@@ -13,6 +13,8 @@ import { getSelectStyles } from "@/config/selectTheme";
 import {
     STAKEHOLDER_TYPES,
     stakeholderTypes,
+    namesWithAnyType,
+    withListTypes,
     type StakeholderType,
     type TdsStakeholder,
 } from "@/utils/tdsStakeholders";
@@ -50,7 +52,7 @@ const SEARCHABLE_FIELDS = [
  */
 export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ canManage }) => {
     const [noLogoOnly, setNoLogoOnly] = useState(false);
-    const [typeFilter, setTypeFilter] = useState<StakeholderType | "">("");
+    const [typeFilter, setTypeFilter] = useState<StakeholderType[]>([]);
     const [adding, setAdding] = useState(false);
     const [editing, setEditing] = useState<TdsStakeholder | null>(null);
     const [deleting, setDeleting] = useState<TdsStakeholder | null>(null);
@@ -67,10 +69,8 @@ export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ 
     const additionalFilters = useMemo(() => {
         const filters: unknown[] = [];
         if (noLogoOnly) filters.push(NO_LOGO_FILTER);
-        if (typeFilter) {
-            const names = (allStakeholders ?? []).filter(s => stakeholderTypes(s).includes(typeFilter)).map(s => s.name);
-            filters.push(["name", "in", names.length ? names : ["-"]]);
-        }
+        const names = namesWithAnyType(allStakeholders ?? [], typeFilter);
+        if (names) filters.push(["name", "in", names.length ? names : ["-"]]);
         return filters;
     }, [noLogoOnly, typeFilter, allStakeholders]);
     const { data: customers } = useStakeholderCustomerOptions(true);
@@ -92,7 +92,7 @@ export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ 
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 text-gray-600 hover:text-[#dc2626]"
-                        onClick={() => setEditing(row.original)}
+                        onClick={() => setEditing(withListTypes(row.original, typesByName))}
                         title={`Edit ${row.original.stakeholder_name}`}
                     >
                         <Pencil className="h-4 w-4" />
@@ -205,12 +205,13 @@ export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ 
                         The companies TDS setup picks from. Changes here never touch projects already set up.
                     </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-4">
-                    <div className="min-w-[200px]">
-                        <ReactSelect<{ value: StakeholderType; label: string }>
+                <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:gap-4">
+                    <div className="w-full sm:w-auto sm:min-w-[240px]">
+                        <ReactSelect<{ value: StakeholderType; label: string }, true>
+                            isMulti
                             options={TYPE_OPTIONS}
-                            value={TYPE_OPTIONS.find(o => o.value === typeFilter) ?? null}
-                            onChange={(opt) => setTypeFilter(opt?.value ?? "")}
+                            value={TYPE_OPTIONS.filter(o => typeFilter.includes(o.value))}
+                            onChange={(opts) => setTypeFilter(opts.map(o => o.value))}
                             placeholder="All Types"
                             isClearable
                             aria-label="Type filter"
@@ -221,7 +222,7 @@ export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ 
                         <Checkbox checked={noLogoOnly} onCheckedChange={(v) => setNoLogoOnly(v === true)} />
                         Only companies with no logo
                     </Label>
-                    <Button onClick={() => setAdding(true)} className="bg-[#dc2626] hover:bg-[#b91c1c] text-white">
+                    <Button onClick={() => setAdding(true)} className="w-full bg-[#dc2626] text-white hover:bg-[#b91c1c] sm:w-auto">
                         <Plus className="h-4 w-4 mr-1.5" /> Add TDS Stakeholder
                     </Button>
                 </div>

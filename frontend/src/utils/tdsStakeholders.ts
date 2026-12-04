@@ -86,6 +86,15 @@ export function foldStakeholderName(name?: string | null): string {
   return (name ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+/**
+ * A row of the manager's server table with the company's Types from the full list. The table loads only the
+ * company's own fields, not its Types (child rows), so without this an edit would open with the old single Type.
+ */
+export function withListTypes(row: TdsStakeholder, typesByName: ReadonlyMap<string, StakeholderType[]>): TdsStakeholder {
+  const types = typesByName.get(row.name);
+  return types?.length ? { ...row, types } : row;
+}
+
 /** One company in a setup box's menu: its name as the label, its record, and its Type tags. */
 export interface StakeholderOption {
   value: string;
@@ -251,4 +260,25 @@ export function stakeholderChanges(original: TdsStakeholder, draft: StakeholderD
   if (types.join("|") !== stakeholderTypes(original).join("|")) changes.types = types;
   if ((draft.customer || null) !== (original.customer || null)) changes.customer = draft.customer || null;
   return changes;
+}
+
+/**
+ * What the edit dialog's Logo field shows: the company's current logo, a newly chosen file (saved on Save), a logo
+ * marked for removal (on Save), or none.
+ */
+export type LogoFieldState = "current" | "new" | "removed" | "none";
+
+export function logoFieldState(current: string | null | undefined, chosen: File | null, removed: boolean): LogoFieldState {
+  if (chosen) return "new";
+  if (!current) return "none";
+  return removed ? "removed" : "current";
+}
+
+/**
+ * The manager's Type filter: the names of the companies that have any of `types` among their Types, or null when no
+ * Type is picked (no filter).
+ */
+export function namesWithAnyType(stakeholders: readonly TdsStakeholder[], types: readonly StakeholderType[]): string[] | null {
+  if (!types.length) return null;
+  return stakeholders.filter(s => stakeholderTypes(s).some(t => types.includes(t))).map(s => s.name);
 }

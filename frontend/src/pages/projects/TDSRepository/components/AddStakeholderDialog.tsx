@@ -65,7 +65,7 @@ export const AddStakeholderDialog: React.FC<AddStakeholderDialogProps> = ({
 
     return (
         <Dialog open={open} onOpenChange={(next) => { if (!isSaving) onOpenChange(next); }}>
-            <DialogContent className="max-w-md" data-testid="tds-add-stakeholder-dialog">
+            <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto" data-testid="tds-add-stakeholder-dialog">
                 <DialogHeader>
                     <DialogTitle>Add TDS Stakeholder</DialogTitle>
                     <DialogDescription>
