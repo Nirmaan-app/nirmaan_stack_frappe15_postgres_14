@@ -152,9 +152,11 @@ check_task() {
 
 in_container() { [ -f /.dockerenv ]; }
 
-# Re-run this script inside the container with the same arguments, prefixed by "_in".
+# Re-run this script inside the container with the same arguments, prefixed by "_in". The container gets the caller's
+# stdin only from a terminal (an interactive console): a piped caller (`ssh box bash -s <<EOF`) keeps its next lines.
 inside() {
-  docker exec -i -e WALK_VITE_PORTS="${WALK_VITE_PORTS:-}" "$CONTAINER" bash "/workspace/development/$SELF_REL" _in "$@"
+  local stdin=(); [ ! -t 0 ] || stdin=(-i)
+  docker exec ${stdin[@]+"${stdin[@]}"} -e WALK_VITE_PORTS="${WALK_VITE_PORTS:-}" "$CONTAINER" bash "/workspace/development/$SELF_REL" _in "$@"
 }
 
 # inside() runs /workspace/development/$SELF_REL: the copy at this file's path in the tree the container mounts, which
