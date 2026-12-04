@@ -25,7 +25,8 @@ and date, total, base, GST and supplier they gave; the result is recorded beside
 
 Every read bill with no Vendor links the Vendor that holds its supplier GSTIN, of any type; when none does and the
 bill read Matched (and nobody decided it), an Expense Vendor is created with its supplier name (`link_vendor`, the
-one rule in `services/vendor_by_gstin`, spec #1812 #1819).
+one rule in `services/vendor_by_gstin`, spec #1812 #1819). A bill left with none looks again once its result is
+committed (`waiting_bills.link_if_held`): a Vendor another bill's reading created meanwhile could not link it.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from nirmaan_stack.services.expense_bills.bill_check import (
     money,
 )
 from nirmaan_stack.services.expense_bills.bill_details import fill_from_reading, read_split_fields, vendor_gstin_of
+from nirmaan_stack.services.expense_bills.waiting_bills import link_if_held
 from nirmaan_stack.services.vendor_by_gstin import put_vendor, resolve_vendor
 
 _JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
@@ -186,6 +188,14 @@ def check_expense_bill(bill: str) -> None:
             update_modified=False,
         )
         frappe.db.commit()
+        return
+    # The result is committed: a bill still with no Vendor looks again (`waiting_bills.link_if_held`).
+    try:
+        link_if_held(bill)
+    except Exception:
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.log_error(title=f"Expense bill {bill}: its Vendor could not be linked", message=frappe.get_traceback())
 
 
 def read_or_fail(file_url: str, what: str) -> Reading:

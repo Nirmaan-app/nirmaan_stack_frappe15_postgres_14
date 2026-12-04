@@ -260,6 +260,44 @@ class TestABillNotMatchedLinksOnlyAVendorThatExists(BackfillCase):
         self.assertEqual(frappe.db.get_value(PE, expense, ["vendor", "vendor_from_bill"]), (vendor, 1))
 
 
+class TestAnOldBillAPersonApprovedFollowsItsReadGstin(BackfillCase):
+    """A person who approved a bill before spec #1812 was asked for no GSTIN, base or GST, so the read GSTIN names
+    its Vendor (#1825 review): it links one that holds it, or shows as Vendor not confirmed. It creates none."""
+
+    def test_a_mismatched_bill_links_the_vendor_holding_its_read_gstin_and_keeps_its_approval(self):
+        vendor = _ordinary_vendor(HELD_GSTIN)
+        bill = self._bill(entities(gstin=HELD_GSTIN, total="1250", igst_amount="180"), bill_check="Mismatched",
+                          status="Approved", approved_by=PERSON)
+
+        self._run()
+
+        self.assertEqual(self._get(bill, "vendor", "supplier_gstin", "invoice_base_amount"), (vendor, None, 0.0))
+        self.assertEqual(len(vendors_holding(HELD_GSTIN)), 1)
+        self.assertEqual(self._get(bill, "status", "approved_by"), ("Approved", PERSON))
+
+    def test_a_matched_bill_links_the_vendor_holding_its_read_gstin(self):
+        vendor = _ordinary_vendor(HELD_GSTIN)
+        bill = self._bill(entities(gstin=HELD_GSTIN, igst_amount="180"), status="Approved", approved_by=PERSON)
+
+        self._run()
+
+        self.assertEqual(self._get(bill, "vendor", "supplier_gstin"), (vendor, None))
+
+    def test_an_unknown_read_gstin_creates_nothing_and_shows_as_vendor_not_confirmed(self):
+        bill = self._bill(entities(gstin=UNCONFIRMED_GSTIN, total="1250", igst_amount="180"),
+                          bill_check="Mismatched", status="Approved", approved_by=PERSON)
+
+        self._run()
+
+        self.assertEqual(vendors_holding(UNCONFIRMED_GSTIN), [])
+        page = get_all_expense_bills(
+            doctype=BILL, filters=json.dumps([["kind", "=", "other"], ["details_missing", "=", 1]]),
+            limit_page_length=0,
+        )
+        (row,) = [r for r in page["data"] if r["name"] == bill]
+        self.assertEqual(row["vendor_not_confirmed"], 1)
+
+
 class TestAnOlderBillLinksTheVendorALaterMatchedBillCreates(BackfillCase):
     def test_both_bills_of_one_new_gstin_end_on_one_vendor_in_one_run(self):
         older = self._bill(entities(total="1250", igst_amount="180"), bill_check="Mismatched", status="Approved",

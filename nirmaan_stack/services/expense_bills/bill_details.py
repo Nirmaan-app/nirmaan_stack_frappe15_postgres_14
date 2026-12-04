@@ -22,7 +22,7 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 
-from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, SYSTEM_APPROVER
+from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING
 from nirmaan_stack.services.expense_bills.bill_check import MATCHED, MISMATCHED, BillVerdict, money
 from nirmaan_stack.services.vendor_by_gstin import accepted_gstin, put_vendor, resolve_vendor
 
@@ -133,17 +133,17 @@ def details_missing_sql(alias: str) -> str:
 
 
 def vendor_gstin_of(bill) -> str | None:
-    """The supplier GSTIN Expense bill `bill`'s Vendor follows (#1819, #1820): its own; else, while no person gave
-    its details, the one read. A person gave them when they approved it (a Pending bill, or one only the system
-    approved, has none from a person) or confirmed it: a Confirm leaves the system's approval as it is but always
-    gives the base and GST, which only a Matched reading otherwise fills, and a Matched reading fills the GSTIN with
-    them. Once a person gave them, the bill's own GSTIN is the only one: one they left blank names no Vendor (spec
-    #1812 story 17). Its SQL twin is in `vendor_not_confirmed_sql`."""
+    """The supplier GSTIN Expense bill `bill`'s Vendor follows (#1819, #1820, #1825): its own; else, on a bill not
+    Rejected whose details no person gave, the one read. A person gives them with the base and GST: Approve, Confirm
+    and the approve-at-once upload always give both (`require_details`), and only a Matched reading otherwise fills
+    them, with the GSTIN beside them. So a Pending bill, one only the system approved, and one a person approved
+    before spec #1812 gave Approve the base, GST and GSTIN (its base and GST are blank: that person could give no
+    GSTIN, #1825) all follow the read GSTIN. Once a person gave the details, the bill's own GSTIN is the only one: one
+    they left blank names no Vendor (spec #1812 story 17). Its SQL twin is in `vendor_not_confirmed_sql`."""
     own = (bill.supplier_gstin or "").strip()
     if own:
         return own
-    nobody_approved = bill.status == PENDING or (bill.status == APPROVED and bill.approved_by == SYSTEM_APPROVER)
-    if nobody_approved and not has_split(bill.invoice_base_amount, bill.invoice_gst_amount):
+    if bill.status in (PENDING, APPROVED) and not has_split(bill.invoice_base_amount, bill.invoice_gst_amount):
         return (bill.read_supplier_gstin or "").strip() or None
     return None
 
@@ -152,12 +152,9 @@ def vendor_not_confirmed_sql(alias: str) -> str:
     """SQL, true on approved Expense bill `alias` when its Vendor is not confirmed (#1820, GLOSSARY *Vendor not
     confirmed*): it has a supplier GSTIN, no Vendor, and did not read Matched, so no Vendor may be made from its
     GSTIN until a person confirms it. Its GSTIN is the one its Vendor follows (`vendor_gstin_of`, the twin of this
-    SQL for an approved bill): its own, else, while only the system approved it and no person confirmed it, the one
-    read. A bill with neither is never listed for its Vendor."""
-    read_counts = (
-        f"{alias}.approved_by = '{SYSTEM_APPROVER}' AND {alias}.invoice_base_amount = 0 "
-        f"AND {alias}.invoice_gst_amount = 0"
-    )
+    SQL for an approved bill): its own, else, while no person gave its base and GST (only the system approved it, or
+    a person did before spec #1812, #1825), the one read. A bill with neither is never listed for its Vendor."""
+    read_counts = f"{alias}.invoice_base_amount = 0 AND {alias}.invoice_gst_amount = 0"
     gstin = (
         f"COALESCE(NULLIF(BTRIM({alias}.supplier_gstin), ''), "
         f"CASE WHEN {read_counts} THEN NULLIF(BTRIM({alias}.read_supplier_gstin), '') END)"

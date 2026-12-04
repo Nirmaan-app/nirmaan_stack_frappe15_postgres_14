@@ -163,7 +163,8 @@ def put_invoice(
     `invoice` holds any of `INVOICE_FIELDS`: a field given replaces the stored one, a blank one clears it, a field
     left out keeps it. A new file on an Expense that takes a bill (`takes_expense_bill`) is filed by `receive_bill` as
     its Expense bill, with `approve` and `details` as there; anything else (the number or date alone, a cleared file, a
-    refund's or Porter expense's file) is written as given. Never commits."""
+    refund's or Porter expense's file) is written as given. A cleared file retires the Expense's bills
+    (`retire_removed_invoice`). Never commits."""
     for field in INVOICE_FIELDS:
         if field in invoice:
             value = invoice[field]
@@ -175,10 +176,24 @@ def put_invoice(
     new_file = invoice.get("invoice_attachment")
     if new_file and new_file != (doc.invoice_attachment or "") and takes_expense_bill(doc):
         return receive_bill(doc, new_file, doc.invoice_ref, doc.invoice_date, user, approve=approve, details=details)
+    removed = "invoice_attachment" in invoice and not new_file and bool(doc.invoice_attachment)
     if "invoice_attachment" in invoice:
         doc.invoice_attachment = new_file
     doc.save(ignore_permissions=True)
+    if removed:
+        retire_removed_invoice(doc)
     return None
+
+
+def retire_removed_invoice(doc) -> None:
+    """Expense `doc`'s invoice file was removed (an edit dialog's Remove, any cleared file; saved by the caller): on
+    an Expense that takes an Expense bill, its bills become history (`retire_bills`), as when a new bill replaces
+    them, so none waits in Pending Approval or counts for an Expense with no invoice; a Project Expense vendor a bill
+    set goes with them (#1823). Never commits."""
+    if not takes_expense_bill(doc):
+        return
+    retire_bills(doc.doctype, doc.name)
+    drop_bill_vendor(doc)
 
 
 def retire_bills(doctype: str, expense: str) -> None:

@@ -17,6 +17,12 @@ waiting for that bill would wait on the caller, which waits for the create. Whoe
 itself (Approve and Confirm through `bill_details.put_details`, a reading through `reading.link_vendor`). The
 Expense is locked before its bill (THE ONE LOCK ORDER, the package docstring); a bill whose Expense is gone (a retired
 orphan, which no list shows) is skipped too.
+
+⚠️ A BILL THAT LOOKED FOR ITS VENDOR BEFORE ITS SAVE LOOKS AGAIN AFTER ITS COMMIT (`link_if_held`, spec #1812 stories
+36-37). A reading looks once, inside its own transaction: a Vendor created for the same GSTIN between that look and
+its commit (another bill's Matched reading) links waiting bills before the reading commits, so it neither sees the
+bill nor may wait for it. Both sides take the GSTIN's lock (`_hold_gstin`): the Vendor's transaction from its search
+for waiting bills to its commit, the second look for just that look. Whichever comes second sees the other's commit.
 """
 
 from __future__ import annotations
@@ -26,6 +32,10 @@ import frappe
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE, REJECTED
 from nirmaan_stack.services.expense_bills.bill_details import vendor_gstin_of
 from nirmaan_stack.services.vendor_by_gstin import accepted_gstin, put_vendor
+
+#: First key of the transaction advisory lock on a GSTIN (`_hold_gstin`); the second is the GSTIN's hash. Two-key
+#: advisory locks never meet the one-key ones used elsewhere in the app.
+_GSTIN_LOCK_NAMESPACE = 1820
 
 
 def link_waiting_bills(vendor: str, gstin) -> list[str]:
@@ -39,6 +49,7 @@ def link_waiting_bills(vendor: str, gstin) -> list[str]:
     normal = accepted_gstin(gstin)
     if not normal:
         return []
+    _hold_gstin(normal)
     candidates = frappe.db.sql(
         f"""SELECT name, expense_doctype, expense FROM "tab{BILL_DOCTYPE}"
             WHERE COALESCE(vendor, '') = '' AND is_latest = 1 AND status <> %(rejected)s
@@ -51,13 +62,46 @@ def link_waiting_bills(vendor: str, gstin) -> list[str]:
     return [row.name for row in candidates if _link_one(row, vendor, normal)]
 
 
-def _link_one(row, vendor: str, gstin: str) -> bool:
-    """Bill `row` onto `vendor` when it still waits with `gstin` and nobody else holds it or its Expense."""
+def link_if_held(bill: str) -> str | None:
+    """Expense bill `bill`, committed waiting with no Vendor, onto the Vendor that holds its GSTIN by now (the module
+    docstring's second look); the Vendor, or None when none holds it or the bill no longer waits. Called on a
+    connection that holds nothing, after the reading's commit. Commits."""
+    from nirmaan_stack.nirmaan_stack.doctype.vendors.vendors import vendor_holding_gstin
+
+    row = frappe.db.get_value(
+        BILL_DOCTYPE, bill, ["name", "expense_doctype", "expense", "is_latest", "status", "vendor"], as_dict=True
+    )
+    if not row or not row.is_latest or row.status == REJECTED or row.vendor:
+        return None
+    gstin = accepted_gstin(vendor_gstin_of(frappe.get_doc(BILL_DOCTYPE, bill)))
+    if not gstin:
+        return None
+    _hold_gstin(gstin)
+    holder = vendor_holding_gstin(gstin)
+    frappe.db.commit()  # lets the GSTIN go: a Vendor's search for waiting bills from now on sees this bill
+    if not holder:
+        return None
+    linked = _link_one(row, holder.name, gstin, skip_locked=False)
+    frappe.db.commit()
+    return holder.name if linked else None
+
+
+def _hold_gstin(gstin: str) -> None:
+    """Take GSTIN `gstin`'s transaction advisory lock (the module docstring), held until the transaction ends."""
+    frappe.db.sql("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_GSTIN_LOCK_NAMESPACE, gstin))
+
+
+def _link_one(row, vendor: str, gstin: str, *, skip_locked: bool = True) -> bool:
+    """Bill `row` onto `vendor` when it still waits with `gstin`; with `skip_locked`, only when nobody else holds it
+    or its Expense (else waits for them)."""
     savepoint = f"link_bill_{frappe.generate_hash(length=8)}"
     messages = len(frappe.local.message_log or [])
     frappe.db.savepoint(savepoint)
     try:
-        if not (_lock_or_skip(row.expense_doctype, row.expense) and _lock_or_skip(BILL_DOCTYPE, row.name)):
+        locked = _lock_or_skip(row.expense_doctype, row.expense, skip_locked) and _lock_or_skip(
+            BILL_DOCTYPE, row.name, skip_locked
+        )
+        if not locked:
             frappe.db.rollback(save_point=savepoint)
             return False
         # Both rows are held now; these reads take nothing new and keep the one lock order visible.
@@ -78,6 +122,8 @@ def _link_one(row, vendor: str, gstin: str) -> bool:
     return True
 
 
-def _lock_or_skip(doctype: str, name: str) -> bool:
-    """Lock record `name` of `doctype` unless another transaction holds it (or it is gone): True when locked."""
-    return bool(frappe.db.sql(f'SELECT 1 FROM "tab{doctype}" WHERE name = %s FOR UPDATE SKIP LOCKED', name))
+def _lock_or_skip(doctype: str, name: str, skip_locked: bool = True) -> bool:
+    """Lock record `name` of `doctype` unless another transaction holds it (with `skip_locked`; else wait for it) or
+    it is gone: True when locked."""
+    skip = " SKIP LOCKED" if skip_locked else ""
+    return bool(frappe.db.sql(f'SELECT 1 FROM "tab{doctype}" WHERE name = %s FOR UPDATE{skip}', name))

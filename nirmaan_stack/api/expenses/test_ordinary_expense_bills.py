@@ -86,6 +86,20 @@ class TestTheEditDialogs(OrdinaryExpenseCase):
         self.assertIsNone(frappe.db.get_value(NPE, expense, "invoice_attachment"))
         self.assertEqual(len(bills_of(NPE, expense)), 1)
 
+    def test_removing_the_invoice_retires_its_bill_so_none_waits_for_approval(self):
+        """An Expense with no invoice keeps no bill waiting (#1818 review): Remove retires it, as a new bill would."""
+        expense = self._ordinary()
+        accountant = self._editor(ACCOUNTANT)
+        self._as(accountant, save_expense_edit, NPE, expense, {"invoice_attachment": cloud_url("removed.pdf")})
+        [bill] = bills_of(NPE, expense)
+        run_reading(bill.name, FakeReader(BillRead(Decimal("1250.00"), "READ-RM", date(2026, 9, 9))))
+        self.assertIn(bill.name, [r["name"] for r in self._as(accountant, get_pending_expense_bills, "other")])
+
+        self._as(accountant, save_expense_edit, NPE, expense, {"invoice_attachment": None, "invoice_ref": None})
+
+        self.assertEqual(frappe.db.get_value(BILL, bill.name, ["status", "is_latest"]), ("Pending", 0))
+        self.assertNotIn(bill.name, [r["name"] for r in self._as(accountant, get_pending_expense_bills, "other")])
+
     def test_a_person_who_may_not_edit_the_expense_is_refused_and_nothing_lands(self):
         expense = self._ordinary(status="Paid")
         accountant = self._editor(ACCOUNTANT)  # an Accountant does not edit a Paid expense

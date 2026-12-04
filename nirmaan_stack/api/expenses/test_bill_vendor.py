@@ -286,3 +286,52 @@ class TestTwoBillsOfOneNewGstinReadAtOnce(BillVendorCase):
                     frappe.db.get_value(BILL, bill, ["bill_check", "bill_check_reason", "vendor"]),
                     ("Matched", None, vendors[0].name),
                 )
+
+    def test_a_bill_not_matched_read_while_another_bill_creates_the_vendor_still_links_it(self):
+        """The LATE worker reads Mismatched, so it may only link: its one look inside its transaction finds no Vendor,
+        and it waits there, holding its bill, while the EARLY worker reads Matched, creates the Vendor and commits.
+        That Vendor's link of waiting bills cannot see the late bill (not committed yet). The late bill still ends on
+        it: it looks again once its result is committed (`waiting_bills.link_if_held`)."""
+        looked, release = threading.Event(), threading.Event()
+        holding = vendors_module.vendor_holding_gstin
+
+        def holding_then_wait(gstin, exclude=None):
+            holder = holding(gstin, exclude=exclude)
+            if threading.current_thread().name == "late" and not looked.is_set():
+                looked.set()
+                release.wait(120)
+            return holder
+
+        def read_by_worker(file_url):
+            late = threading.current_thread().name == "late"
+            return reading.Reading(mismatched_read(NEW_GSTIN) if late else matched_read(NEW_GSTIN))
+
+        site = (frappe.local.site, frappe.local.sites_path)
+        late_out, early_out = {}, {}
+        with (
+            patch.object(reading, "read_bill", read_by_worker),
+            patch.object(vendors_module, "vendor_holding_gstin", holding_then_wait),
+        ):
+            late = threading.Thread(
+                target=_read_on_own_connection, args=(*site, self.late_bill, late_out), name="late"
+            )
+            late.start()
+            try:
+                self.assertTrue(looked.wait(60), late_out.get("error"))
+                early = threading.Thread(
+                    target=_read_on_own_connection, args=(*site, self.early_bill, early_out), name="early"
+                )
+                early.start()
+                early.join(120)
+            finally:
+                release.set()
+                late.join(120)
+
+        self.assertEqual((early_out, late_out), ({}, {}))
+        frappe.db.commit()  # a fresh snapshot, after both workers finished
+        vendors = vendors_holding(NEW_GSTIN)
+        self.assertEqual([v.vendor_type for v in vendors], ["Expense Vendor"])
+        self.assertEqual(frappe.db.get_value(BILL, self.early_bill, ["bill_check", "vendor"]),
+                         ("Matched", vendors[0].name))
+        self.assertEqual(frappe.db.get_value(BILL, self.late_bill, ["bill_check", "vendor"]),
+                         ("Mismatched", vendors[0].name))

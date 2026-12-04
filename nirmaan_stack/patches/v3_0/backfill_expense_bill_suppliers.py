@@ -16,7 +16,10 @@ WHAT EACH BILL GETS
       nobody gave them.
     * Its Vendor, by the reader's rule (`reading.link_vendor`): a Vendor of any type holding its GSTIN is linked; an
       Expense Vendor is created only for a Matched bill nobody decided. Any other bill with a GSTIN no Vendor holds
-      waits with none (an approved one shows as *Vendor not confirmed*) until a Vendor comes to hold it.
+      waits with none (an approved one that did not read Matched shows as *Vendor not confirmed*) until a Vendor
+      comes to hold it. Its GSTIN is the one read, as on a bill nobody decided, also when a person approved it
+      before spec #1812: Approve then asked for no GSTIN, base or GST, so its blank ones are no person's choice
+      (`bill_details.vendor_gstin_of`).
 
 WHAT IT NEVER TOUCHES
     A bill's status, who approved it and when, its Bill check, number and date, and its read total. A Pending bill
