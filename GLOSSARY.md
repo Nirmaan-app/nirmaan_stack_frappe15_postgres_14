@@ -718,9 +718,9 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   IT, Tech, Software. (Owner, 2026-11-27.)
 
 - **User admin** — a person who may create users and give or change role profiles: an Admin, a Software Developer, a
-  PMO Executive or an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
-  included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
-  (Owner, 2026-11-05.)
+  PMO Executive, an HR Executive or an HR Lead (the same people who see the Users page). A User admin may give any role
+  profile, Admin included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
+  (Owner, 2026-11-05; HR Lead added 2026-12-03.)
 
 - **Nirmaan user** — a person who works in the app: one who has a Nirmaan Users record. Only Nirmaan users appear
   in the user list, hold a role profile in the app, and may log in (Administrator excepted). *Avoid*: employee,

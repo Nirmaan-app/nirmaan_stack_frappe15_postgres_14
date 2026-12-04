@@ -1,0 +1,21 @@
+[
+ ["Role profile", "The job a user holds in the app (Admin, HR Executive, Project Manager, ...). It decides which screens and buttons they get."],
+ ["HR Lead", "A user whose role profile is Nirmaan HR Lead Profile. This branch makes it an exact copy of HR Executive."],
+ ["HR Executive", "A user whose role profile is Nirmaan HR Executive Profile: the HR dashboard, the Users page, Assets, expenses and reimbursements."],
+ ["User admin", "Someone who may open the Users page, create users, change role profiles and reset passwords: Admin, Software Developer, PMO Executive, HR Executive and, on this branch, HR Lead. The server list is role_profiles.USER_ADMIN_PROFILES."],
+ ["System Manager", "A Frappe role. HR Executive holds it through its profile; this branch adds it to the HR Lead profile, so HR Lead can save User, Nirmaan Users and User Permission records and open Desk."],
+ ["Has Role", "The table of roles a user (or a role profile) holds. A user takes their profile's roles when the profile is set or updated."],
+ ["Fixture", "A record shipped in the app's code (here the role profiles) and loaded on every migrate."],
+ ["Role-count pills", "The coloured chips at the top of the Users list, one per role profile that has users, each with its count."],
+ ["Badge", "The coloured label with a user's role on the Users list and their profile. HR Lead's is rose on this branch, grey (the unknown-role fallback) before."],
+ ["Role filter", "The funnel on the Users list's Role column. It lists the role profiles found in the data."],
+ ["Project permission", "A User Permission row that lets a user see one project. A user who holds any sees only those projects."],
+ ["Approved tab", "Expenses › Project or Non Project: the expenses approved and waiting to be paid. HR has no action there, so it should get no Actions column."],
+ ["TDS requests", "TDS Approval: the Technical Data Sheet requests raised on projects (not tax TDS), with Pending, Approved, Rejected and All tabs."],
+ ["Desk", "Frappe's built-in back office at /app. The walk only looks at /app/user there; nothing is saved."],
+ ["Made-up users", "walk.hrlead.<run stamp>@example.com: one user the HR Lead creates in each run, on the after env only."],
+ ["Setup user", "The data had no HR Lead, so the Admin switched one free Project Manager to HR Lead on each env. That user keeps the project permission they had as a Project Manager."],
+ ["Control", "A Project Manager: not a user admin, so the Users page must stay closed on both sides."],
+ ["Before / After", "Before is GitHub develop at 64e696ddb. After is the branch feat/hr-lead-parity at 94d1aba49. Both run on copies of the same backup."],
+ ["Must / Should / Nit / Note", "How serious a pinned point is: must fix before merge, should fix, small polish, or just worth knowing."]
+]

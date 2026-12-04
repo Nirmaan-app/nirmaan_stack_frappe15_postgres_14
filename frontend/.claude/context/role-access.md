@@ -19,6 +19,7 @@ This document contains detailed page-level role access control mappings for the 
 | `Nirmaan Design Lead Profile` | Design Lead | Indigo |
 | `Nirmaan Design Executive Profile` | Design Executive | Pink |
 | `Nirmaan HR Executive Profile` | HR Executive | Lime |
+| `Nirmaan HR Lead Profile` | HR Lead | Rose. Has everything HR Executive has, System Manager included (owner, 2026-12-03) |
 
 **Special:** `Administrator` user (user_id) is hardcoded with Admin role access.
 
@@ -116,6 +117,8 @@ user_id === "Administrator" || isAdminProfile(role) || isDeveloperProfile(role) 
 
 ## Sidebar Menu Access
 
+HR Exec below means HR Executive and HR Lead: HR Lead has the same sidebar (owner, 2026-12-03).
+
 | Feature | Admin | PMO | Proj Lead | Proj Mgr | Procurement | Accountant | Estimates | Design Lead | Design Exec | HR Exec |
 |---------|:-----:|:---:|:---------:|:--------:|:-----------:|:----------:|:---------:|:-----------:|:-----------:|:-------:|
 | Admin Options | Y | Y | - | - | - | - | - | - | - | - |
@@ -160,7 +163,7 @@ Each role sees a different dashboard (`src/pages/dashboard.tsx`):
 - Estimates Executive → Estimates Executive Dashboard
 - Billing Executive → Billing Executive Dashboard (a copy of the Estimates dashboard, own `useCounts` cache key)
 - Design Lead/Executive → Design Dashboard
-- HR Executive → HR Dashboard
+- HR Executive, HR Lead → HR Dashboard
 
 ---
 
@@ -213,12 +216,12 @@ profile missing from an endpoint's list reads 0 there while its tables show ever
 
 ### Users Page Access (Route-Level Guards)
 
-| Page | Admin | PMO | HR Exec | Others | Own Profile |
+| Page | Admin | PMO | HR Exec / HR Lead | Others | Own Profile |
 |------|:-----:|:---:|:-------:|:------:|:-----------:|
 | `/users` (list) | Y | Y | Y | - | - |
 | `/users/:userId` (profile) | Y | Y | Y | - | Y |
 
-**Route Guards:** `UsersRoute`, `UserProfileRoute` in `ProtectedRoute.tsx`
+**Route Guards:** `UsersRoute`, `UserProfileRoute` in `ProtectedRoute.tsx`, both reading `USER_ADMIN_PROFILES` (`constants/roles.ts`), the twin of the server's `role_profiles.USER_ADMIN_PROFILES`.
 
 ---
 
@@ -485,8 +488,8 @@ The rules and the monthly audit: `../../../.claude/context/domain/assets.md`.
 | Own assets: sign declaration, Return, Submit audit | holder | holder | holder | holder | holder | holder |
 
 - "Admin" includes the `Administrator` user. HR Lead has every asset permission HR Executive has (owner,
-  2026-10-15), including the sidebar's Assets link and seeing IT credentials on an asset. Not the Users page:
-  HR Lead still can't open other people's profiles.
+  2026-10-15), including the sidebar's Assets link and seeing IT credentials on an asset. Since 2026-12-03 HR Lead
+  has everything HR Executive has, the Users page included.
 - The server enforces assign, history, the audit switch and every holder action. There is no declaration upload:
   everyone signs their own, Admin too (owner, 2026-10-15).
 
@@ -529,6 +532,8 @@ Compliance reminders (GSTR, TDS, PF…). Rules and the Next Due Date: `../../../
 ---
 
 ### Projects/Users/Items/Vendors
+
+HR Exec below means HR Executive and HR Lead (owner, 2026-12-03).
 
 | Page | Feature | Admin | PMO | HR Exec | Proj Lead | Others |
 |------|---------|:-----:|:---:|:-------:|:---------:|:------:|
