@@ -61,6 +61,10 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   in Ordered Qty, the PO / ITM numbers, the DCs and the PO/ITM Wise view (#1731), and ITM documents on DC Wise and
   MIR Wise with `From Warehouse` (#1736). Walked by
   `BIN/walk_material_usage.py`.
+- [TDS Stakeholders and Import](./tds_stakeholders.md): on a project's `TDS` tab (Technical Data Sheets),
+  `Import from Other Project` with the Admin/PMO-only rows greyed for other roles and the cart's BOQ Ref box; the
+  setup dialog's boxes picking from the TDS Stakeholders list, `Add TDS Stakeholder`, the logo copied into the
+  project. Walked by `BIN/walk_tds_stakeholders.py`.
 - [Material Test Certificates](./material-test-certificates.md): Upload, Edit and Delete of a PO's MTCs by role, a
   Project Manager uploading on their own project and editing only their own (#1731). Walked by `BIN/walk_mtc.py`.
 - [Audit View](./audit-view.md): Reports -> Audit View for Admin and the Accountants only, its tab counts and Net Paid

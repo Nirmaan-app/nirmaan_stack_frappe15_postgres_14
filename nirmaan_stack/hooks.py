@@ -166,6 +166,9 @@ has_permission = {
     "BoQ AI Suggest Question": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",
     "BoQ AI Suggest Run Record": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",
     "BoQ AI Suggest Row Record": "nirmaan_stack.services.boq_suggest_store.permissions.has_permission",
+    # TDS Stakeholders (owner 2026-12-03): every TDS setup role reads and adds; edit and delete are the Admin
+    # profile's only (System Manager rides on PMO / Project Lead / Developer too).
+    "TDS Stakeholders": "nirmaan_stack.integrations.controllers.tds_stakeholders.has_permission",
 }
 
 permission_query_conditions = {

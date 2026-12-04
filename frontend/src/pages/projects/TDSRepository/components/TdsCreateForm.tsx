@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import ReactSelect from "react-select";
 import { FuzzySearchSelect } from "@/components/ui/fuzzy-search-select";
-import { Trash2, FileText, PlusCircle, ExternalLink } from 'lucide-react';
+import { Trash2, FileText, PlusCircle, ExternalLink, Download } from 'lucide-react';
 import { useNirmaanUsers, useTdsExistingProjectItems, type ExistingProjectRow } from '../../data/tds/useTdsQueries';
 import { useSubmitTdsRequest, useUploadTdsFile, type TdsSubmitRow } from '../../data/tds/useTdsMutations';
 import { toast } from "@/components/ui/use-toast";
@@ -37,6 +37,8 @@ import {
 import { useUserData } from "@/hooks/useUserData";
 import { TdsDraftResumeDialog } from "./TdsDraftResumeDialog";
 import { TdsClientRejectedMakeDialog } from "./TdsClientRejectedMakeDialog";
+import { TdsRequestTypeBadge } from "./TdsRequestTypeBadge";
+import { ImportTdsDialog, type ImportedCartRow } from "./ImportTdsDialog";
 // DraftIndicator is shared but consumed UNMODIFIED — its copy ("Saved 5 minutes
 // ago") carries no flow-specific wording, so PR is unaffected by rendering it here.
 import { DraftIndicator } from "@/components/ui/draft-indicator";
@@ -44,6 +46,7 @@ import { useTdsRequestDraftManager } from "../hooks/useTdsRequestDraftManager";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
+    BOQ_REF_MAX_LENGTH,
     STORED_STATUS,
     cartRequestTypeOf,
     clientRejectedRowFor,
@@ -51,6 +54,7 @@ import {
     isProjectCustomId,
     rejectedRowFor,
     type RequestType,
+    withBoqRef,
 } from "@/utils/tdsRequestRules";
 import { isAdminProfile, isDeveloperProfile } from "@/constants/roles";
 
@@ -83,6 +87,9 @@ interface TdsCreateFormProps {
     onDraftResumed?: () => void;
     /** Leaves the form for TDS History's Rejected by Client tab (from the Rejected by Client popup). */
     onOpenRejectedByClient?: () => void;
+    /** The Import TDS from Other Project dialog, opened from this form or from the TDS page's own button. */
+    importOpen: boolean;
+    onImportOpenChange: (open: boolean) => void;
 }
 
 // One make-with-datasheet for a group (mirrors BE-PICKER `makes[]` shape).
@@ -126,23 +133,17 @@ interface PendingResubmit {
     rejected: ExistingProjectRow;
 }
 
-// What a requested cart row asks for. A picked row (From Repository) shows none.
-const CART_BADGE_STYLES: Partial<Record<RequestType, string>> = {
-    "New Make": "bg-sky-100 text-sky-700",
-    "Project Custom": "bg-amber-100 text-amber-800",
-};
+// What a requested cart row asks for (the shared badge; a picked row shows none).
+const CartRequestBadge = ({ type }: { type: RequestType }) => <TdsRequestTypeBadge type={type} />;
 
-const CartRequestBadge = ({ type }: { type: RequestType }) => {
-    const style = CART_BADGE_STYLES[type];
-    if (!style) return null;
-    return (
-        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight ml-2 whitespace-nowrap ${style}`}>
-            {type}
-        </span>
-    );
-};
-
-export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSuccess, onDraftResumed, onOpenRejectedByClient }) => {
+export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({
+    projectId,
+    onSuccess,
+    onDraftResumed,
+    onOpenRejectedByClient,
+    importOpen,
+    onImportOpenChange,
+}) => {
     const { role } = useUserData();
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
 
@@ -183,6 +184,10 @@ export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSucce
     // Resubmit-rejected confirmation dialog state. Open while `pendingResubmit` is set.
     const [pendingResubmit, setPendingResubmit] = useState<PendingResubmit | null>(null);
     const [confirmInput, setConfirmInput] = useState("");
+
+    // Imported rows join the cart as they are: each was checked against the cart and the project
+    // (`importVerdict`), and the server checks every duplicate again on Send.
+    const handleImported = (rows: ImportedCartRow[]) => setCartItems(prev => [...prev, ...rows]);
 
     // Existing project rows (dedup against (tds_item_id, tds_make), allow re-entry of Rejected).
     const { data: existingProjectItems } = useTdsExistingProjectItems(projectId);
@@ -568,9 +573,15 @@ export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSucce
                         <h3 className="text-lg font-semibold text-gray-900">Select Items for TDS</h3>
                         <p className="text-sm text-gray-500">Optionally narrow by work package, then search a TDS item and choose a make.</p>
                     </div>
-                    <Button variant="outline" size="sm" onClick={handleReset} className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200">
-                        Reset
-                    </Button>
+                    <div className="flex gap-2">
+                        <Button variant="outline" size="sm" onClick={() => onImportOpenChange(true)}>
+                            <Download className="h-4 w-4 mr-1" />
+                            Import from Other Project
+                        </Button>
+                        <Button variant="outline" size="sm" onClick={handleReset} className="text-red-600 hover:text-red-700 hover:bg-red-50 border-red-200">
+                            Reset
+                        </Button>
+                    </div>
                 </div>
 
                 {/* Selection grid, TWO columns so the four fields auto-flow as:
@@ -816,6 +827,14 @@ export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSucce
                                             <div className="flex items-center">
                                                 {item.tds_item_name}
                                                 <CartRequestBadge type={cartRequestTypeOf(item)} />
+                                                {item.previousDocName && (
+                                                    <span
+                                                        data-testid="tds-cart-replaces-tag"
+                                                        className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-tight ml-2 whitespace-nowrap bg-red-100 text-red-700"
+                                                    >
+                                                        Replaces rejected
+                                                    </span>
+                                                )}
                                             </div>
                                         </TableCell>
                                         <TableCell>
@@ -828,14 +847,21 @@ export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSucce
                                                 {item.make}
                                             </span>
                                         </TableCell>
-                                        <TableCell className="text-center">
-                                            {item.tds_boq_line_item ? (
-                                                <span className="text-sm text-gray-700 whitespace-normal break-words">
-                                                    {item.tds_boq_line_item}
-                                                </span>
-                                            ) : (
-                                                <span className="text-gray-300">-</span>
-                                            )}
+                                        <TableCell className="min-w-[180px]">
+                                            {/* Editable on every row, picked or imported, until Send. */}
+                                            <Textarea
+                                                aria-label={`BOQ Ref for ${item.tds_item_name} (${item.make})`}
+                                                data-testid="tds-cart-boq-ref"
+                                                value={item.tds_boq_line_item ?? ""}
+                                                onChange={(e) => {
+                                                    const text = e.target.value;
+                                                    setCartItems(prev => withBoqRef(prev, idx, text));
+                                                }}
+                                                placeholder="BOQ Ref"
+                                                rows={2}
+                                                maxLength={BOQ_REF_MAX_LENGTH}
+                                                className="text-sm"
+                                            />
                                         </TableCell>
                                         <TableCell className="text-center">
                                             {item.tds_attachment ? (
@@ -916,6 +942,16 @@ export const TdsCreateForm: React.FC<TdsCreateFormProps> = ({ projectId, onSucce
                 draftDate={draft.draftDate}
                 itemCount={draft.pendingItemCount}
                 needsReattachCount={draft.pendingNeedsReattachCount}
+            />
+
+            <ImportTdsDialog
+                open={importOpen}
+                onOpenChange={onImportOpenChange}
+                projectId={projectId}
+                projectRows={existingProjectItems}
+                cart={cartItems}
+                canRequestNew={canRequestNew}
+                onAdd={handleImported}
             />
 
             <TdsClientRejectedMakeDialog
