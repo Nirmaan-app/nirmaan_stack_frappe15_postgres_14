@@ -447,6 +447,8 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
         // and a column repeating their name on each one says nothing.
         return buildApprovalColumns(visibleIds, columnCtx);
     }, [tab, isByMe, view, isAdmin, role, canWork, canUploadInvoices, columnCtx]);
+    // Which columns, at which widths: the DataTable's key below.
+    const columnLayoutKey = useMemo(() => columns.map((c) => `${c.id}:${c.size}`).join("|"), [columns]);
 
 
     // --- (Indicator) FIX: Move useServerDataTable hook here, into the parent component ---
@@ -589,6 +591,11 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
             ) : (
                 // --- (Indicator) Render DataTable directly, removing the wrapper ---
                 <DataTable<ApprovalQueueRow>
+                    // ⚠️ Remount when the column layout changes. DataTable reads its <colgroup> widths once
+                    // per mount, and this component is NOT remounted on a tab switch, so without the key a tab
+                    // kept the first tab's widths: Reconciliation Pending's Actions buttons drew into
+                    // "Payment need to paid"'s narrower Actions column and painted over Type.
+                    key={columnLayoutKey}
                     table={table}
                     columns={columns}
                     isLoading={listIsLoading}
@@ -662,7 +669,8 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
                     save={async (values) => {
                         await savePaidInvoice({ doctype: invoiceRow.doctype, expense: invoiceRow.name, ...values });
                     }}
-                    onSuccess={() => { mutateInvoiceExpenseDoc(); setInvoiceRow(null); refetch(); }}
+                    // Awaited: the dialog stays open until the row shows its new invoice, then closes itself.
+                    onSuccess={async () => { await Promise.all([mutateInvoiceExpenseDoc(), refetch()]); }}
                 />
             )}
 

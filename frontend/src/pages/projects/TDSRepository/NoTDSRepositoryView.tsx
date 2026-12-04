@@ -13,6 +13,8 @@ interface NoTDSRepositoryViewProps {
 export const NoTDSRepositoryView: React.FC<NoTDSRepositoryViewProps> = ({ onConfirm, isLoading = false }) => {
     const { role } = useUserData();
     const [isSetupDialogOpen, setIsSetupDialogOpen] = useState(false);
+    // A fresh dialog per opening: it copies the saved setup into its own state when it mounts.
+    const [setupDialogKey, setSetupDialogKey] = useState(0);
 
     return (
         <div className="flex items-center justify-center min-h-[400px] p-6">
@@ -25,7 +27,7 @@ export const NoTDSRepositoryView: React.FC<NoTDSRepositoryViewProps> = ({ onConf
                     Set up the repository details, including Client, Architect, and Contractor information to get started.
                 </p>
                 <Button 
-                    onClick={() => setIsSetupDialogOpen(true)}
+                    onClick={() => { setSetupDialogKey(k => k + 1); setIsSetupDialogOpen(true); }}
                     size="lg"
                     className="bg-red-600 hover:bg-red-700"
                     disabled={isProcurementProfile(role)}
@@ -33,7 +35,8 @@ export const NoTDSRepositoryView: React.FC<NoTDSRepositoryViewProps> = ({ onConf
                     Configure TDS Repository 
                 </Button>
 
-                <SetupTDSRepositoryDialog 
+                <SetupTDSRepositoryDialog
+                key={setupDialogKey} 
                     isOpen={isSetupDialogOpen}
                     onClose={() => setIsSetupDialogOpen(false)}
                     onConfirm={onConfirm}

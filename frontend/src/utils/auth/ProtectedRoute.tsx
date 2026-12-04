@@ -6,7 +6,7 @@ import { useUserData } from '@/hooks/useUserData'
 import { canManageTendering } from '@/pages/projects/tendering/tenderingAuth'
 import { useExpenseAccess } from '@/hooks/useExpenseAccess'
 import { expenseRouteState } from '@/utils/expenseAccess'
-import { isAdminProfile, isDeveloperProfile } from "@/constants/roles";
+import { isAdminProfile, isDeveloperProfile, isUserAdminProfile } from "@/constants/roles";
 
 /**
  * What RoleRoute shows (S6 F4 / U3, owner ruling Q-e). Pure.
@@ -79,11 +79,8 @@ export const ManagerRoute = () => {
 export const UsersRoute = () => {
     const { role, user_id } = useUserData()
 
-    const canAccessUsers =
-        isAdminProfile(role) || isDeveloperProfile(role) ||
-        role === "Nirmaan PMO Executive Profile" ||
-        role === "Nirmaan HR Executive Profile" ||
-        user_id === "Administrator"
+    // USER_ADMIN_PROFILES: Admin, Software Developer, PMO, HR Executive, HR Lead.
+    const canAccessUsers = isUserAdminProfile(role) || user_id === "Administrator"
 
     if (canAccessUsers) {
         return <Outlet />
@@ -103,11 +100,7 @@ export const UserProfileRoute = () => {
     const { role, user_id } = useUserData()
     const { userId } = useParams<{ userId: string }>()
 
-    const isAuthorizedRole =
-        isAdminProfile(role) || isDeveloperProfile(role) ||
-        role === "Nirmaan PMO Executive Profile" ||
-        role === "Nirmaan HR Executive Profile" ||
-        user_id === "Administrator"
+    const isAuthorizedRole = isUserAdminProfile(role) || user_id === "Administrator"
 
     // Allow if authorized role OR viewing own profile
     const isOwnProfile = user_id === userId

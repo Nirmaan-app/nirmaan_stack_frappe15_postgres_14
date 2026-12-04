@@ -9,18 +9,25 @@ import { facetedFilterFn } from "@/utils/tableFilters";
 import SITEURL from "@/constants/siteURL";
 import { cn } from "@/lib/utils";
 import {
+  AUDIT_BLANK,
   AuditAgainst,
   AuditColumnKey,
   AuditColumnSpec,
+  AuditReportType,
   AuditRow,
   AuditTab,
   AuditTableRow,
-  AuditView,
   auditColumnSpecs,
 } from "../../utils/auditView";
 
 /** Reads one key of any tab's row: each key is present on its own tab's rows, null where n/a. */
 const field = (row: AuditRow, key: string): unknown => (row as unknown as Record<string, unknown>)[key];
+
+/** The Report Type badge: project data in sky (the app's report-tab colour), non-project data in plain slate. */
+export const REPORT_TYPE_CLASSES: Record<AuditReportType, string> = {
+  "Project data": "border-sky-200 bg-sky-50 text-sky-700",
+  "Non Project data": "border-slate-200 bg-card text-slate-600",
+};
 
 export const AGAINST_CLASSES: Record<AuditAgainst, string> = {
   PO: "border-blue-200 bg-blue-50 text-blue-700",
@@ -57,29 +64,43 @@ const HEADLINE: AuditColumnKey[] = ["incl_gst", "invoice_amount", "net_paid"];
 
 /**
  * Column widths (px). The shared table is `table-fixed` and gives every column 150px unless told
- * otherwise, which overflowed long headers and pushed the money columns off-screen. Each tab adds up
- * to at most ~1,094px: the table's width on a 1440px screen with the sidebar open. A date column
- * needs ~132px for "Payment date" plus its sort arrow.
+ * otherwise, which overflowed long headers and pushed the money columns off-screen. Each width fits its header
+ * (filter icon + title + sort arrow, Inter 14px medium) and its widest value plus the cell's 16px padding, measured
+ * in Chrome 2026-12-02. Invoices and Payments are wider than the table's ~1,094px on a 1440px screen with the
+ * sidebar open, so they scroll sideways. A date column needs ~132px for "Payment date" plus its sort arrow.
  */
 const WIDTH: Record<AuditColumnKey, number> = {
-  against: 112,
+  report_type: 150,
+  // Fits the widest pill, "Non-Project Expense" (~140px with the cell padding), now that it shares the table.
+  against: 160,
   id: 170,
   invoice_no: 130,
-  project: 125,
-  vendor: 115,
+  // Wide enough that a whole name shows (owner 2026-12-02): on localhost 99% of project names are <= 42 characters
+  // and vendor names <= 48, about two lines here. Longer ones wrap onto a third line rather than being cut off.
+  project: 250,
+  vendor: 270,
+  vendor_gst: 170,
+  vendor_pan: 150,
+  billing_gst: 200,
   expense_type: 170,
   date: 132,
+  created_on: 125,
   utr: 125,
   excl_gst: 110,
   gst: 90,
   incl_gst: 115,
   total_invoiced: 125,
-  invoice_amount: 135,
-  amount_paid: 115,
+  invoice_excl_gst: 160,
+  invoice_gst: 120,
+  invoice_amount: 150,
+  amount_paid: 125,
   tds: 85,
   net_paid: 115,
 };
-const TEXT_KEYS: ReadonlySet<AuditColumnKey> = new Set(["against", "id", "invoice_no", "project", "vendor", "expense_type", "date", "utr"]);
+const TEXT_KEYS: ReadonlySet<AuditColumnKey> = new Set([
+  "report_type", "against", "id", "invoice_no", "project", "vendor", "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "date",
+  "created_on", "utr",
+]);
 const isMoneyKey = (key: AuditColumnKey) => !TEXT_KEYS.has(key);
 
 /**
@@ -91,12 +112,12 @@ const isMoneyKey = (key: AuditColumnKey) => !TEXT_KEYS.has(key);
 const FACET_INDENT = "pl-6";
 
 /** One column from its spec. */
-const column = (view: AuditView) => (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => ({
+const column = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => ({
   size: WIDTH[spec.key],
-  ...columnBody(spec, view),
+  ...columnBody(spec),
 });
 
-const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTableRow> => {
+const columnBody = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => {
   // Money headers sit on the right, over their right-aligned figures (`ml-auto` inside the header's flex row).
   const header = ({ column: c }: HeaderContext<AuditTableRow, unknown>) => (
     <DataTableColumnHeader
@@ -107,19 +128,33 @@ const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTabl
   );
 
   switch (spec.key) {
+    case "report_type":
+      // Project data / Non Project data: the first column of Invoices and Payments, with a filter. It replaced the
+      // All Project View / Non Project View select (owner 2026-12-02).
+      return {
+        id: "report_type",
+        accessorFn: (row) => text(row, "report_type") ?? "",
+        header,
+        cell: ({ getValue }) => {
+          const v = getValue<string>() as AuditReportType;
+          // A chip, like the Type pill: not indented under the filter icon.
+          return <Badge variant="outline" className={cn("whitespace-nowrap text-[11px] font-medium", REPORT_TYPE_CLASSES[v])}>{v}</Badge>;
+        },
+        filterFn: facetedFilterFn,
+        meta: { exportHeaderName: spec.label, exportValue: (row: AuditRow) => text(row, "report_type") ?? "" },
+      };
     case "against":
       // Type, as on the Payments page: the pill (+ a WO's "GST payment" tag), the expense type under it. Its filter
-      // picks a type (PO / WO / Project Expense); in Non Project View, where every row is a Non-Project Expense,
-      // it picks an expense type instead, since that view has no Expense type column of its own.
+      // picks a type: PO / WO / Project Expense / Non-Project Expense.
       return {
         id: "against",
-        accessorFn: (row) => (view === "nonproject" ? text(row, "expense_type") ?? "" : row.against),
+        accessorFn: (row) => row.against,
         header,
         cell: ({ row }) => {
           const r = row.original;
           const expenseType = text(r, "expense_type");
           return (
-            <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
               <span className="inline-flex flex-wrap items-center gap-1">
                 <Badge variant="outline" className={cn("whitespace-nowrap text-[11px] font-medium", AGAINST_CLASSES[r.against])}>
                   {r.against}
@@ -190,7 +225,8 @@ const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTabl
         header,
         cell: ({ getValue }) => {
           const v = getValue<string>();
-          return <div className={cn("line-clamp-2 break-words", FACET_INDENT)} title={v || undefined}>{v || <Dash />}</div>;
+          // The whole name, wrapped (no "…" cut-off).
+          return <div className={cn("break-words", FACET_INDENT)} title={v || undefined}>{v || <Dash />}</div>;
         },
         filterFn: facetedFilterFn,
         meta: {
@@ -211,6 +247,48 @@ const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTabl
         ),
         filterFn: facetedFilterFn,
         meta: { exportHeaderName: spec.label, exportValue: (row: AuditRow) => text(row, "expense_type") ?? "" },
+      };
+    case "vendor_gst":
+    case "vendor_pan":
+    case "billing_gst": {
+      // Vendor GST / PAN (mono, like other ids) and Nirmaan Billing GST. An empty Vendor GST / PAN filters as "N/A", so
+      // the accessor reads AUDIT_BLANK for an empty cell; the cell itself shows "—". Billing GST is never empty
+      // (Bengaluru fallback) and its filter has no N/A choice; the same accessor keeps an unexpected empty one safe.
+      const key = spec.key;
+      const mono = key !== "billing_gst";
+      return {
+        id: key,
+        accessorFn: (row) => text(row, key) ?? AUDIT_BLANK,
+        header,
+        cell: ({ row }) => {
+          const v = text(row.original, key);
+          return v ? (
+            <div className={cn("truncate", FACET_INDENT, mono && "font-mono text-xs")} title={v}>{v}</div>
+          ) : (
+            <div className={FACET_INDENT}><Dash /></div>
+          );
+        },
+        filterFn: facetedFilterFn,
+        meta: { exportHeaderName: spec.label, exportValue: (row: AuditRow) => text(row, key) ?? "" },
+      };
+    }
+    case "created_on":
+      return {
+        id: "created_on",
+        accessorFn: (row) => text(row, "created_on") ?? undefined,
+        sortUndefined: 1,
+        header,
+        cell: ({ getValue }) => {
+          const v = getValue<string | undefined>();
+          return v ? <span className="whitespace-nowrap">{formatDate(v)}</span> : <Dash />;
+        },
+        meta: {
+          exportHeaderName: spec.label,
+          exportValue: (row: AuditRow) => {
+            const v = text(row, "created_on");
+            return v ? formatDate(v) : "";
+          },
+        },
       };
     case "date":
       return {
@@ -262,7 +340,8 @@ const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTabl
         meta: { exportHeaderName: spec.label, exportValue: (row: AuditRow) => text(row, spec.key) ?? "" },
       };
     default: {
-      // A money column. TDS is null on an expense (no TDS field): "—".
+      // A money column. TDS is null on an expense (no TDS field), and an invoice's excl GST / GST is null when it
+      // was never typed (old invoices) or on an expense: "—".
       const key = spec.key;
       return {
         id: key,
@@ -289,6 +368,5 @@ const columnBody = (spec: AuditColumnSpec, view: AuditView): ColumnDef<AuditTabl
   }
 };
 
-/** The table's columns for a view and tab (order and labels from `auditColumnSpecs`). */
-export const getAuditViewColumns = (view: AuditView, tab: AuditTab): ColumnDef<AuditTableRow>[] =>
-  auditColumnSpecs(view, tab).map(column(view));
+/** The table's columns for a tab (order and labels from `auditColumnSpecs`). */
+export const getAuditViewColumns = (tab: AuditTab): ColumnDef<AuditTableRow>[] => auditColumnSpecs(tab).map(column);

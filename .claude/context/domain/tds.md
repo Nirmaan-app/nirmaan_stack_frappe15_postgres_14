@@ -96,6 +96,36 @@ Custom Items. The `tds/phase-*.md` plans are build history, not current behaviou
   Make moves the File to the new entry; keeping the repository's sheet deletes the row's own upload
   through `submit.delete_row_datasheet`, which respects shared stored bytes (`CODING_STANDARDS.md`
   § Deleting an uploaded File).
+- **Copies, never shared files.** Import and the stakeholder list hand out bytes through
+  `services/stored_files.copy_file`, which makes a new File (its own bucket key) from `read_stored_bytes`;
+  an unreadable source raises `StoredFileMissing`, shown as "Datasheet missing" or "The logo … can't be
+  read". `import_rows.copy_row_datasheet` (Admin, Developer, PMO only) copies a New Make or Project Custom
+  row's own datasheet into an unattached File the importer owns, which the send's `_claim_upload` claims;
+  `stakeholders.copy_stakeholder_logo` copies a stakeholder's logo into the setting's logo field;
+  `add_stakeholder` claims the adder's own unattached upload. No path points two records at one File,
+  because deleting a File deletes its stored object. Locally Frappe stores identical bytes once, so a copy
+  can show its source's `/private/files/…` URL while being a separate File row.
+- **Import never writes a Project TDS row.** `import_rows.get_import_rows` reads the source;
+  `tdsRequestRules.importVerdict` / `planImport` decide each row (legacy, TDS Item deleted, no longer in the Repository,
+  datasheet missing, Admin/PMO only, in cart, on the project, Rejected by Client), and the cart is sent
+  through `submit.submit_tds_request` with its checks unchanged. An old `ITEM-`/`CUS-` row is not listed (only
+  counted); every other blocked row is greyed with its reason and can't be ticked.
+- **The stakeholder list never touches a set-up project (ADR-0056).** `TDS Stakeholders` (`TDS-STK-#####`) has no
+  doc_events and no link from `Project TDS Setting`: a setting keeps its own name text and its own logo File,
+  copied at pick time, so editing, renaming or removing a stakeholder changes no project. A setting saved
+  before the list keeps its typed name (`boxError` accepts the saved name until the box is edited).
+  Uniqueness is `name_key` = `services/tds_stakeholders.fold_stakeholder_name` (capitals and extra spaces
+  only), mirrored by `foldStakeholderName` (parity test); a box offers "+ Add" only for a name not in the
+  list (`canAddAsNew`). The Nirmaan roles' DocPerm rows grant read and create only; write and delete sit on
+  System Manager, which several non-Admin profiles also carry, so the `has_permission` hook
+  (`integrations/controllers/tds_stakeholders.py`) refuses them per record to all but the Admin and Software
+  Developer profiles (ADR-0055). In the app the list is managed by `pages/tds/stakeholders/TdsStakeholdersManager`
+  (list, search, Type / no-logo filters, add; edit and delete for Admin and Developer), a self-contained component
+  mounted for now as the TDS Repository page's "TDS Stakeholders" tab; the Frappe desk works too.
+- **The seed is one patch, rerunnable.** `patches/v3_0/seed_tds_stakeholders` plans from every setting's
+  six boxes (`plan_stakeholders`, pure): NA, blanks and the internal test project skipped, names as typed
+  most, Type as used most, the newest project's logo copied; a name already listed is skipped. It never
+  writes a Project TDS Setting.
 
 ## Known gaps
 
@@ -108,7 +138,9 @@ Custom Items. The `tds/phase-*.md` plans are build history, not current behaviou
 
 ## Testing
 
-Backend: `api/tds/test_submit.py`, `test_approve.py`, `test_edit_request.py`, `test_tds_report.py`,
+Backend: `api/tds/test_submit.py`, `test_import_rows.py`, `test_stakeholders.py`, `test_approve.py`, `test_edit_request.py`, `test_tds_report.py`,
 `test_status_label.py`, `test_client_status.py`, `test_client_status_lock.py`; the binder's
 `api/hod/test_tds_pack.py`.
-Frontend: `utils/tdsRequestRules.test.ts`. Browser: `scripts/tds_walk/` (see its README).
+Frontend: `utils/tdsRequestRules.test.ts`, `tdsRequestRules.import.test.ts`, `tdsStakeholders.test.ts`; seed:
+`services/test_tds_stakeholders.py`, `patches/v3_0/test_seed_tds_stakeholders.py`. Browser: `scripts/tds_walk/`
+(see its README); the stakeholders and Import walk is the verify skill's `walk_tds_stakeholders.py`.

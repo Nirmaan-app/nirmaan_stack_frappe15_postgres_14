@@ -179,10 +179,11 @@ HR_LEAD_PROFILE = "Nirmaan HR Lead Profile"
 
 # User admins (owner, 2026-11-05; GLOSSARY.md): create users, give or change any role profile (Admin included)
 # and reset passwords -- the people who see the Users page. Nobody else, on the screen, in Desk or through the API.
+# HR Lead has everything HR Executive has (owner, 2026-12-03).
 # ENFORCEMENT boundary: `api/users.create_user` / `reset_password` and the User `validate` hook
-# (`integrations/controllers/user.py`). Mirrored client-side by `UsersRoute` in
-# `frontend/src/utils/auth/ProtectedRoute.tsx` -- keep the two in sync.
-USER_ADMIN_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, PMO_EXECUTIVE_PROFILE, HR_EXECUTIVE_PROFILE)
+# (`integrations/controllers/user.py`). Mirrored client-side by `USER_ADMIN_PROFILES` in
+# `frontend/src/constants/roles.ts` (read by `UsersRoute` in `utils/auth/ProtectedRoute.tsx`) -- keep the two in sync.
+USER_ADMIN_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, PMO_EXECUTIVE_PROFILE, HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE)
 
 # Upload / replace a Paid expense's invoice from the Payments queue's Payment Done tab (owner, 2026-10-31): the
 # queue's settle roles plus HR. The invoice file, number and date only; no other field of a Paid expense opens

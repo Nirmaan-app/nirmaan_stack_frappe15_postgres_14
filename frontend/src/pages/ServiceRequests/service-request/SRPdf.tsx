@@ -6,7 +6,7 @@ import { Download } from 'lucide-react';
 import { AddressView } from "@/components/address-view";
 
 
-import { useGstOptions } from "@/hooks/useGstOptions";
+import { BENGALURU_GSTIN, useGstOptions } from "@/hooks/useGstOptions";
 import { useUserData } from "@/hooks/useUserData";
 import { formatToIndianRupeeOrZero } from "@/utils/FormatPrice";
 import { workOrderPrintTotals } from "@/utils/workOrderPrintTotals";
@@ -201,9 +201,9 @@ const SRPdf: React.FC<SRPdfProps> = ({
     const match = gstOptions.find(opt => opt.gst === orderData?.project_gst);
     if (match?.address) return match.address;
 
-    // 2. Fallback to Bengaluru
-    const bengaluru = gstOptions.find(opt => opt.location === "Bengaluru");
-    return bengaluru?.address || "1st Floor, 234, 9th Main, 16th Cross, Sector 6, HSR Layout, Bengaluru - 560102, Karnataka";
+    // 2. Fallback to the Bengaluru Project GST record (blank until Project GST loads)
+    const bengaluru = gstOptions.find(opt => opt.gst === BENGALURU_GSTIN);
+    return bengaluru?.address ?? "";
   }, [gstOptions, orderData?.project_gst]);
 
   const { role } = useUserData();

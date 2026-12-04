@@ -132,6 +132,26 @@ export const PROJECT_LEAD_PROFILE = "Nirmaan Project Lead Profile";
 export const PROJECT_MANAGER_PROFILE = "Nirmaan Project Manager Profile";
 
 /**
+ * User admins: the Users page, other people's profiles, Add New User, role profile changes, reset password, delete
+ * (owner, 2026-12-03: HR Lead has everything HR Executive has). Server twin: `role_profiles.USER_ADMIN_PROFILES`,
+ * the enforcement boundary for create / role change / reset; change the two together.
+ */
+export const USER_ADMIN_PROFILES: readonly string[] = [
+  ADMIN_PROFILE,
+  DEVELOPER_PROFILE,
+  PMO_EXECUTIVE_PROFILE,
+  HR_EXECUTIVE_PROFILE,
+  HR_LEAD_PROFILE,
+];
+
+/** True when `role` (a role PROFILE) is a user admin. The Administrator user is checked by the caller. */
+export const isUserAdminProfile = (role?: string | null): boolean => !!role && USER_ADMIN_PROFILES.includes(role);
+
+/** HR Executive and HR Lead: HR Lead has everything HR Executive has (owner, 2026-12-03). */
+export const HR_PROFILES: readonly string[] = [HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE];
+export const isHrProfile = (role?: string | null): boolean => !!role && HR_PROFILES.includes(role);
+
+/**
  * Profiles that can't use the app until a project is assigned (owner, 2026-10-22): while
  * `Nirmaan Users.has_project` is "false" the app access gate (`utils/appAccess.ts`) shows them only the
  * dashboard card. HR Lead and Billing Lead follow their Executives and are never locked for it; Service
@@ -688,8 +708,8 @@ export const AMOUNT_PAID_MISMATCH_PROFILES: readonly string[] = [
 ];
 
 /**
- * Reports > Audit View: every order, approved invoice and paid payment in one date range (All Project
- * View and Non Project View). Admin, Accountant and Accountant Lead.
+ * Reports > Audit View: every order, approved invoice and paid payment in one date range (project and
+ * non-project rows in one table). Admin, Accountant and Accountant Lead.
  *
  * UI gate only. Mirrored server-side by `role_profiles.AUDIT_VIEW_PROFILES`, the enforcement boundary:
  * both endpoints in `api/reports/audit_view` refuse anyone outside it. Change the two together.

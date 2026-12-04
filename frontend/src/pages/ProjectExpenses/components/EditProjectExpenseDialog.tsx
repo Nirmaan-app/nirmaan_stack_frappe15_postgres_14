@@ -1,7 +1,7 @@
 // src/pages/ProjectExpenses/components/EditProjectExpenseDialog.tsx
 
 import React, { useCallback, useEffect, useState, useMemo, useRef } from "react";
-import { useFrappeFileUpload, useFrappeGetDocList } from "frappe-react-sdk";
+import { useFrappeGetDocList } from "frappe-react-sdk";
 import { TailSpin } from "react-loader-spinner";
 import { formatDate as formatDateFns } from "date-fns";
 import { Check, ChevronsUpDown, Download } from "lucide-react";
@@ -19,7 +19,9 @@ import { Separator } from "@/components/ui/separator";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
-import { CustomAttachment, AcceptedFileType } from "@/components/helpers/CustomAttachment";
+import { InvoiceFilesPicker } from "@/components/common/InvoiceFilesPicker";
+import { useInvoiceFilesUpload } from "@/hooks/useInvoiceFilesUpload";
+import { joinedInvoicePlan } from "@/utils/expenses/joinedInvoice";
 import { projectSearchConfig } from "@/components/custom-select/project-select";
 import { FuzzySearchSelect, type FuzzyOptionType } from "@/components/ui/fuzzy-search-select";
 import { useToast } from "@/components/ui/use-toast";
@@ -89,7 +91,6 @@ interface FormState {
 const OTHERS_VENDOR_VALUE = "OTHERS_EMPTY_SELECTION";
 const DOCTYPE = "Project Expenses";
 
-const ATTACHMENT_ACCEPTED_TYPES: AcceptedFileType[] = ["image/*", "application/pdf", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"];
 
 const INITIAL_STATE: FormState = {
     projects: "", type: "", vendor: "", description: "", comment: "", amount: "",
@@ -101,7 +102,8 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
     const { toast } = useToast();
     const [formState, setFormState] = useState<FormState>(INITIAL_STATE);
     const [formErrors, setFormErrors] = useState<Partial<FormState>>({});
-    const [newInvoiceFile, setNewInvoiceFile] = useState<File | null>(null);
+    // Up to 20 new invoice files (`InvoiceFilesPicker`): one replaces the invoice as it is, two or more as one joined PDF.
+    const [newInvoiceFiles, setNewInvoiceFiles] = useState<File[]>([]);
 
     // CEO Hold guard - get project from the expense being edited
     const { isCEOHold, showBlockedToast } = useCEOHoldGuard(expenseToEdit?.projects);
@@ -136,7 +138,7 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
 
     // A new invoice file becomes the Expense's Expense bill on the server (#1818).
     const { save: saveEdit, loading } = useSaveExpenseEdit(DOCTYPE);
-    const { upload, loading: uploadLoading } = useFrappeFileUpload();
+    const { uploadInvoiceFiles, uploading: uploadLoading } = useInvoiceFilesUpload();
     const { data: vendorsData, isLoading: vendorsLoading } = useFrappeGetDocList<Vendors>("Vendors", { fields: ["name", "vendor_name"], limit: 0 });
     const { data: projectsData, isLoading: projectsLoading } = useFrappeGetDocList<Projects>("Projects", {
         fields: ["name", "project_name"], orderBy: { field: "project_name", order: "asc" }, limit: 0,
@@ -178,7 +180,7 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
                 invoice_date: expenseToEdit.invoice_date ? formatDateFns(new Date(expenseToEdit.invoice_date), 'yyyy-MM-dd') : "",
                 invoice_ref: expenseToEdit.invoice_ref || "",
             });
-            setNewInvoiceFile(null);
+            setNewInvoiceFiles([]);
             setFormErrors({});
             setExpenseTypePopoverOpen(false);
         }
@@ -199,11 +201,7 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
         setEditProjectExpenseDialog(false);
     }, [resetPayTo, setEditProjectExpenseDialog]);
 
-    const handleAttachmentError = useCallback(({ message }: { type: "size" | "type", message: string }) => {
-        toast({ title: "Attachment Error", description: message, variant: "destructive" });
-    }, [toast]);
-
-    const hasInvoiceAttachment = !!newInvoiceFile || !!expenseToEdit?.invoice_attachment;
+    const hasInvoiceAttachment = newInvoiceFiles.length > 0 || !!expenseToEdit?.invoice_attachment;
 
     const validateForm = useCallback((): boolean => {
         const errors: Partial<FormState> = {};
@@ -233,6 +231,11 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
             toast({ title: "Validation Error", description: "Please fill all required fields correctly.", variant: "destructive" });
             return;
         }
+        const joinProblem = joinedInvoicePlan(newInvoiceFiles.map((f) => f.name)).problem;
+        if (joinProblem) {
+            toast({ title: "Invoice files", description: joinProblem, variant: "destructive" });
+            return;
+        }
         try {
             // Who gets paid, resolved FIRST: a new payee is added now, and a duplicate stops the save
             // before anything is written. It is copied onto the expense after the update below.
@@ -253,9 +256,10 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
             };
 
             // Upload replacement attachments (doc exists → docname-linked to the doctype).
-            if (newInvoiceFile && mayEdit("invoice_attachment")) {
-                const uploaded = await upload(newInvoiceFile, { doctype: DOCTYPE, docname: expenseToEdit.name, fieldname: "invoice_attachment", isPrivate: true });
-                changes.invoice_attachment = uploaded.file_url;
+            if (newInvoiceFiles.length > 0 && mayEdit("invoice_attachment")) {
+                changes.invoice_attachment = await uploadInvoiceFiles(
+                    newInvoiceFiles, { doctype: DOCTYPE, docname: expenseToEdit.name, fieldname: "invoice_attachment" },
+                );
             }
             // Only what the server lets this caller change (the payment date / ref are never sent).
             const dataToUpdate = Object.fromEntries(Object.entries(changes).filter(([field]) => mayEdit(field)));
@@ -393,19 +397,16 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
                     <div className="grid grid-cols-4 items-start gap-3">
                         <Label className="text-right col-span-1 pt-2">Invoice Attachment</Label>
                         <div className="col-span-3 space-y-2">
-                            {expenseToEdit.invoice_attachment && !newInvoiceFile && (
+                            {expenseToEdit.invoice_attachment && newInvoiceFiles.length === 0 && (
                                 <div className="flex items-center gap-2 p-2 bg-muted/60 rounded-md text-sm">
                                     <Download className="h-4 w-4 text-primary flex-shrink-0" />
                                     <a href={SITEURL + (invoiceAttachmentUrl(DOCTYPE, expenseToEdit) ?? expenseToEdit.invoice_attachment)} target="_blank" rel="noreferrer" className="truncate hover:underline" title={`View ${expenseToEdit.invoice_attachment.split('/').pop()}`}>{expenseToEdit.invoice_attachment.split('/').pop()}</a>
                                 </div>
                             )}
-                            <CustomAttachment
-                                label={expenseToEdit.invoice_attachment ? "Replace Invoice Attachment" : "Upload Invoice Attachment"}
-                                selectedFile={newInvoiceFile}
-                                onFileSelect={setNewInvoiceFile}
-                                onError={handleAttachmentError}
-                                maxFileSize={5 * 1024 * 1024}
-                                acceptedTypes={ATTACHMENT_ACCEPTED_TYPES}
+                            <InvoiceFilesPicker
+                                files={newInvoiceFiles}
+                                onFilesChange={setNewInvoiceFiles}
+                                label={expenseToEdit.invoice_attachment ? "Replace with New Files" : "Upload Invoice Attachments"}
                                 disabled={isLoadingOverall}
                             />
                         </div>

@@ -8,6 +8,10 @@
     wkhtmltopdf options; the Print Format's own margin fields are not read for a Custom HTML format.
     The Inventory List switches the whole PDF to landscape the same way.
 -->
+{#- Corporate address = Project GST 29ABFCS9095N1Z9 (Bengaluru), read at print time -#}
+{%- set corp_gst = frappe.db.get_value("Project GST", {"gstin": "29ABFCS9095N1Z9"}, ["address", "city", "state", "pincode"], as_dict=True) -%}
+{%- set corporate_address = [corp_gst.address, [corp_gst.city, corp_gst.pincode] | select | join(" - "), corp_gst.state] | select | join(", ") if corp_gst else "" -%}
+
 {%- set ctx = hod_print_context(doc) -%}
 {%- set h = ctx.header -%}
 
@@ -242,6 +246,9 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
 .hd-seal-mark { margin: 14px 0 10px 0; }
 .hd-seal-slot { text-align: center; }
 .hd-seal-mark img { height: 88px; }
+/* `signature_band(seal=false)`: the seal's room kept EMPTY, the same 88px, so the sheet fits the page
+   exactly as it did with the seal and there is space above the names to sign by hand. */
+.hd-seal-blank { height: 88px; }
 /* The Recommended Tools List: title, intro and table are ONE unbroken box, and the box ENDS with the
    last tool -- it does not run to the foot of the page and carries no signature band (owner 2026-09-25).
    The longest list in the library is 27 tools, so a sheet is one page. */
@@ -408,6 +415,9 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
    the body -- a dated document prints its date block above them, and a `:first-child` that failed to
    match would put the blank page at the FRONT instead. */
 .hd-page + .hd-page { page-break-before: always; }
+/* ZONES (services/hod/zones): a document filled per zone prints each zone after the first on a fresh
+   page -- a break BEFORE, for the reason given above. One zone prints no break. */
+.hd-zone-break { page-break-before: always; height: 0; }
 .hd-pics { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .hd-pics tr { page-break-inside: avoid; }
 .hd-pics td, .print-format .hd-pics td { width: 50%; border: 1px solid #bbb; padding: 6px !important; text-align: center; vertical-align: top !important; }
@@ -460,7 +470,7 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
        the CIN line is not clipped. (A Jinja comment: an HTML comment here prints as text in the PDF.) #}
     <div class="letter-head-footer" style="text-align: center; border-top: 1px solid #000;  background: #fff; font-family: 'Inter', Helvetica, Arial, sans-serif; line-height:1">
         <span style="text-align: center; font-size: 9px; color: #333;">Registered Address: Flat 403, Fine Aura Co-operative Housing Society, Marol Military Road, Andheri East, Mumbai, Maharashtra - 400059</span></br>
-        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: No.234, 1st Floor, 9th Main, 16th Cross, 6th Sector, HSR Layout, Bangalore, Karnataka, 560102</span></br>
+        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: {{ corporate_address }}</span></br>
         <span style="text-align: center; font-size: 9px; font-weight: 700; color: #333;">CIN: U74999MH2021PTC358936</span>
     </div>
 </div>
@@ -488,9 +498,9 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
     {%- if title -%}
     <tr><td class="hd-doc-title" colspan="2">{{ title }}</td></tr>
     {%- endif -%}
-    <tr><td class="hd-hl">CONSULTANT</td><td>{{ h.vendor }}</td></tr>
+    <tr><td class="hd-hl">VENDOR</td><td>{{ h.vendor }}</td></tr>
     <tr><td class="hd-hl">PROJECT</td><td>{{ v(h.project) }}</td></tr>
-    <tr><td class="hd-hl">LOCATION</td><td>{{ v(h.location) }}</td></tr>
+    <tr><td class="hd-hl">LOCATION</td><td>{{ v(h.location) }}</td></tr>{% if h.zone %}<tr><td class="hd-hl">ZONE</td><td>{{ v(h.zone) }}</td></tr>{% endif %}
     <tr><td class="hd-hl">{{ date_label }}</td><td>{{ v(date_value if date_value is not none else h.date) }}</td></tr>
     <tr><td class="hd-hl">PACKAGE</td><td{% if title %} class="hd-b"{% endif %}>{{ v(h.package) }}</td></tr>
     {%- if title %}<tr class="hd-spacer"><td colspan="2"></td></tr>{% endif -%}
@@ -526,15 +536,21 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
 {#- The checklist's signature band (owner 2026-09-25): the company seal over the three parties named
     in open space. The names come from the LOGO STRIP that heads the page, so the two can never
     disagree; the old fixed labels remain the fallback for a project with no logos at all. The seal goes
-    over Nirmaan's name (`mep_contractor`); with Nirmaan unpicked, or no logos, over the first name. -#}
-{%- macro signature_band(ctx) -%}
+    over Nirmaan's name (`mep_contractor`); with Nirmaan unpicked, or no logos, over the first name.
+    `seal=false` prints NO seal: the same space is left blank to sign by hand (the Maintenance
+    Checklist, owner 2026-12-03 -- it is signed on the visit, not pre-sealed). -#}
+{%- macro signature_band(ctx, seal=true) -%}
 {%- set signers = (ctx.top.logos if ctx.top and ctx.top.logos else []) -%}
 {%- set roles = signers | map(attribute="role") | list -%}
 {%- set seal_at = roles.index("mep_contractor") if "mep_contractor" in roles else 0 -%}
 {%- set cols = signers | length if signers else 3 -%}
 <div class="hd-seal-mark">
     <div class="hd-seal-slot" style="width: {{ "%.4f"|format(100.0 / cols) }}%; margin-left: {{ "%.4f"|format(100.0 * seal_at / cols) }}%;">
+        {%- if seal %}
         <img src="{{ frappe.utils.get_url('/assets/nirmaan_stack/frontend/nirmaan-seal-sign.png') }}" alt="">
+        {%- else %}
+        <div class="hd-seal-blank"></div>
+        {%- endif %}
     </div>
 </div>
 <table class="hd-signnames"><tr>
@@ -548,6 +564,17 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
 
 {%- macro fill(value) -%}{% if value %}{{ v(value) }}{% else %}<span class="hd-fill">&nbsp;</span>{% endif %}{%- endmacro -%}
 
+{#- ZONES: the six zone documents carry `ctx.zones`, one entry per zone with that zone's own values
+    (print_context._zone_parts). The page below renders once per zone with `ctx` and `h` rebound to it.
+    Every other document, a switched-off one, and a document without zones go round ONCE with `ctx`
+    unchanged -- exactly as before zones existed. The ZONE row prints only when `ctx.zone_wise`
+    (two or more zones). -#}
+{%- set hod_base = ctx -%}
+{%- set hod_units = hod_base.zones if (hod_base.zones and not hod_base.disabled) else [none] -%}
+{%- for hod_zone in hod_units -%}
+{%- set ctx = dict(hod_base, **hod_zone) if hod_zone else hod_base -%}
+{%- set h = dict(ctx.header, zone=hod_zone.label) if (hod_zone and hod_base.zone_wise) else ctx.header -%}
+{%- if not loop.first %}<div class="hd-zone-break"></div>{% endif -%}
 {% if ctx.disabled %}
     <div class="hd-title">{{ v(ctx.title) }}</div>
     <div class="hd-off">This document is switched off for {{ v(ctx.display_name) }} on this project, so it is not part of the handover.</div>
@@ -732,7 +759,8 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
                 row over a separate empty row. `.hd-maint-comments` keeps the room to write in. -#}
             <tr class="hd-maint-comments"><td style="white-space: pre-wrap; vertical-align: top !important;"><span class="hd-b hd-cell-head">Comments :</span>{{ v(sheet.comments) }}</td></tr>
         </table>
-        <div class="hd-sheet-foot">{{ signature_band(ctx) }}</div>
+        {#- No seal on the maintenance sheets (owner 2026-12-03): signed by hand on the visit. -#}
+        <div class="hd-sheet-foot">{{ signature_band(ctx, seal=false) }}</div>
     </div>
     {% else %}
     <div class="hd-title">Maintenance Checklist</div>
@@ -748,11 +776,12 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
     <div class="hd-frame"></div>
     {{ head_table(h, title="INVENTORY LIST / ASSET LIST") }}
     <table class="hd-table hd-inv">
-        <tr>
+        {#- <thead>: a list that runs onto a second page repeats this heading row there (owner 2026-12-04). -#}
+        <thead><tr>
             <th style="width: 5%;">Sl No</th>
             <th style="width: 14%;">Area</th>
             {% for m in inv.materials %}<th>{{ v(m) }}</th>{% endfor %}
-        </tr>
+        </tr></thead>
         {% for r in inv.rows %}
         <tr class="hd-row">
             <td class="hd-c">{{ loop.index }}</td>
@@ -802,7 +831,7 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
         and the Maintenance blocks' own library titles). -#}
     {{ head_table(h, title="ATTIC STOCK LIST") }}
     <table class="hd-table hd-attic">
-        <tr><th style="width: 7%;">S No</th><th>Material</th><th style="width: 20%;">Make</th><th style="width: 13%;">Qty (in Nos)</th><th style="width: 24%;">Remarks</th></tr>
+        <thead><tr><th style="width: 7%;">S No</th><th>Material</th><th style="width: 20%;">Make</th><th style="width: 13%;">Qty (in Nos)</th><th style="width: 24%;">Remarks</th></tr></thead>
         {% for r in ctx.rows %}
         <tr class="hd-row">
             <td class="hd-c">{{ loop.index }}</td>
@@ -826,7 +855,7 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
     <div class="hd-frame"></div>
     {{ head_table(h, title="KEY LIST") }}
     <table class="hd-table hd-keys">
-        <tr><th style="width: 7%;">S No</th><th>Description</th><th style="width: 16%;">Key No.</th><th style="width: 13%;">Qty (in Nos)</th><th style="width: 22%;">Remarks</th></tr>
+        <thead><tr><th style="width: 7%;">S No</th><th>Description</th><th style="width: 16%;">Key No.</th><th style="width: 13%;">Qty (in Nos)</th><th style="width: 22%;">Remarks</th></tr></thead>
         {% for r in ctx.rows %}
         <tr class="hd-row">
             <td class="hd-c">{{ loop.index }}</td>
@@ -897,9 +926,9 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
 {% elif ctx.key == "completion_certificate" %}
     <div class="hd-title">Completion Certificate</div>
     <div class="hd-gap"></div>
-    {#- The named parties and the two DLP dates are BOLD, as on the owner's certificate -- they are
-        what a reader checks first. -#}
-    <p class="hd-para-cert">This is to certify that work has been successfully completed by {{ v(h.vendor) }}, at {{ v(h.project) }} in the field of {{ v(h.package) }} and has been handed over to the client, {{ fill(ctx.handed_over_to) }}, in accordance with the contract specifications and drawings.</p>
+    {#- The named parties are BOLD (owner 2026-12-04): the vendor, the project with its zone, the package
+        and the client -- they are what a reader checks first. -#}
+    <p class="hd-para-cert">This is to certify that work has been successfully completed by<b> {{ v(h.vendor) }}</b> at<b> {{ v(h.project) }}{% if h.zone %} ({{ v(h.zone) }}){% endif %}</b> in the field of<b> {{ v(h.package) }}</b> and has been handed over to the client<b> {{ fill(ctx.handed_over_to) }}</b> in accordance with the contract specifications and drawings.</p>
     <p class="hd-para-cert">The Defects Liability Period commences from the date of Commissioning, up to Twelve months of period i.e., from {{ fill(ctx.dlp_from) }} to {{ fill(ctx.dlp_to) }}. During this period, the contractor will diligently address and rectify any defects, faults, or issues identified in the completed works.</p>
     <p class="hd-para-cert">This certificate marks the conclusion of the Defects Liability Period, and any further issues or defects identified after this date will be subject to the standard warranty provisions outlined in the construction contract.</p>
     {{ authorized_signature() }}
@@ -943,4 +972,5 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
     {% endif %}
 
 {% endif %}
+{%- endfor -%}
 

@@ -1,18 +1,21 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and contributors
 # For license information, please see license.txt
 
-"""The Audit View report: every order, invoice and payment in a date range, project or non-project.
+"""The Audit View report: every order, invoice and payment in a date range, project and non-project in one table.
 
     nirmaan_stack.api.reports.audit_view.get_audit_view_rows                        (GET)
-        view="project" | "nonproject", tab="orders" | "invoices" | "payments",
+        tab="orders" | "invoices" | "payments",
         from_date="2026-04-01" | None, to_date="2027-03-31" | None   (each bound optional, inclusive)
         -> orders:   [{against: "PO"|"WO", id, project, project_name, vendor, vendor_name, date,
-                       excl_gst, gst, incl_gst, total_invoiced}, ...]           ([] for view="nonproject")
-        -> invoices: [{against: "PO"|"WO"|"Project Expense"|"Non-Project Expense", id, invoice_no,
-                       project, project_name, vendor, vendor_name, expense_type, description, date,
-                       invoice_amount, order_date}, ...]
-        -> payments: [{against, id, project, project_name, vendor, vendor_name, expense_type, description,
+                       excl_gst, gst, incl_gst, total_invoiced}, ...]           (project data only)
+        -> invoices: [{report_type, against: "PO"|"WO"|"Project Expense"|"Non-Project Expense", id, invoice_no,
+                       project, project_name, vendor, vendor_name, vendor_gst, vendor_pan, billing_gst,
+                       expense_type, description, date, created_on, invoice_excl_gst, invoice_gst,
+                       invoice_amount, order_date, invoice_url}, ...]
+        -> payments: [{report_type, against, id, project, project_name, vendor, vendor_name, expense_type, description,
                        date, utr, amount_paid, tds, net_paid, is_gst_payment, order_date}, ...]
+        `report_type` is "Project data" (PO, WO, Project Expense) or "Non Project data" (Non-Project Expense): the
+        table's first column, which replaced the old Report Type select (owner 2026-12-02).
         `description` is an expense's own description (None on a PO / WO row): the table's Against column
         shows it in place of the expense's record name, as the Payments page does. `expense_type` of a
         non-project expense made from a reimbursement claim (no type of its own) reads "Reimbursement".
@@ -20,8 +23,8 @@
         not apply; money is float, dates are "YYYY-MM-DD".
 
     nirmaan_stack.api.reports.audit_view.get_audit_view_summary                     (GET)
-        view, from_date, to_date as above
-        -> {"orders": {count, incl_gst, total_invoiced} | None (view="nonproject"),
+        from_date, to_date as above
+        -> {"orders": {count, incl_gst, total_invoiced},
             "invoices": {count, invoice_amount},
             "payments": {count, amount_paid, tds, net_paid}}
         the sums of exactly the rows `get_audit_view_rows` returns for the same arguments.
@@ -31,14 +34,25 @@ What each tab reads (owner-confirmed):
 * Orders (project only), dated by `creation`: POs not Inactive / Cancelled / Merged, and Approved Work
   Orders. A WO's value before GST is its `work_order_items` (quantity x rate,
   `services/work_order_gst.items_value`); with no items it is `total_amount` / 1.18 when GST is on.
-* Invoices, dated by invoice date: Approved Vendor Invoices on a PO / WO (`invoice_amount` only; credit
-  notes are stored negative and kept so), and Paid expenses with an invoice date and a non-blank
-  invoice ref (Project Expenses in the project view, Non Project Expenses in the non-project view).
-* Payments, dated by payment date: Paid Project Payments on a PO / WO, and Paid expenses. Net Paid is
+* Invoices, dated by invoice date: Approved Vendor Invoices on a PO / WO (credit notes are stored negative and
+  kept so), and Paid Project and Non Project Expenses with an invoice date and a non-blank invoice ref. Per row
+  (owner 2026-12-02):
+  - `invoice_amount` is the invoice incl GST. `invoice_excl_gst` / `invoice_gst` are the base and GST typed on
+    upload; an old invoice with both left at 0 (before Sep 2026 they were optional) has neither: None, shown
+    "—". Nothing is worked out from the PO / WO (owner chose this). An expense has no split: None.
+  - `vendor_gst` / `vendor_pan`: the vendor's record (None with no vendor).
+  - `billing_gst`: Nirmaan's own GST the invoice is billed to, by its Project GST name (Noida / Gurugram /
+    Bengaluru), from `billing_gstin`: a PO / WO's own Project GST, else its project's, else Bengaluru; a
+    Project Expense its project's, else Bengaluru; a Non-Project Expense always Bengaluru.
+  - `created_on`: the day the invoice / expense record was made (`invoice_date` is the date on the bill).
+* Payments, dated by payment date: Paid Project Payments on a PO / WO, and Paid Project and Non Project
+  Expenses. Net Paid is
   Amount Paid + TDS (owner's formula). TDS is ALL the tax of the payment's Payment TDS Deduction, Vendor-
   borne (withheld) and Company-borne (paid on top) alike (owner 2026-11-20), read through the one source of
   recorded tax, `payment_tds.paid_borne_tds_sql`; never the legacy `Project Payments.tds` box. An expense
   has no TDS.
+
+The Orders tab is project data only: a non-project expense has no order.
 
 For Admin and Accountants only (`services/role_profiles.AUDIT_VIEW_PROFILES`), checked here: this is the
 enforcement boundary, as the reads below skip user permissions.
@@ -58,40 +72,45 @@ AGAINST = {PO: "PO", WO: "WO"}
 PROJECT_EXPENSE = "Project Expense"
 NON_PROJECT_EXPENSE = "Non-Project Expense"
 
-VIEWS = ("project", "nonproject")
 TABS = ("orders", "invoices", "payments")
+#: The Report Type column: a Non-Project Expense is "Non Project data", everything else "Project data".
+PROJECT_DATA = "Project data"
+NON_PROJECT_DATA = "Non Project data"
 #: What the report calls a non-project expense made from a reimbursement claim: it has no expense type.
 REIMBURSEMENT_TYPE = "Reimbursement"
 #: PO statuses that are not a live order.
 PO_EXCLUDED_STATUSES = ("Inactive", "Cancelled", "Merged")
 #: Child-table rows are read `parent IN (...)` in batches this size (no parent index on Postgres).
 CHILD_BATCH = 2000
+#: The Bengaluru Project GST (its GSTIN is the record name): the billing GST when nothing else names one.
+DEFAULT_BILLING_GSTIN = "29ABFCS9095N1Z9"
 
 ORDER_KEYS = ("against", "id", "project", "project_name", "vendor", "vendor_name", "date",
               "excl_gst", "gst", "incl_gst", "total_invoiced")
-INVOICE_KEYS = ("against", "id", "invoice_no", "project", "project_name", "vendor", "vendor_name",
-                "expense_type", "description", "date", "invoice_amount", "order_date", "invoice_url")
-PAYMENT_KEYS = ("against", "id", "project", "project_name", "vendor", "vendor_name", "expense_type",
+INVOICE_KEYS = ("report_type", "against", "id", "invoice_no", "project", "project_name", "vendor", "vendor_name",
+                "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "description", "date", "created_on",
+                "invoice_excl_gst", "invoice_gst", "invoice_amount", "order_date", "invoice_url")
+PAYMENT_KEYS = ("report_type", "against", "id", "project", "project_name", "vendor", "vendor_name", "expense_type",
                 "description", "date", "utr", "amount_paid", "tds", "net_paid", "is_gst_payment", "order_date")
 
 
 @frappe.whitelist(methods=["GET"])
-def get_audit_view_rows(view: str, tab: str, from_date: str | None = None, to_date: str | None = None) -> list[dict]:
-    """One tab of the Audit View for `view`, between the two optional, inclusive dates."""
+def get_audit_view_rows(tab: str, from_date: str | None = None, to_date: str | None = None) -> list[dict]:
+    """One tab of the Audit View, project and non-project rows together, between the two optional, inclusive dates."""
     assert_audit_view_access(frappe.session.user)
-    return _rows(view, tab, _bound(from_date), _bound(to_date))
+    return _rows(tab, _bound(from_date), _bound(to_date))
 
 
 @frappe.whitelist(methods=["GET"])
-def get_audit_view_summary(view: str, from_date: str | None = None, to_date: str | None = None) -> dict:
+def get_audit_view_summary(from_date: str | None = None, to_date: str | None = None) -> dict:
     """The count and totals of each tab, summed from the same rows `get_audit_view_rows` returns."""
     assert_audit_view_access(frappe.session.user)
     start, end = _bound(from_date), _bound(to_date)
-    invoices = _rows(view, "invoices", start, end)
-    payments = _rows(view, "payments", start, end)
-    orders = _rows(view, "orders", start, end) if view == "project" else None
+    invoices = _rows("invoices", start, end)
+    payments = _rows("payments", start, end)
+    orders = _rows("orders", start, end)
     return {
-        "orders": None if orders is None else _totals(orders, "incl_gst", "total_invoiced", by="incl_gst"),
+        "orders": _totals(orders, "incl_gst", "total_invoiced", by="incl_gst"),
         "invoices": _totals(invoices, "invoice_amount", by="invoice_amount"),
         "payments": _totals(payments, "amount_paid", "tds", "net_paid", by="net_paid"),
     }
@@ -100,22 +119,22 @@ def get_audit_view_summary(view: str, from_date: str | None = None, to_date: str
 # ── selection ────────────────────────────────────────────────────────────────
 
 
-def _rows(view, tab, start, end):
-    if view not in VIEWS:
-        frappe.throw(_("Unknown view {0}.").format(view), frappe.ValidationError)
+def _rows(tab, start, end):
     if tab not in TABS:
         frappe.throw(_("Unknown tab {0}.").format(tab), frappe.ValidationError)
     sources = {
-        ("project", "orders"): (_po_orders, _wo_orders),
-        ("project", "invoices"): (_vendor_invoices, _project_expense_invoices),
-        ("project", "payments"): (_order_payments, _project_expense_payments),
-        ("nonproject", "orders"): (),
-        ("nonproject", "invoices"): (_non_project_expense_invoices,),
-        ("nonproject", "payments"): (_non_project_expense_payments,),
-    }[(view, tab)]
+        "orders": (_po_orders, _wo_orders),
+        "invoices": (_vendor_invoices, _project_expense_invoices, _non_project_expense_invoices),
+        "payments": (_order_payments, _project_expense_payments, _non_project_expense_payments),
+    }[tab]
     keys = {"orders": ORDER_KEYS, "invoices": INVOICE_KEYS, "payments": PAYMENT_KEYS}[tab]
     rows = [dict.fromkeys(keys) | row for source in sources for row in source(start, end)]
+    if "report_type" in keys:
+        for row in rows:
+            row["report_type"] = report_type(row["against"])
     _fill_names(rows)
+    if tab == "invoices":
+        _fill_invoice_parties(rows)
     rows.sort(key=lambda r: (r["date"] is None, r["date"] or "", r["id"] or ""))
     return rows
 
@@ -163,20 +182,26 @@ def _vendor_invoices(start, end):
         "Vendor Invoices",
         filters=[["status", "=", "Approved"], ["document_type", "in", (PO, WO)],
                  *_date_between("invoice_date", start, end)],
-        fields=["document_type", "document_name", "invoice_no", "project", "vendor", "invoice_date",
-                "invoice_amount", "invoice_attachment"],
+        fields=["document_type", "document_name", "invoice_no", "project", "vendor", "invoice_date", "creation",
+                "invoice_amount", "invoice_base_amount", "invoice_gst_amount", "invoice_attachment"],
     )
-    order_dates = _order_dates(invoices)
+    orders = _order_info(invoices)
     # The invoice file lives on its Nirmaan Attachments record; one batched lookup for all of them.
     files = _names("Nirmaan Attachments", "attachment", {inv.invoice_attachment for inv in invoices})
-    return [
-        {"against": AGAINST[inv.document_type], "id": inv.document_name, "invoice_no": inv.invoice_no,
-         "project": inv.project, "vendor": inv.vendor, "date": _day(inv.invoice_date),
-         "invoice_amount": flt(inv.invoice_amount),
-         "order_date": order_dates.get((inv.document_type, inv.document_name)),
-         "invoice_url": files.get(inv.invoice_attachment) or None}
-        for inv in invoices
-    ]
+    rows = []
+    for inv in invoices:
+        order = orders.get((inv.document_type, inv.document_name), {})
+        excl, gst = typed_split(inv.invoice_base_amount, inv.invoice_gst_amount)
+        rows.append({
+            "against": AGAINST[inv.document_type], "id": inv.document_name, "invoice_no": inv.invoice_no,
+            "project": inv.project, "vendor": inv.vendor, "date": _day(inv.invoice_date),
+            "created_on": _day(inv.creation), "invoice_excl_gst": excl, "invoice_gst": gst,
+            "invoice_amount": flt(inv.invoice_amount), "order_date": order.get("date"),
+            # The order's own Project GST for now; `_fill_invoice_parties` turns it into the billing GST name.
+            "billing_gst": order.get("project_gst"),
+            "invoice_url": files.get(inv.invoice_attachment) or None,
+        })
+    return rows
 
 
 def _project_expense_invoices(start, end):
@@ -206,12 +231,12 @@ def _expense_invoices(doctype, against, start, end):
         doctype,
         filters=[["status", "=", "Paid"], *_date_between("invoice_date", start, end)],
         fields=["name", "type", "description", "invoice_date", "invoice_ref", "amount", "invoice_attachment",
-                *_extra_fields(doctype)],
+                "creation", *_extra_fields(doctype)],
     )
     return [
         {"against": against, "id": e.name, "invoice_no": e.invoice_ref.strip(), "project": e.get("projects"),
          "vendor": e.get("vendor"), "expense_type": _expense_type(e), "description": _text(e.description),
-         "date": _day(e.invoice_date),
+         "date": _day(e.invoice_date), "created_on": _day(e.creation),
          "invoice_amount": flt(e.amount), "invoice_url": e.invoice_attachment or None}
         for e in expenses
         if e.invoice_date and (e.invoice_ref or "").strip()  # `"is", "set"` on a Date breaks on Postgres
@@ -226,7 +251,7 @@ def _order_payments(start, end):
         fields=["name", "document_type", "document_name", "project", "vendor", "payment_date", "utr", "amount",
                 "is_gst_payment"],
     )
-    order_dates = _order_dates(payments)
+    orders = _order_info(payments)
     recorded = _recorded_tds({p.name for p in payments})
     rows = []
     for p in payments:
@@ -235,7 +260,7 @@ def _order_payments(start, end):
             "against": AGAINST[p.document_type], "id": p.document_name, "project": p.project,
             "vendor": p.vendor, "date": _day(p.payment_date), "utr": p.utr, "amount_paid": amount,
             "tds": tds, "net_paid": flt(amount + tds, 2), "is_gst_payment": bool(p.is_gst_payment),
-            "order_date": order_dates.get((p.document_type, p.document_name)),
+            "order_date": orders.get((p.document_type, p.document_name), {}).get("date"),
         })
     return rows
 
@@ -298,17 +323,37 @@ def _work_order_items(names):
     return items
 
 
-def _order_dates(rows):
-    """{(doctype, order): its creation date} for the PO / WO each row is against."""
-    dates = {}
+def _order_info(rows):
+    """{(doctype, order): {"date": its creation date, "project_gst": its own Project GST (GSTIN) or None}} for the
+    PO / WO each row is against."""
+    info = {}
     for doctype in (PO, WO):
         names = list({r.document_name for r in rows if r.document_type == doctype and r.document_name})
         for batch in create_batch(names, CHILD_BATCH):
-            for name, creation in frappe.get_all(
-                doctype, filters={"name": ["in", batch]}, fields=["name", "creation"], as_list=True
+            for name, creation, project_gst in frappe.get_all(
+                doctype, filters={"name": ["in", batch]}, fields=["name", "creation", "project_gst"], as_list=True
             ):
-                dates[(doctype, name)] = _day(creation)
-    return dates
+                info[(doctype, name)] = {"date": _day(creation), "project_gst": _text(project_gst)}
+    return info
+
+
+def _fill_invoice_parties(rows):
+    """Fill each invoice row's vendor GST / PAN (from the Vendors record) and turn its `billing_gst` (the order's
+    own GSTIN, or None) into the name of the Project GST it is billed to (`billing_gstin`). A GSTIN with no
+    Project GST record shows as the GSTIN itself."""
+    vendors = {}
+    for batch in create_batch(sorted({r["vendor"] for r in rows if r["vendor"]}), CHILD_BATCH):
+        for name, gst, pan in frappe.get_all(
+            "Vendors", filters={"name": ["in", batch]}, fields=["name", "vendor_gst", "vendor_pan"], as_list=True
+        ):
+            vendors[name] = (_text(gst), _text(pan))
+    project_gstins = _names("Projects", "project_gst", {r["project"] for r in rows if r["project"]})
+    for row in rows:
+        row["vendor_gst"], row["vendor_pan"] = vendors.get(row["vendor"], (None, None))
+        row["billing_gst"] = billing_gstin(row["against"], row["billing_gst"], project_gstins.get(row["project"]))
+    gst_names = _names("Project GST", "gst_name", {r["billing_gst"] for r in rows})
+    for row in rows:
+        row["billing_gst"] = _text(gst_names.get(row["billing_gst"])) or row["billing_gst"]
 
 
 def _fill_names(rows):
@@ -328,6 +373,32 @@ def _names(doctype: str, field: str, names: set) -> dict:
     for batch in create_batch(names, CHILD_BATCH):
         found.update(frappe.get_all(doctype, filters={"name": ["in", batch]}, fields=["name", field], as_list=True))
     return found
+
+
+# ── rules ────────────────────────────────────────────────────────────────────
+
+
+def billing_gstin(against: str, order_gstin: str | None, project_gstin: str | None) -> str:
+    """The GSTIN of Nirmaan's own Project GST an invoice is billed to (owner 2026-12-02). A Non-Project Expense is
+    always Bengaluru. A PO / WO uses the Project GST picked on the order, else its project's, else Bengaluru;
+    a Project Expense (no order) its project's, else Bengaluru."""
+    if against == NON_PROJECT_EXPENSE:
+        return DEFAULT_BILLING_GSTIN
+    return _text(order_gstin) or _text(project_gstin) or DEFAULT_BILLING_GSTIN
+
+
+def report_type(against: str) -> str:
+    """The Report Type column: "Non Project data" for a Non-Project Expense, "Project data" for a PO, WO or
+    Project Expense."""
+    return NON_PROJECT_DATA if against == NON_PROJECT_EXPENSE else PROJECT_DATA
+
+
+def typed_split(base, gst) -> tuple[float | None, float | None]:
+    """An invoice's (excl GST, GST) as typed on upload, or (None, None) when neither was typed: both are optional on
+    invoices before Sep 2026 and then left at 0. A typed GST of 0 with a base (a WO with GST off) is kept."""
+    if not flt(base) and not flt(gst):
+        return None, None
+    return flt(base), flt(gst)
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────

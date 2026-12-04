@@ -160,7 +160,7 @@
 {%- if found_name -%}
     {%- set gst_doc = frappe.get_doc("Project GST", found_name) -%}
     {# 1. Combine City and Pincode with a hyphen (e.g., "Bengaluru-560001") #}
-    {%- set city_pin_list = [gst_doc.city, gst_doc.pincode] | select | join("-") -%}
+    {%- set city_pin_list = [gst_doc.city, gst_doc.pincode] | select | join(" - ") -%}
 
     {%- set addr_parts = [gst_doc.address, city_pin_list, gst_doc.state] -%}
     {%- set full_addr = addr_parts | select | join(", ") -%}

@@ -326,7 +326,7 @@
  {
   "docstatus": 0,
   "doctype": "Role Profile",
-  "modified": "2026-06-01 18:24:04.327775",
+  "modified": "2026-12-03 12:00:00.000000",
   "name": "Nirmaan HR Lead Profile",
   "role_profile": "Nirmaan HR Lead Profile",
   "roles": [
@@ -341,6 +341,12 @@
     "parentfield": "roles",
     "parenttype": "Role Profile",
     "role": "Nirmaan HR Executive"
+   },
+   {
+    "parent": "Nirmaan HR Lead Profile",
+    "parentfield": "roles",
+    "parenttype": "Role Profile",
+    "role": "System Manager"
    }
   ]
  },

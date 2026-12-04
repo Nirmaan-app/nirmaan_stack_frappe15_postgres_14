@@ -551,9 +551,9 @@ export const NonProjectExpensesPage: React.FC<NonProjectExpensesPageProps> = ({
             isOpen={isInvoiceUpdateDialogOpen}
             setIsOpen={setIsInvoiceUpdateDialogOpen}
             expense={selectedExpenseForUpdate}
-            onSuccess={() => {
-              refetch();
-              mutateCounts();
+            // Awaited: the dialog stays open until the list and counts are fresh, then closes itself.
+            onSuccess={async () => {
+              await Promise.all([refetch(), mutateCounts()]);
             }}
           />
         </>

@@ -32,7 +32,7 @@
 
 {# D. Extract Data from DocType #}
 {%- set final_gst      = gst_doc.gstin if gst_doc else "29ABFCS9095N1Z9" -%}
-{%- set final_address = (gst_doc.address ~ ", " ~ gst_doc.city ~ "- " ~ gst_doc.pincode ~ ", " ~ gst_doc.state) if gst_doc else "Address Details N/A" -%}
+{%- set final_address = (gst_doc.address ~ ", " ~ gst_doc.city ~ " - " ~ gst_doc.pincode ~ ", " ~ gst_doc.state) if gst_doc else "Address Details N/A" -%}
 {# E. Populate company_details for Template Compatibility #}
 {%- set company_details = {
     "name": "Nirmaan (Stratos Infra Technologies Pvt. Ltd.)",

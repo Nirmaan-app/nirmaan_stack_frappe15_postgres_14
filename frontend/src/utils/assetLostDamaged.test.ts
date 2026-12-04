@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { holderAuditRecord, isLostDamagedReasonValid, latestLostDamaged } from "./assetLostDamaged";
+import {
+  categoryAssetGroup,
+  groupCategoryAssets,
+  holderAuditRecord,
+  isLostDamagedReasonValid,
+  latestLostDamaged,
+  unassignedAssetCount,
+} from "./assetLostDamaged";
 import type { AssetHistoryRow } from "./assetHistory";
 
 const HOLDER = "a@x";
@@ -64,5 +71,48 @@ describe("holderAuditRecord", () => {
     expect(holderAuditRecord(HOLDER, { asset_declaration_attachment: null }, []).openNow)
       .toBe("Declaration not signed yet, so no audit was due.");
     expect(holderAuditRecord(HOLDER, null, null).openNow).toBe("No audit open right now.");
+  });
+});
+
+describe("categoryAssetGroup", () => {
+  it("puts a held asset in Assigned, a free one in Unassigned and a marked one in Lost/Damaged", () => {
+    expect(categoryAssetGroup({ current_assignee: "a@x", lost_damaged: 0 })).toBe("assigned");
+    expect(categoryAssetGroup({ current_assignee: null, lost_damaged: 0 })).toBe("unassigned");
+    expect(categoryAssetGroup({ current_assignee: "", lost_damaged: 0 })).toBe("unassigned");
+    expect(categoryAssetGroup({ current_assignee: null, lost_damaged: 1 })).toBe("lostDamaged");
+  });
+
+  it("counts a marked asset as Lost/Damaged even if a holder were still set", () => {
+    expect(categoryAssetGroup({ current_assignee: "a@x", lost_damaged: 1 })).toBe("lostDamaged");
+  });
+
+  it("treats a missing flag (older rows) as not Lost/Damaged", () => {
+    expect(categoryAssetGroup({ current_assignee: null })).toBe("unassigned");
+  });
+});
+
+describe("groupCategoryAssets", () => {
+  it("splits the worked example (6 held, 3 free, 1 marked) into 6 / 3 / 1, keeping the order", () => {
+    const assets = [
+      ...Array.from({ length: 6 }, (_, i) => ({ name: `held-${i}`, current_assignee: `u${i}@x`, lost_damaged: 0 as const })),
+      { name: "free-a", current_assignee: null, lost_damaged: 0 as const },
+      { name: "lost", current_assignee: null, lost_damaged: 1 as const },
+      { name: "free-b", current_assignee: "", lost_damaged: 0 as const },
+      { name: "free-c", current_assignee: null, lost_damaged: 0 as const },
+    ];
+    const groups = groupCategoryAssets(assets);
+    expect(groups.assigned).toHaveLength(6);
+    expect(groups.unassigned.map((a) => a.name)).toEqual(["free-a", "free-b", "free-c"]);
+    expect(groups.lostDamaged.map((a) => a.name)).toEqual(["lost"]);
+  });
+});
+
+describe("unassignedAssetCount", () => {
+  it("leaves Lost/Damaged out of Unassigned, as the summary cards do (10 - 6 - 1 = 3, not 4)", () => {
+    expect(unassignedAssetCount(10, 6, 1)).toBe(3);
+  });
+
+  it("never goes below 0", () => {
+    expect(unassignedAssetCount(2, 2, 1)).toBe(0);
   });
 });

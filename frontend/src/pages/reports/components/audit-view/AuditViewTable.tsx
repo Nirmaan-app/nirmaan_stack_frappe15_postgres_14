@@ -1,13 +1,13 @@
 /** Audit View: the rows table (client mode of the shared data table). */
 import { useEffect, useMemo, useRef } from "react";
-import type { FilterFn } from "@tanstack/react-table";
+import type { FilterFn, Row } from "@tanstack/react-table";
 
 import { DataTable, SearchFieldOption } from "@/components/data-table/new-data-table";
 import { fuzzyFilter } from "@/components/data-table/data-table-models";
 import { useServerDataTable } from "@/hooks/useServerDataTable";
 
 import { getAuditViewColumns } from "../columns/auditViewColumns";
-import { AUDIT_TAB_META, AuditTab, AuditTableRow, AuditView, auditFacetOptions, auditIdMatches } from "../../utils/auditView";
+import { AUDIT_BLANK_FACETS, AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditFilterBadges, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
   { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
@@ -19,21 +19,32 @@ const auditSearch: FilterFn<AuditTableRow> = (row, columnId, value, addMeta) =>
   fuzzyFilter(row, columnId, value, addMeta) || auditIdMatches(row.original.id, value);
 
 // ---------------------------------------------------------------------------------------------
-// The table (client-side, the SRReports / outflow wiring). Keyed by view + tab by its parent, so a
-// switch starts on a fresh table with that tab's own URL-synced filters.
+// The table (client-side, the SRReports / outflow wiring). Keyed by tab by its parent, so a switch starts on a
+// fresh table with that tab's own URL-synced filters.
 // ---------------------------------------------------------------------------------------------
 
 interface AuditViewTableProps {
-  view: AuditView;
   tab: AuditTab;
   rows: AuditTableRow[];
+  /** Called with the rows the table shows after its filters and search (all pages), and one badge per active filter
+   *  and the search, whenever they change: the summary cards above are worked out from them (owner 2026-12-02). */
+  onShownRowsChange?: (rows: AuditTableRow[], filterBadges: string[]) => void;
 }
+
+/** Each filtered column's name on its badge above the cards (the same titles as the filters themselves). */
+const FILTER_TITLES: Record<string, string> = {
+  report_type: "Report Type", against: "Type", project: "Project", vendor: "Vendor", vendor_gst: "Vendor GST",
+  vendor_pan: "Vendor PAN", billing_gst: "Nirmaan Billing GST",
+};
+
+/** No faceted rows (a column this tab does not have): one shared empty list, so the memo below stays stable. */
+const EMPTY_ROWS: Row<AuditTableRow>[] = [];
 
 /** Typical row height (names clamp to 2 lines): the row virtualizer's estimate, so the scrollbar tracks the rows. */
 const AUDIT_ROW_HEIGHT = 57;
 
-export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
-  const columns = useMemo(() => getAuditViewColumns(view, tab), [view, tab]);
+export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableProps) {
+  const columns = useMemo(() => getAuditViewColumns(tab), [tab]);
 
   const {
     table,
@@ -46,13 +57,13 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
     exportAllRows,
     isExporting,
   } = useServerDataTable<AuditTableRow>({
-    doctype: `AuditViewClientVirtual_${view}_${tab}`,
+    doctype: `AuditViewClientVirtual_${tab}`,
     columns,
     fetchFields: [],
     searchableFields: SEARCH_FIELDS,
     clientData: rows,
     clientTotalCount: rows.length,
-    urlSyncKey: `audit_view_${view}_${tab}`,
+    urlSyncKey: `audit_view_${tab}`,
     initialState: { sorting: [{ id: "date", desc: false }] },
     enableRowSelection: false,
   });
@@ -79,36 +90,62 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
 
   // The page count follows the FILTERED rows: useServerDataTable sets it from the unfiltered count on
   // every render, so it is set again here, in render, before the pager reads it (as outflowReportTable does).
-  const filteredRowCount = table.getFilteredRowModel().rows.length;
+  const filteredRowModelRows = table.getFilteredRowModel().rows;
+  const filteredRowCount = filteredRowModelRows.length;
+  // Hand the shown rows (and what filters them) up to the summary cards. TanStack memoizes the filtered rows, so this
+  // runs only when a filter, the search or the data changes (never on a page or sort change). Never `table` as a
+  // dependency. The badges are joined into one string so an equal list never re-runs the effect.
+  const { columnFilters: activeFilters } = table.getState();
+  const badgeKey = auditFilterBadges(activeFilters, FILTER_TITLES, searchTerm).join("\u0000");
+  useEffect(() => {
+    onShownRowsChange?.(filteredRowModelRows.map((r) => r.original), badgeKey ? badgeKey.split("\u0000") : []);
+  }, [filteredRowModelRows, badgeKey, onShownRowsChange]);
   const { pageSize } = table.getState().pagination;
   const pageCount = pageSize > 0 ? Math.ceil(filteredRowCount / pageSize) : 1;
   if (table.getPageCount() !== pageCount) {
     table.setOptions((prev) => ({ ...prev, pageCount }));
   }
 
+  // Each filter lists the values (and counts) of the rows every OTHER filter and the search leave: TanStack's faceted
+  // row model for that column. So with Report Type = Project data, Type offers PO / WO / Project Expense only. A
+  // value already picked stays listed (count 0) so it can be unticked. The faceted rows are memoized by TanStack, so
+  // the memo below re-runs only when a filter, the search or the rows change.
+  const { columnFilters } = table.getState();
+  // Only columns this tab has: TanStack logs an error for an unknown column id (Orders has no Report Type, etc.).
+  const columnIds = new Set(columns.map((c) => c.id));
+  const facetRows = (id: string) => (columnIds.has(id) ? table.getColumn(id)?.getFacetedRowModel().rows ?? EMPTY_ROWS : EMPTY_ROWS);
+  const reportTypeRows = facetRows("report_type");
+  const typeRows = facetRows("against");
+  const projectRows = facetRows("project");
+  const vendorRows = facetRows("vendor");
+  const vendorGstRows = facetRows("vendor_gst");
+  const vendorPanRows = facetRows("vendor_pan");
+  const billingGstRows = facetRows("billing_gst");
+
   const facetFilterOptions = useMemo(() => {
     const anyRow = (r: AuditTableRow) => r as AuditTableRow & Partial<Record<string, string | null>>;
-    // The Type column's filter: PO / WO / Project Expense, or in Non Project View (every row a Non-Project
-    // Expense, and no Expense type column) the expense type.
-    const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {
-      against: view === "project"
-        ? { title: "Type", options: auditFacetOptions(rows, (r) => r.against) }
-        : { title: "Expense type", options: auditFacetOptions(rows, (r) => anyRow(r).expense_type) },
-    };
-    if (view === "project") {
-      facets.project = {
-        title: "Project",
-        options: auditFacetOptions(rows, (r) => anyRow(r).project_name || anyRow(r).project),
-      };
-      facets.vendor = {
-        title: "Vendor",
-        options: auditFacetOptions(rows, (r) => anyRow(r).vendor_name || anyRow(r).vendor),
-      };
+    const picked = (id: string) => (columnFilters.find((f) => f.id === id)?.value as string[] | undefined) ?? [];
+    const options = (
+      id: string, from: typeof EMPTY_ROWS, get: (r: AuditTableRow) => string | null | undefined,
+    ) => auditKeepPickedOptions(auditFacetOptions(from.map((r) => r.original), get, AUDIT_BLANK_FACETS.has(id)), picked(id));
+    const facets: Record<string, { title: string; options: { label: string; value: string }[] }> = {};
+    // Invoices and Payments: Project data / Non Project data (Orders is project data only, no such column).
+    if (tab !== "orders") {
+      facets.report_type = { title: "Report Type", options: options("report_type", reportTypeRows, (r) => anyRow(r).report_type) };
+    }
+    // Type: PO / WO / Project Expense / Non-Project Expense.
+    facets.against = { title: "Type", options: options("against", typeRows, (r) => r.against) };
+    facets.project = { title: "Project", options: options("project", projectRows, (r) => anyRow(r).project_name || anyRow(r).project) };
+    facets.vendor = { title: "Vendor", options: options("vendor", vendorRows, (r) => anyRow(r).vendor_name || anyRow(r).vendor) };
+    // Invoices: the vendor's GST / PAN, each with an "N/A" choice for an empty cell, and Nirmaan's billing GST, which is
+    // never empty (Bengaluru fallback) and so has no empty choice (AUDIT_BLANK_FACETS).
+    if (tab === "invoices") {
+      facets.vendor_gst = { title: "Vendor GST", options: options("vendor_gst", vendorGstRows, (r) => anyRow(r).vendor_gst) };
+      facets.vendor_pan = { title: "Vendor PAN", options: options("vendor_pan", vendorPanRows, (r) => anyRow(r).vendor_pan) };
+      facets.billing_gst = { title: "Nirmaan Billing GST", options: options("billing_gst", billingGstRows, (r) => anyRow(r).billing_gst) };
     }
     return facets;
-  }, [rows, view]);
-
-  const viewLabel = view === "project" ? "All_Project" : "Non_Project";
+  }, [tab, columnFilters, reportTypeRows, typeRows, projectRows, vendorRows, vendorGstRows, vendorPanRows, billingGstRows]);
 
   return (
     <DataTable<AuditTableRow>
@@ -127,7 +164,7 @@ export function AuditViewTable({ view, tab, rows }: AuditViewTableProps) {
       showExportButton={true}
       onExport={"default"}
       onExportAll={exportAllRows}
-      exportFileName={`Audit_View_${viewLabel}_${AUDIT_TAB_META[tab].title}`}
+      exportFileName={`Audit_View_${AUDIT_TAB_META[tab].title}`}
       showRowSelection={false}
       // Fills the capped box above (shrinks to it), so its own body scrolls: h-auto overrides its h-full.
       className="h-auto min-h-0 flex-1"

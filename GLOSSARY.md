@@ -373,7 +373,9 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 - **Invoice approver** — a person who may approve or reject a Vendor Invoice, on a Purchase Order or a Work Order: *Admin*, an Accountant or an Accountant Lead, the people who work Pending Invoice Approvals. Anyone else is refused, on the screen, in Desk and through the API. **Auto-approval** (an invoice that clears every check at upload or on a re-check is approved by the system, recorded as approved by "System") is the system's decision, not a person's, so it does not need one, whoever uploaded the invoice or pressed Re-check (#1638). On a **Work Order** the System approves by three rules instead of the PO checks (ADR-0050, ADR-0014 Amendment C): the signed copy of a *Generated invoice*, always; Approved Work Order invoices plus this one equal to the Work Order's total, ± ₹1; or equal to its *Amount Paid* (incl. TDS; base against base on a GST-on Work Order), ± ₹1. It checks them at upload, in the 05:00 daily re-check and when Re-check is pressed on the Work Order tab; when none matches, the *Not Auto-Approved Reason* column says why, with the figures, and the invoice waits for an Invoice approver. *Avoid*: approver role, invoice admin.
 - **Not Auto-Approved Reason** — why the System did not approve a Pending Vendor Invoice, shown in Pending Invoice Approvals. On a Purchase Order, the checks the invoice failed; on a Work Order, which of ADR-0050's rules missed and the two figures each compared (the Work Order total or *Amount Paid* against the Approved invoices plus this one), or that a *Signed copy* is not signed. A Work Order invoice's reasons are judged again every morning, as payments move. *Avoid*: skip reason, rejection reason (that is a person's).
 
-- **Credit Note** — a **Purchase-Order-only** Vendor Invoice variant recording a vendor credit: its amount is stored negative and it is excluded from the PO's invoiced quantity. Work Orders (Service Requests) have no credit notes.
+- **Credit Note** — a **Purchase-Order-only** Vendor Invoice variant recording a vendor credit: its amount is stored negative. It is one of two kinds, chosen by *Goods returned?*: a *Price credit* leaves the PO's invoiced quantity alone, and a *Returned-goods credit* lowers it. Work Orders (Service Requests) have no credit notes.
+  - **Price credit** — a Credit Note for a lower price or a discount, with no goods coming back: it lowers the invoiced money and leaves the PO's invoiced quantity unchanged. The answer "No, only price / discount" to *Goods returned?*.
+  - **Returned-goods credit** — a Credit Note for goods sent back: it also lowers the PO's invoiced quantity of the items it names. It can be recorded only when the credit note's lines are matched to the PO's items; when none is (the file could not be read, or its lines match no PO item), the credit note is a *Price credit* (owner, 2026-12-03). *Avoid*: return note (for this).
 
 - **Generated invoice** — on a *GST-off Work Order*, the invoice the company drafts for the vendor to sign, because a vendor without a GST number cannot issue a tax invoice. It is saved as its own record (a **WO Generated Invoice**: *RA number*, type **RA** or **FINAL**, amount, invoice date, invoice number, status) and printed from that record, titled "Invoice". Its life: *Generated* → *Signed* (the vendor's **signed copy** is uploaded, which creates its Vendor Invoice) → *Approved* (that Vendor Invoice is approved). The signed copy comes in through Upload signed copy, trusted as signed and approved by the System at once, or through Add Invoice when the AI reads the generated invoice's number off the file, with its amount ± ₹1: approved by the System when the AI finds the "Authorized Signature" box signed or stamped, else left *Signed* and *Pending* for an *Invoice approver*; a number already *Signed* or *Approved* is refused as a duplicate (ADR-0050); it is *Voided* by hand before upload, with a reason, or when its Vendor Invoice is rejected. It is never edited: a wrong one is voided and a new one generated. It is deleted only on the Work Order page: an Admin may delete a *Voided* one, and deleting the Vendor Invoice its signed copy created deletes it too, whatever its status; Desk refuses both. Its amount lies between two figures, each less what is already billed or waiting (Approved and Pending Vendor Invoices, and generated invoices not yet uploaded): **at least** the Work Order's *Amount Paid* (incl. TDS, counted up to the Work Order's amount), so every paid rupee gets an invoice; **at most** the Work Order's amount, so an invoice may run ahead of payment. Once the invoices have caught up with or passed what is paid, the least is ₹0 (owner, 2026-11-06). The type is not chosen: the user enters only the amount, and the invoice that brings what is billed (counted as above) to the Work Order's amount, to within ₹10, is the **FINAL**; any other is an **RA**. A Work Order not yet fully paid may take its FINAL. At most one per Work Order; nothing is generated after it. Generate is offered only on a Work Order whose GST flag is off, and only to Admin, PMO, Procurement and Project Leads. (#1546, spec #1528, ADR-0040.) *Avoid*: tax invoice (for this), SR invoice.
 - **Signed copy** — the vendor's signed or stamped print of a *Generated invoice*, booked as that invoice's one Vendor Invoice. It comes in through Upload signed copy, or through Add Invoice when the AI reads the generated invoice's number off the file. The System approves it whatever the payments (ADR-0050 rule 1), unless the AI finds its signature box empty: then only rule 2 or 3 can approve it. *Avoid*: signed upload, signed invoice.
@@ -597,6 +599,23 @@ The catalogue is three levels deep: an **Items SKU** belongs to a **TDS Item** (
 - **Project TDS Setting** — a project's report branding: client, architect, consultant and contractor
   names and logos, used on the report cover.
 
+- **TDS Stakeholder** — a company in the shared list a Project TDS Setting's six boxes (Client, Project
+  Manager, Architect, Consultant, GC Contractor, MEP Contractor) pick from: a name, a Type and an optional
+  logo. The Type only helps find it; any box may pick any company. Two names equal apart from capitals and
+  extra spaces are the same company. A project keeps **its own copy** of the name and logo it picked, so a
+  change to the list never reaches a project already set up. A new setup's MEP Contractor starts as
+  Nirmaan. Anyone who can edit a setup can add one; only an Admin changes or removes one. (Owner, 2026-12-03.)
+  *Avoid*: stakeholder master, company master, vendor (for this).
+
+- **Import TDS from Other Project** — copying rows of another project's TDS list into this project's
+  request cart as **new requests**: a pick takes its Repository Entry's datasheet today; a New Make or
+  Project Custom Item brings a **copy** of its own datasheet. The source's status, Client Status and
+  request id are never carried over, and nothing is saved until the cart is sent, with the send's usual
+  checks. Only those who may request new (Admin, Software Developer, PMO Executive) may import a New Make or
+  Project Custom row; others see it greyed. Rows from before August 2026 are not listed (the
+  dialog only says how many). (Owner, 2026-12-03; 2026-12-04.)
+  *Avoid*: copy project TDS, clone TDS, TDS transfer.
+
 - **Unlinked TDS Item** — a TDS Item in the shared catalogue with **no member SKUs**. It is inferred from
   having zero members, not from a flag. Legacy `CUS-` catalogue rows became Unlinked TDS Items.
   *Avoid*: Custom Item, custom group.
@@ -731,9 +750,9 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   IT, Tech, Software. (Owner, 2026-11-27.)
 
 - **User admin** — a person who may create users and give or change role profiles: an Admin, a Software Developer, a
-  PMO Executive or an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
-  included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
-  (Owner, 2026-11-05.)
+  PMO Executive, an HR Executive or an HR Lead (the same people who see the Users page). A User admin may give any role
+  profile, Admin included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
+  (Owner, 2026-11-05; HR Lead added 2026-12-03.)
 
 - **Nirmaan user** — a person who works in the app: one who has a Nirmaan Users record. Only Nirmaan users appear
   in the user list, hold a role profile in the app, and may log in (Administrator excepted). *Avoid*: employee,

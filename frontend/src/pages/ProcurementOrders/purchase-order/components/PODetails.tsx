@@ -914,7 +914,7 @@ export const PODetails: React.FC<PODetailsProps> = ({
                       </Tooltip>
                     )}
 
-                  {/* Add Invoice - hidden for Project Manager and Accountant */}
+                  {/* Add Invoice/Credit - hidden for Project Manager and Accountant */}
                   {!isProjectManager && role !== "Nirmaan Accountant Profile" && role !== "Nirmaan Accountant Lead Profile" && !estimatesViewing && (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -925,10 +925,10 @@ export const PODetails: React.FC<PODetailsProps> = ({
                           onClick={toggleNewInvoiceDialog}
                         >
                           <FileText className="h-3.5 w-3.5 sm:mr-1.5" />
-                          <span className="hidden sm:inline text-xs">Add Invoice</span>
+                          <span className="hidden sm:inline text-xs">Add Invoice/Credit</span>
                         </Button>
                       </TooltipTrigger>
-                      <TooltipContent className="sm:hidden">Add Invoice</TooltipContent>
+                      <TooltipContent className="sm:hidden">Add Invoice/Credit</TooltipContent>
                     </Tooltip>
                   )}
                 </>
