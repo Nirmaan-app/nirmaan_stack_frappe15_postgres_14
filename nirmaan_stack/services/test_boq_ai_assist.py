@@ -929,17 +929,28 @@ class TestDropKnownWrongAnswers(unittest.TestCase):
                {"row_index": 0, "ai_suggested_parent": None}]
         self.assertEqual(drop_known_wrong_answers(sug, [{"row_index": 0, "classification": "spacer"}]), sug)
 
-    def test_a_type_answer_on_a_total_or_retyping_an_item_as_a_note_is_dropped_and_the_parent_kept(self):
+    def test_a_total_made_a_heading_or_note_or_an_item_retyped_as_a_note_is_dropped_and_the_parent_kept(self):
         from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
 
         rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
                 {"row_index": 2, "classification": "line_item"}, {"row_index": 3, "classification": "note"}]
-        sug = [{"row_index": 1, "ai_suggested_classification": "spacer", "ai_classification_confidence": "High",
+        sug = [{"row_index": 1, "ai_suggested_classification": "preamble", "ai_classification_confidence": "High",
                 "ai_suggested_parent": 0},
                {"row_index": 2, "ai_suggested_classification": "note", "ai_classification_confidence": "Medium"},
                {"row_index": 2, "ai_suggested_classification": "preamble", "ai_classification_confidence": "High"},
-               {"row_index": 3, "ai_suggested_classification": "line_item", "ai_classification_confidence": "High"}]
+               {"row_index": 3, "ai_suggested_classification": "line_item", "ai_classification_confidence": "High"},
+               {"row_index": 1, "ai_suggested_classification": "note", "ai_classification_confidence": "Low"}]
         out = drop_known_wrong_answers(sug, rows)
-        self.assertEqual([s["ai_suggested_classification"] for s in out], [None, None, "preamble", "line_item"])
+        self.assertEqual([s["ai_suggested_classification"] for s in out], [None, None, "preamble", "line_item", None])
         self.assertEqual(out[0]["ai_suggested_parent"], 0)
         self.assertIsNone(out[1]["ai_classification_confidence"])
+
+    def test_a_total_retyped_as_a_line_item_or_a_blank_is_kept(self):
+        """Production since 2026-10-15: reviewers turned 135 totals into line items and 13 into blanks, as
+        Claude had said; those answers must still become flags."""
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        rows = [{"row_index": 1, "classification": "subtotal_marker"}]
+        sug = [{"row_index": 1, "ai_suggested_classification": t, "ai_classification_confidence": "High"}
+               for t in ("line_item", "spacer")]
+        self.assertEqual(drop_known_wrong_answers(sug, rows), sug)

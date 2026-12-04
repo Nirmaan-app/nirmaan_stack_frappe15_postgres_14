@@ -63,6 +63,8 @@ _SPINE_MAX_OPEN = 40            # never list more than this many open preambles
 _ASSIGNABLE_CLASSIFICATIONS = frozenset({"line_item", "preamble", "note", "spacer"})
 # Rows that hold no children: a parent answer naming one is dropped (drop_known_wrong_answers).
 _NEVER_PARENT = frozenset({"subtotal_marker", "spacer", "header_repeat"})
+# A total the parser found is never retyped into one of these on Claude's word (drop_known_wrong_answers).
+_NOT_FROM_TOTAL = frozenset({"preamble", "note"})
 _CONFIDENCE_VALUES = frozenset({"High", "Medium", "Low"})
 
 # The sentinel the model uses to say "parent is correct, don't change it".
@@ -962,8 +964,11 @@ def drop_known_wrong_answers(suggestions: list, review_rows: list) -> list:
     production-checked train sheets (ai_check_eval), three runs:
       - a parent naming a total, blank or repeated-header row (those rows hold no children):
         about 30 wrong "Check parent" flags a run, none right;
-      - a type answer on a row the parser read as a total: 13 wrong, none right;
-      - a type answer retyping a line_item as a note: 43 wrong, almost none right.
+      - a type answer turning a row the parser read as a total into a heading or a note: wrong every
+        time on train; on production answers since 2026-10-15, 4 such answers, all kept as totals. An
+        answer turning a total into a line item or a blank stays: reviewers made 135 and 13 such fixes;
+      - a type answer retyping a line_item as a note: 43 wrong, almost none right (production since
+        2026-10-15: 46 such answers, all kept as line items).
     The other half of an answer (the parent when the type is dropped, and back) is kept."""
     kind = {_get(r, "row_index"): _effective_classification(r) for r in review_rows}
     out = []
@@ -972,8 +977,8 @@ def drop_known_wrong_answers(suggestions: list, review_rows: list) -> list:
         if p is not None and p >= 0 and kind.get(p) in _NEVER_PARENT:
             s = {**s, "ai_suggested_parent": None, "ai_parent_confidence": None}
         own = kind.get(s.get("row_index"))
-        if s.get("ai_suggested_classification") and (
-                own == "subtotal_marker" or (own == "line_item" and s["ai_suggested_classification"] == "note")):
+        new_type = s.get("ai_suggested_classification")
+        if (own == "subtotal_marker" and new_type in _NOT_FROM_TOTAL) or (own == "line_item" and new_type == "note"):
             s = {**s, "ai_suggested_classification": None, "ai_classification_confidence": None}
         out.append(s)
     return out
