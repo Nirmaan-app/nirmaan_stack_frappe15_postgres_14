@@ -29,6 +29,12 @@ const SEARCHABLE_FIELDS = [
 const optionsOf = (values: (string | null | undefined)[]) =>
     [...new Set(values.filter((v): v is string => !!v))].sort().map((v) => ({ label: v, value: v }));
 
+const PENDING_EXPORT_PREFIX: Record<ExpenseBillKind, string> = {
+    cashbook: "Cashbook_Bills",
+    card: "Credit_Card_Bills",
+    other: "Other_Expense_Bills",
+};
+
 interface ExpenseBillApprovalsProps {
     kind: ExpenseBillKind;
 }
@@ -109,7 +115,7 @@ export const ExpenseBillApprovals: React.FC<ExpenseBillApprovalsProps> = ({ kind
                 onExport="default"
                 onExportAll={exportAllRows}
                 isExporting={isExporting}
-                exportFileName={kind === "card" ? "Credit_Card_Bills_Pending_Approval" : "Cashbook_Bills_Pending_Approval"}
+                exportFileName={`${PENDING_EXPORT_PREFIX[kind]}_Pending_Approval`}
                 showRowSelection={false}
             />
 

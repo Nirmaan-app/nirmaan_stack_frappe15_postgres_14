@@ -57,6 +57,18 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
 - [Purchase Orders](./purchase-orders.md): the PO list tabs, a PO's page, its figures against the DB. Walked
   end to end by `BIN/walk_purchase_orders.py`.
   The Revised PO Date in a PO's preview and PDF (#1731): `BIN/walk_revised_po_date.py`.
+- [Order vendor pickers](./order_vendor_pickers.md): the PO picker (RFQ `Add Vendors`) and the Delivery Challan
+  picker offer only the Vendor types offered for orders, the same Vendors as before (#1813). Walked by
+  `BIN/walk_order_vendor_pickers.py`.
+- [Expense Vendor](./expense_vendor.md): an Expense Vendor on the Total Vendors split, the Vendors list's badge and
+  Type filter, Edit Vendor with no address, and not in the PO vendor picker (#1817). Walked by
+  `BIN/walk_expense_vendor.py`.
+- [Promote an Expense Vendor](./expense_vendor_promote.md): Add Vendor given an Expense Vendor's GST offers to promote
+  it onto the same record and ID, and the promoted Vendor is offered in the PO vendor picker (#1821). Walked by
+  `BIN/walk_expense_vendor_promote.py`.
+- [Vendor Expense Bills](./vendor_expense_bills.md): the Vendor page's Expense Bills tab for a Vendor that Expense
+  bills link, and Vendors -> Expense Vendors to clean up (Expense Vendors no bill or Porter Invoice links) (#1824).
+  Walked by `BIN/walk_vendor_expense_bills.py`.
 - [Material Usage](./material-usage.md): a project's Material Usage tab with incoming Internal Transfer Memos counted
   in Ordered Qty, the PO / ITM numbers, the DCs and the PO/ITM Wise view (#1731), and ITM documents on DC Wise and
   MIR Wise with `From Warehouse` (#1736). Walked by
@@ -122,7 +134,8 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   and Edit Vendor's MSME ID and certificate (#1731), walked by `BIN/walk_vendor_work_orders.py` and
   `BIN/walk_vendor_msme.py`; its Payments sub-tabs and its Cheques tab, read-only for PMO (#1732), walked by
   `BIN/walk_vendor_payments.py` and `BIN/walk_vendor_cheques.py`; the MSME certificate attached on Update only and
-  the Cheque Tracker's date header (#1736), walked by `BIN/walk_vendor_msme.py` and `BIN/walk_vendor_cheques.py`.
+  the Cheque Tracker's date header (#1736), walked by `BIN/walk_vendor_msme.py` and `BIN/walk_vendor_cheques.py`;
+  New and Edit Vendor refusing a GST number another Vendor holds (#1815), walked by `BIN/walk_vendor_gstin.py`.
 - [Customers](./customers.md): the customer list, a customer's page and edit form (as an Accountant), and creating
   and editing a customer (as the Admin), each held to its DB row. Walked end to end by `BIN/walk_customers.py`
   (`--part view` for the read-only Accountant steps). Live refresh of the list (#1670): `BIN/walk_live_refresh.py`
@@ -161,6 +174,20 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
   `--part marker-patch` runs the #1649 patch on the env and walks the Cashbook pill before and after it).
   `BIN/walk_cashbook_bill_approval.py` walks #1755: the import's bills Approved on arrival, a person's upload alone
   on Pending Invoice Approvals -> Cashbook, and an import bill Mismatched and Auto-approved on All Invoices.
+- [Expense bill details](./expense_bill_details.md): an Expense bill's supplier name, GSTIN, base and GST (#1814,
+  spec #1812): the Approve dialog shows them prefilled from the bill's own values, else the read ones, and refuses
+  Approve without the total, base and GST (GST 0 and no GSTIN allowed). Walked by
+  `BIN/walk_expense_bill_details.py`.
+- [Details missing](./details_missing.md): All Invoices -> Cashbook / Credit Card's Details filter lists the latest
+  approved Expense bills lacking their total, base or GST; Confirm (Admin, Accountants) shows the file beside the
+  prefilled figures and saves them, leaving the approval as it is (#1816, spec #1812). Walked by
+  `BIN/walk_details_missing.py`.
+- [Vendor not confirmed](./vendor_not_confirmed.md): a bill with a supplier GSTIN, no Vendor and no Matched read
+  shows in Details missing as Vendor not confirmed; Confirm links or creates its Vendor and the bill's Vendor shows
+  on All Invoices and in the Confirm dialog (#1820, spec #1812). Walked by `BIN/walk_vendor_not_confirmed.py`.
+- [Ordinary expense bills](./ordinary_expense_bills.md): every invoice put on a Project or Non Project Expense
+  becomes an Expense bill (#1818, spec #1812), compared with the Expense's own amount; All Invoices and Pending
+  Invoice Approvals list them under Other expenses. Walked by `BIN/walk_ordinary_expense_bills.py`.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber

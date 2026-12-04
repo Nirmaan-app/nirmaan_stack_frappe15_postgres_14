@@ -79,6 +79,7 @@ class TheScreensShowWhatTheServerAllows(unittest.TestCase):
             ("REPORTS_BULK_DOWNLOAD_PROFILES", ROLES_TS, role_profiles.REPORTS_BULK_DOWNLOAD_PROFILES),
             ("AUDIT_VIEW_PROFILES", ROLES_TS, role_profiles.AUDIT_VIEW_PROFILES),
             ("CHEQUE_VIEW_PROFILES", ROLES_TS, role_profiles.CHEQUE_VIEW_PROFILES),
+            ("VENDOR_EXPENSE_BILL_PROFILES", ROLES_TS, role_profiles.VENDOR_EXPENSE_BILL_PROFILES),
             ("SR_ADMIN_ROLES", FRONTEND / "pages/ServiceRequests/config/srTabs.constants.ts",
              role_profiles.WO_DECIDE_PROFILES),
         )

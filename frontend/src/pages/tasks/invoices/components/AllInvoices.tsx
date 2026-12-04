@@ -1,6 +1,6 @@
 /**
  * Vendor Invoice Recon -> All Invoices, split into pills (#1646, spec #1637): PO / WO / Cashbook / Credit Card /
- * Porter (`reconPillsFor("all")`).
+ * Other expenses (#1818) / Porter (`reconPillsFor("all")`).
  *
  * PO and WO are today's table of Vendor Invoices (`TaskHistoryTable`), each narrowed to its document type and
  * otherwise unchanged. Cashbook and Credit Card list every Expense bill (`AllExpenseBills`); Porter every Porter

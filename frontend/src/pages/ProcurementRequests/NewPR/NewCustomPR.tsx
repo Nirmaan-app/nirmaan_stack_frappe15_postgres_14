@@ -28,6 +28,7 @@ import { Vendor } from "@/pages/ServiceRequests/service-request/select-service-v
 import { NewVendor } from "@/pages/vendors/new-vendor";
 import { ProcurementItem, ProcurementRequest } from "@/types/NirmaanStack/ProcurementRequests";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
+import { orderVendorFilters } from "@/utils/orderVendorTypes";
 
 // New Imports for Summary & Payment Terms
 import { CustomPRSummary } from './CustomPRSummary';
@@ -63,8 +64,9 @@ export const NewCustomPR: React.FC<NewCustomPRProps> = ({ resolve = false }) => 
 
   const { data: vendor_list, isLoading: vendorListLoading } = useFrappeGetDocList<Vendors>("Vendors", {
     fields: ["*"],
+    filters: orderVendorFilters("Custom PR"),
     limit: 10000,
-  }, "Vendors");
+  }, "Vendors offered for a Custom PR");
 
   const { data: procurement_packages, isLoading: procurementPackagesLoading } = useFrappeGetDocList("Procurement Packages", {
     fields: ["*"],

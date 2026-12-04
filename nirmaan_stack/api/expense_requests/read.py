@@ -22,7 +22,7 @@ from nirmaan_stack.api.expense_requests.access import (
 	opens_expenses,
 	records_without_review,
 )
-from nirmaan_stack.api.expense_requests.convert import target_doctype, target_status
+from nirmaan_stack.api.expense_requests.convert import approves_bill_at_once, target_doctype, target_status
 from nirmaan_stack.api.expense_requests.delete import can_delete
 from nirmaan_stack.api.expense_requests.flatten import (
 	NATIVE_INVOICE_SECTION,
@@ -33,6 +33,7 @@ from nirmaan_stack.api.expense_requests.form_snapshot import governing_form, gov
 from nirmaan_stack.api.expense_requests.invoice import invoice_refusal
 from nirmaan_stack.api.expense_requests.standing import expenses_of, standing_of, withheld_tds_of_expenses
 from nirmaan_stack.api.expense_requests.update import can_edit
+from nirmaan_stack.services.expense_bills.approval import is_bill_approver
 from nirmaan_stack.services.expense_decision import approval_level
 from nirmaan_stack.services.expense_request_routing import requestable_types, reviewer_role_for_type
 from nirmaan_stack.services.expense_statuses import REQUEST_REJECTED
@@ -100,6 +101,8 @@ def get_my_expense_requests(status: str | None = None, limit: int = 200):
 	# through their Expense, so they carry no trash button.
 	with_expense = expenses_of(r["name"] for r in rows if r["status"] == REQUEST_REJECTED)
 	admin = is_admin(user)
+	# Whether the caller approves Expense bills, read once for the page (`approves_bill_at_once` below).
+	bill_approver = is_bill_approver(user)
 
 	# Each type's *Who gets paid* (#1466), so the review dialog words a missing account by it.
 	payee_rules = dict(frappe.get_all("Expense Type", fields=["name", "payee_rule"], as_list=True))
@@ -131,6 +134,10 @@ def get_my_expense_requests(status: str | None = None, limit: int = 200):
 		r["payee_rule"] = payee_rules.get(r["type"]) or NOT_ASKED
 		r["target_doctype"] = target_doctype(frappe._dict(r))
 		r["target_status"] = target_status(frappe._dict(r), user)
+		# Whether approving it approves its invoice as an Expense bill in the caller's name at once (#1818): the
+		# dialog then asks for the bill's total, base and GST. Only on a row the caller may review.
+		r["approves_bill_at_once"] = bool(r["can_review"]) and approves_bill_at_once(
+			frappe._dict(r), user, form=forms.get(r["name"]), bill_approver=bill_approver)
 
 	return {"role_profile": profile, "requests": rows}
 

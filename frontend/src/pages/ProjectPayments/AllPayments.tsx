@@ -1,7 +1,8 @@
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import React, { useCallback, useContext, useMemo, useState } from "react";
 import { Row } from "@tanstack/react-table";
 import { FrappeConfig, FrappeContext, useFrappeGetDocList, Filter, FrappeDoc, useFrappeDeleteDoc, useFrappePostCall } from "frappe-react-sdk";
-import { useDocTypeEventListener } from "@/lib/frappe";
+import { useDocTypeEventListener, useFrappeGetCall } from "@/lib/frappe";
 import memoize from 'lodash/memoize';
 
 // --- UI Components ---
@@ -223,7 +224,7 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
         `Projects_AllPay_${customerId || projectId || 'all'}`
     );
 
-    const { data: vendors, isLoading: vendorsLoading, error: vendorsError } = useVendorsList({ vendorTypes: ["Service", "Material", "Material & Service"] });
+    const { data: vendors, isLoading: vendorsLoading, error: vendorsError } = useVendorsList({ vendorTypes: [...VENDOR_TYPES] });
     // Fetch related POs and SRs for "PO Value" calculation
     const { data: purchaseOrders, isLoading: poLoading, error: poError } = useFrappeGetDocList<ProcurementOrder>(
         DOC_TYPES.PROCUREMENT_ORDERS, { fields: ["name", "total_amount", "loading_charges", "freight_charges", "po_amount_delivered"], limit: 0 }, 'POs_AllPay'
@@ -358,6 +359,14 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
     const canUploadInvoices = canUploadPaidInvoices(role);
     const { call: savePaidInvoice } = useFrappePostCall(
         "nirmaan_stack.api.expenses.paid_invoice.set_paid_expense_invoice"
+    );
+    // Whether a new bill put there is approved at once in the viewer's name, so the dialog asks for its figures
+    // (spec #1812): the server's rule, read per expense. Unknown (null) until it arrives: the dialog will not save
+    // a new file before then.
+    const { data: paidInvoiceForm } = useFrappeGetCall<{ message: { approves_bill_at_once: boolean } }>(
+        "nirmaan_stack.api.expenses.paid_invoice.get_paid_invoice_form",
+        invoiceRow ? { doctype: invoiceRow.doctype, expense: invoiceRow.name } : undefined,
+        invoiceRow ? `paid-invoice-form-${invoiceRow.doctype}-${invoiceRow.name}` : null,
     );
 
     const openPayDialog = useCallback((row: ApprovalQueueRow) => {
@@ -649,6 +658,7 @@ export const AllPayments: React.FC<AllPaymentsProps> = ({
                     expense={invoiceExpenseDoc}
                     doctype={invoiceRow.doctype as "Project Expenses" | "Non Project Expenses"}
                     requireAttachment
+                    askBillFigures={paidInvoiceForm ? paidInvoiceForm.message.approves_bill_at_once : null}
                     save={async (values) => {
                         await savePaidInvoice({ doctype: invoiceRow.doctype, expense: invoiceRow.name, ...values });
                     }}

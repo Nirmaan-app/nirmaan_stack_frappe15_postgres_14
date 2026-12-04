@@ -119,3 +119,55 @@ class TestTierOneReadsThePayToAccount(unittest.TestCase):
 
         self.assertNotEqual(result.tier, TIER_ACCOUNT)
         self.assertEqual(result.payment_groups, ())
+
+
+class TestExpenseVendorsAreNeverSuggested(unittest.TestCase):
+    """Bank-line vendor suggestions leave Expense Vendors out (spec #1812, #1817): a wallet or card
+    shop never shows as a match for a bank line; an ordinary vendor on the same account still does."""
+
+    def setUp(self):
+        self.payees = PayeeFixture.attach(self)
+
+    def test_a_line_to_an_account_an_expense_vendor_shares_suggests_only_the_ordinary_vendor(self):
+        shared = self.payees.payee()
+        ordinary = self.payees.vendor(shared, vendor_name="TESTPYE Lakeview Traders")
+        expense = self.payees.vendor(shared, vendor_name="TESTPYE Lakeview Traders", vendor_type="Expense Vendor")
+        line = _Line(*frappe.db.get_value("Payee", shared, ["account_number", "ifsc"]))
+        line.beneficiary_name = "TESTPYE Lakeview Traders"
+
+        suggested = [c.vendor.name for c in match_row(line, load_vendor_index(), ()).vendor.candidates]
+
+        self.assertIn(ordinary, suggested)
+        self.assertNotIn(expense, suggested)
+
+    def test_an_expense_vendor_promoted_by_add_vendor_is_suggested_again(self):
+        """#1821: Add Vendor promotes the Expense Vendor onto the account the bank line paid."""
+        from nirmaan_stack.api.create_vendor_and_address import create_vendor_and_address
+        from nirmaan_stack.api.test_create_vendor_and_address import made_up_gstin
+
+        account = self.payees.payee()
+        gstin = made_up_gstin()
+        expense = self.payees.vendor(vendor_name="TESTPYE Hilltop Tiles", vendor_type="Expense Vendor")
+        frappe.db.set_value("Vendors", expense, {"vendor_gst": gstin, "vendor_category": '{"categories": []}'},
+                            update_modified=False)
+        frappe.db.commit()
+        # The promotion's Address and the Vendor's Version row; PayeeFixture removes the Vendor and Payee.
+        self.addCleanup(lambda: delete_each(
+            [("Address", a) for a in frappe.get_all("Address", filters={"address_title": "TESTPYE Hilltop Tiles"},
+                                                    pluck="name")] + [("Vendors", expense)],
+            raw={"Address", "Vendors"},
+        ))
+        line = _Line(*frappe.db.get_value("Payee", account, ["account_number", "ifsc"]))
+        line.beneficiary_name = "TESTPYE Hilltop Tiles"
+
+        result = create_vendor_and_address(
+            values={"vendor_name": "TESTPYE Hilltop Tiles", "vendor_contact_person_name": "Test Person",
+                    "vendor_mobile": "9999999999", "vendor_gst": gstin, "vendor_pan": gstin[2:12],
+                    "address_line_1": "1 Test Lane", "vendor_city": "Pune", "vendor_state": "Maharashtra",
+                    "pin": "411001", "tds_deduction_percentage": 2},
+            vendorType="Material", service=False, payee=account, promote=expense,
+        )
+
+        self.assertEqual(result["status"], 200, result)
+        suggested = [c.vendor.name for c in match_row(line, load_vendor_index(), ()).vendor.candidates]
+        self.assertIn(expense, suggested)

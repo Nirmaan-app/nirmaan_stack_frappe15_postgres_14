@@ -28,6 +28,7 @@ from nirmaan_stack.api.expense_requests.review import (
 	approve_expense_request,
 	reject_expense_request,
 )
+from nirmaan_stack.api.expenses.expense_bill_fixture import APPROVER_FIGURES, purge_request_bills
 from nirmaan_stack.services import expense_request_routing as routing
 from nirmaan_stack.services.approval_tiers import TIER_AUTO_APPROVE_BELOW
 from nirmaan_stack.services.payees.pay_to import PAY_TO_FIELDS
@@ -599,10 +600,12 @@ class TestExpenseRequests(ExpenseTypeFlagGuard, FrappeTestCase):
 				{"key": "bill", "label": "Bill", "maps_to": "invoice_attachment"}]}],
 		})
 		self._set_format(NON_PROJECT_TYPE, fmt)
+		# Approved by the Administrator, a bill approver, its bill is an Expense bill approved at once (#1818).
+		purge_request_bills(self, {"owner": PM_USER})
 		if True:
 			res = self._raise_as(PM_USER, source_data={
 				"responses": {}, "attachments": {"bill": ["/private/files/x.pdf"]}})
-			out = approve_expense_request(res["name"])
+			out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 			self.assertEqual(
 				frappe.db.get_value("Non Project Expenses", out["created_expense"],
 				                    "invoice_attachment"),
@@ -1101,7 +1104,9 @@ class TestExpenseRequests(ExpenseTypeFlagGuard, FrappeTestCase):
 			              "invoice": {"invoice_date": "2026-09-01", "invoice_ref": "INV-77"}},
 			"attachments": {"invoice": ["/private/files/exr_test_inv.pdf"]},
 		})
-		out = approve_expense_request(res["name"])
+		# Approved by the Administrator, a bill approver, its invoice is an Expense bill approved at once (#1818).
+		purge_request_bills(self, {"owner": PM_USER})
+		out = approve_expense_request(res["name"], **APPROVER_FIGURES)
 		row = frappe.db.get_value(
 			"Non Project Expenses", out["created_expense"],
 			["description", "invoice_date", "invoice_ref", "invoice_attachment"], as_dict=True)

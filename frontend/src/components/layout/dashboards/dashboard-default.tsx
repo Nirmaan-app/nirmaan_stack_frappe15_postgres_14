@@ -1,4 +1,5 @@
 import { useCounts } from "@/hooks/useCounts";
+import { VENDOR_COUNT_SPECS, vendorCountSplit, vendorSplitLabel } from "@/utils/vendorTypes";
 import {
   LucideIcon,
   HardHat,
@@ -123,6 +124,8 @@ interface DashboardMetricCardProps {
   error?: unknown;
   dataCy?: string;
   hideCount?: boolean;
+  /** A small line beside the count, e.g. Total Vendors' ordinary / Expense split. */
+  detail?: string;
 }
 
 export const DashboardMetricCard: React.FC<DashboardMetricCardProps> = ({
@@ -135,6 +138,7 @@ export const DashboardMetricCard: React.FC<DashboardMetricCardProps> = ({
   error,
   dataCy,
   hideCount,
+  detail,
 }) => {
   const renderContent = () => {
     if (isLoading) {
@@ -260,6 +264,9 @@ export const DashboardMetricCard: React.FC<DashboardMetricCardProps> = ({
             >
               {renderContent()}
             </span>
+            {detail && !isLoading && !error && (
+              <span className="mb-1 text-xs text-gray-500 dark:text-gray-400">{detail}</span>
+            )}
 
             {/* Subtle indicator line */}
             <div
@@ -292,10 +299,14 @@ export default function DefaultDashboard() {
     isLoading: countsLoading,
     error: countsError,
   } = useCounts(
-    DASHBOARD_METRICS_CONFIG.map((metric) => ({
-      key: metric.id,
-      doctype: metric.doctype,
-    })),
+    [
+      ...DASHBOARD_METRICS_CONFIG.filter((metric) => metric.id !== "vendors").map((metric) => ({
+        key: metric.id,
+        doctype: metric.doctype,
+      })),
+      // Total Vendors counts every Vendor and shows the ordinary / Expense split (spec #1812).
+      ...VENDOR_COUNT_SPECS,
+    ],
     "dashboard-default-counts"
   );
 
@@ -304,6 +315,7 @@ export default function DefaultDashboard() {
     data: countsData?.message?.[metric.id] as number | undefined,
     isLoading: countsLoading,
     error: countsError,
+    detail: metric.id === "vendors" ? vendorSplitLabel(vendorCountSplit(countsData?.message)) : undefined,
   }));
 
   return (
@@ -322,7 +334,7 @@ export default function DefaultDashboard() {
         {/* Grid */}
         <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {metricDataHooks.map(
-            ({ id, title, description, linkTo, Icon, dataCy, hideCount, data, isLoading, error }) => (
+            ({ id, title, description, linkTo, Icon, dataCy, hideCount, data, isLoading, error, detail }) => (
               <DashboardMetricCard
                 key={id}
                 title={title}
@@ -334,6 +346,7 @@ export default function DefaultDashboard() {
                 error={hideCount ? undefined : error}
                 dataCy={dataCy}
                 hideCount={hideCount}
+                detail={detail}
               />
             )
           )}

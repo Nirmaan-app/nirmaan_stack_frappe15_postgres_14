@@ -8,7 +8,10 @@ Part of the Porter pipeline (`api/outflow_import/porter.py` holds its endpoints;
 
 EACH PORTER INVOICE, UP TO `VALIDATION_CONCURRENCY` AT ONCE
 -----------------------------------------------------------
-    Queued -> Downloading   the PDF is fetched from the statement's link (`fetch_invoice_pdf`: timeout,
+    Queued -> (Vendor)      the Vendor holding its Porter GSTIN is linked, an Expense Vendor created from the
+                            statement when none does (#1822, `link_porter_vendor`); a failure there is logged and
+                            leaves the invoice with no Vendor, and the check goes on
+           -> Downloading   the PDF is fetched from the statement's link (`fetch_invoice_pdf`: timeout,
                             size cap, must be a PDF) and stored as the invoice's one private File
            -> Reading       the shared Gemini extraction reads number, date, both GSTINs, fare, tax;
                             what it read is stored on the invoice
@@ -66,8 +69,8 @@ from nirmaan_stack.services.outflow_import.porter_verdict import (
     judge_invoice,
     stored_warnings,
 )
-from nirmaan_stack.services.stored_files import delete_files
-from nirmaan_stack.services.stored_files import store_file
+from nirmaan_stack.services.stored_files import delete_files, store_file
+from nirmaan_stack.services.vendor_by_gstin import resolve_vendor
 
 #: How many invoices are worked on at once (spec #1442: a month's ten in minutes, not an hour).
 VALIDATION_CONCURRENCY = 3
@@ -164,6 +167,7 @@ def validate_invoice(name: str) -> None:
     if invoice is None:
         return
 
+    link_porter_vendor(invoice)
     stage = "download"
     try:
         content = _download_pdf(invoice)
@@ -197,7 +201,7 @@ def _claim(name: str) -> frappe._dict | None:
     rows = frappe.db.sql(
         """
         SELECT name, import_batch, invoice_number, invoice_link, invoice_file, porter_gstin, customer_gstin,
-               fare_total, tax_total, validation_status
+               billing_entity, fare_total, tax_total, validation_status
         FROM "tabPorter Invoice" WHERE name = %s FOR UPDATE
         """,
         (name,),
@@ -211,6 +215,33 @@ def _claim(name: str) -> frappe._dict | None:
     _store_read(name, InvoiceRead("", None, "", "", None, None))
     _move(name, INVOICE_DOWNLOADING)
     return invoice
+
+
+def link_porter_vendor(invoice) -> None:
+    """The invoice's `vendor`: the Vendor holding its Porter GSTIN, of any type, or a new Expense Vendor named as the
+    statement names Porter's billing entity (spec #1812 stories 51-52, ADR-0056). The GSTIN is the statement's, not
+    what Gemini read, so it is trusted. One Vendor per GSTIN: Porter's state registrations stay apart. A GSTIN the
+    resolver does not accept (wrong check digit, one of the company's own) links none. `invoice` needs `name`,
+    `porter_gstin` and `billing_entity`. Called by each check attempt, and by the patch
+    `v3_0.link_porter_invoice_vendors` for invoices checked before #1822. Commits.
+
+    ⚠️ RAW `set_value`, as every write here: it runs no link check, so a Vendor the resolver committed on its own
+    connection after this connection's snapshot is set all the same (what `vendor_by_gstin.put_vendor` does for a
+    document save). Nothing is derived from the field.
+
+    NEVER RAISES: the check does not depend on the Vendor (spec #1812). A failure is logged and leaves the invoice
+    with no Vendor; a Retry of a Failed or Error invoice tries again."""
+    try:
+        vendor = resolve_vendor(invoice.porter_gstin, invoice.billing_entity, trusted=True)
+        frappe.db.set_value(INVOICE_DOCTYPE, invoice.name, "vendor", vendor, update_modified=False)
+        frappe.db.commit()
+    except Exception:
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.log_error(
+            title=f"Porter validation: {invoice.name} linked no Vendor",
+            message=frappe.get_traceback(),
+        )
 
 
 def _download_pdf(invoice) -> bytes:

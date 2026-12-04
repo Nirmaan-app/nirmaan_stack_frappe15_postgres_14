@@ -1,7 +1,8 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ColumnDef, Row } from "@tanstack/react-table";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
+import { isExpenseVendor } from "@/utils/vendorTypes";
 
 import { DataTable } from "@/components/data-table/new-data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
@@ -34,8 +35,11 @@ import {
   VENDOR_HIDDEN_COLUMNS,
 } from "./vendors.constants";
 import { VendorsOverallSummaryCard } from "./components/VendorsOverallSummaryCard"; // Optional component
+import { UnlinkedExpenseVendorsTable } from "./components/UnlinkedExpenseVendorsTable";
+import { canActionInvoiceApprovals } from "@/constants/roles";
+import { useUserData } from "@/hooks/useUserData";
 
-export default function VendorsPage() {
+function AllVendorsList() {
   // --- Data fetching handled by hooks ---
   const { onHoldVendorIds } = useVendorHoldVendors();
   const { data: userList } = useUsersList();
@@ -61,6 +65,8 @@ export default function VendorsPage() {
               ? "S"
               : vendor.vendor_type === "Material & Service"
               ? "MS"
+              : isExpenseVendor(vendor.vendor_type)
+              ? "E"
               : "V";
           return (
             <Link
@@ -111,9 +117,15 @@ export default function VendorsPage() {
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title="Type" />
         ),
-        cell: ({ row }) => (
-          <Badge variant="outline">{row.getValue("vendor_type")}</Badge>
-        ),
+        cell: ({ row }) => {
+          const vendorType = row.getValue("vendor_type") as string;
+          // An Expense Vendor (made from a bill's GSTIN, spec #1812) wears its own badge.
+          return isExpenseVendor(vendorType) ? (
+            <Badge variant="outline" className="border-amber-300 bg-amber-50 text-amber-800">{vendorType}</Badge>
+          ) : (
+            <Badge variant="outline">{vendorType}</Badge>
+          );
+        },
         size: 180,
         enableColumnFilter: true,
         meta: {
@@ -558,6 +570,46 @@ export default function VendorsPage() {
         showRowSelection={false}
         getRowClassName={getRowClassName}
       />
+    </div>
+  );
+}
+
+type VendorsView = "all" | "cleanup";
+
+/**
+ * The Vendors list. Whoever may list Expense bills (Admin, Accountants) also gets "Expense Vendors to clean up"
+ * (#1824, spec #1812 story 39): the Expense Vendors no bill or Porter Invoice links, for a person to remove.
+ */
+export default function VendorsPage() {
+  const { role, user_id } = useUserData();
+  const canSeeCleanup = role !== "Loading" && canActionInvoiceApprovals(role, user_id);
+  const [view, setView] = useState<VendorsView>("all");
+  const shown: VendorsView = canSeeCleanup ? view : "all";
+
+  return (
+    <div className="flex flex-col gap-2">
+      {canSeeCleanup && (
+        <div className="flex gap-1.5" role="group" aria-label="Vendors view">
+          {([
+            { value: "all", label: "All Vendors" },
+            { value: "cleanup", label: "Expense Vendors to clean up" },
+          ] as const).map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={shown === option.value}
+              onClick={() => setView(option.value)}
+              className={cn(
+                "px-3 py-1.5 text-sm rounded transition-colors whitespace-nowrap",
+                shown === option.value ? "bg-sky-500 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : <AllVendorsList />}
     </div>
   );
 }

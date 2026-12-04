@@ -1,8 +1,8 @@
 /**
  * Columns of Pending Approval -> Cashbook / Credit Card (#1644): one row per Expense bill waiting for a person, with
- * what the approver decides on -- spend date, line amount, bill total read, Bill check, invoice number and date, who
- * paid, project, who attached it and the bill file -- then Approve and Reject, and Read again on a Not read bill
- * for whoever may read it again (#1645).
+ * what the approver decides on -- spend date, the compared amount (the statement line's, or on Other expenses the
+ * Expense's own), bill total read, Bill check, invoice number and date, who paid, project, who attached it and the
+ * bill file -- then Approve and Reject, and Read again on a Not read bill for whoever may read it again (#1645).
  *
  * Every column sets `size`: the shared table is `table-fixed` and gives an unsized column 150px.
  */
@@ -11,13 +11,13 @@ import { ColumnDef } from "@tanstack/react-table";
 import { TruncatedText } from "@/components/common/TruncatedText";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
 import { Button } from "@/components/ui/button";
-import { formatDate } from "@/utils/FormatDate";
 import { formatForReport } from "@/utils/FormatPrice";
 import { dateFilterFn, facetedFilterFn } from "@/utils/tableFilters";
 
 import { type PendingExpenseBillRow, billCheckText } from "../utils/expenseBillApprovalView";
 import {
     BillCheckResultCell, FileLinkCell, InvoiceNoDateCell, MoneyCell, invoiceNoDateText, rightAlignedHeader,
+    spendDate,
 } from "./ExpenseBillCells";
 
 interface ExpenseBillApprovalColumnOptions {
@@ -37,19 +37,19 @@ export const getExpenseBillApprovalColumns = ({
         accessorKey: "payment_date",
         size: 130,
         header: ({ column }) => <DataTableColumnHeader column={column} title="Spend date" />,
-        cell: ({ row }) => <div className="whitespace-nowrap">{formatDate(row.original.payment_date)}</div>,
+        cell: ({ row }) => <div className="whitespace-nowrap">{spendDate(row.original.payment_date)}</div>,
         filterFn: dateFilterFn,
         enableGlobalFilter: false,
-        meta: { exportHeaderName: "Spend date", exportValue: (row: PendingExpenseBillRow) => formatDate(row.payment_date) },
+        meta: { exportHeaderName: "Spend date", exportValue: (row: PendingExpenseBillRow) => spendDate(row.payment_date) },
     },
     {
         accessorKey: "line_amount",
         size: 125,
-        header: rightAlignedHeader<PendingExpenseBillRow>("Line amount"),
+        header: rightAlignedHeader<PendingExpenseBillRow>("Compared amount"),
         cell: ({ row }) => <MoneyCell value={row.original.line_amount} />,
         enableGlobalFilter: false,
         meta: {
-            exportHeaderName: "Line amount",
+            exportHeaderName: "Compared amount",
             exportValue: (row: PendingExpenseBillRow) => formatForReport(row.line_amount),
             isNumeric: true,
         },

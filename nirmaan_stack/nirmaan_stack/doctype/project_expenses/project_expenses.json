@@ -9,6 +9,7 @@
   "links_section",
   "projects",
   "vendor",
+  "vendor_from_bill",
   "pay_to_account_name",
   "pay_to_account_number",
   "pay_to_ifsc",
@@ -241,12 +242,20 @@
    "options": "Credit Card Statement",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "default": "0",
+   "description": "Set when the vendor came from the expense's Expense bill (spec #1812, #1823), not from a person. Written only by services/expense_bills/expense_vendor.",
+   "fieldname": "vendor_from_bill",
+   "fieldtype": "Check",
+   "label": "Vendor From Bill",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-26 00:32:11.702220",
+ "modified": "2026-12-04 01:57:44.315002",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Project Expenses",

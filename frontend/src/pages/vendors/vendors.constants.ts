@@ -84,6 +84,7 @@ export const VENDOR_TYPE_OPTIONS = [
     { label: "Material", value: "Material" },
     { label: "Service", value: "Service" },
     { label: "Material & Service", value: "Material & Service" },
+    { label: "Expense Vendor", value: "Expense Vendor" },
 ];
 
 export const CATEGORY_LIST_FIELDS_FOR_FACETS: (keyof CategoryType | 'name' | 'work_package')[] = [

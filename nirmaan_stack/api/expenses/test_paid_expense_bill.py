@@ -22,7 +22,14 @@ from nirmaan_stack.api.expenses.expense_bill_approval import reject_expense_bill
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
 from nirmaan_stack.api.expenses.test_cashbook_invoices import NPE, PE, CashbookInvoiceCase
 from nirmaan_stack.api.expenses.test_expense_bill_approval import keeping_versions
-from nirmaan_stack.api.expenses.test_expense_bills import CardBillCase, FakeReader, bills_of, readings_queued, run_reading
+from nirmaan_stack.api.expenses.test_expense_bills import (
+    APPROVER_FIGURES,
+    CardBillCase,
+    FakeReader,
+    bills_of,
+    readings_queued,
+    run_reading,
+)
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, ACCOUNTANT_LEAD, ADMIN
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
 from nirmaan_stack.services.expense_bills.approval import correct_latest_bill
@@ -59,7 +66,8 @@ class ReplaceOnPaymentDone:
     def _replace(self, user: str, doctype: str, expense: str, ref: str = "TYPED-77", day: str = TYPED_DATE) -> str:
         """Replace the bill as `user`; the new bill's file URL."""
         url = self._upload(user)
-        self._as(user, set_paid_expense_invoice, doctype, expense, url, ref, day)
+        # An approver's new bill is approved at once and needs its figures (#1814); anyone else's ignores them.
+        self._as(user, set_paid_expense_invoice, doctype, expense, url, ref, day, **APPROVER_FIGURES)
         return url
 
 
@@ -161,14 +169,3 @@ class TestReplacingAWalletSpendsBill(ReplaceOnPaymentDone, CashbookInvoiceCase):
         self.assertEqual(frappe.db.get_value(BILL, first, "is_latest"), 0)
         self.assertEqual(frappe.db.get_value(PE, self.pe, "invoice_attachment"), url)
 
-
-class TestOtherPaidExpenses(ReplaceOnPaymentDone, CardBillCase):
-    def test_an_expense_that_is_no_wallet_or_card_spend_gets_no_expense_bill(self):
-        hand_keyed = self._expense(None, amount=900)  # no statement: a hand-keyed Paid expense
-        lead = self.users.make(ACCOUNTANT_LEAD)
-
-        url = self._replace(lead, NPE, hand_keyed)
-
-        self.assertEqual(bills_of(NPE, hand_keyed), [])
-        self.assertEqual(frappe.db.get_value(NPE, hand_keyed, ["invoice_attachment", "invoice_ref"]), (url, "TYPED-77"))
-        self.assertEqual(readings_queued(self.jobs), [])

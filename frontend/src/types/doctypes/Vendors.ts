@@ -15,7 +15,7 @@ export interface VendorsDocType {
 	/** Vendor Nickname : Data */
 	vendor_nickname?: string | null
 	/** Vendor Type : Select */
-	vendor_type?: "Material" | "Service" | "Material & Service" | null
+	vendor_type?: "Material" | "Service" | "Material & Service" | "Expense Vendor" | null
 	/** Vendor Address : Link - Address */
 	vendor_address?: string | null
 	/** Vendor City : Data */

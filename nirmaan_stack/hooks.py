@@ -304,7 +304,11 @@ doc_events = {
         "validate": "nirmaan_stack.integrations.controllers.payee_links.validate",
         "after_insert": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.generate_vendor_category",
         # IMPLEMENT ON_UPDATE
-		"on_update": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.update_vendor_category",
+		"on_update": [
+            "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.update_vendor_category",
+            # A Vendor that comes to hold a GSTIN links the Expense bills waiting with it (#1820).
+            "nirmaan_stack.integrations.controllers.vendors.on_update",
+        ],
         "on_trash": "nirmaan_stack.nirmaan_stack.doctype.vendor_category.vendor_category.delete_vendor_category"
     },
     # `on_update` / `after_delete` maintain the `members` DISPLAY MIRROR on
@@ -559,6 +563,8 @@ doc_events = {
         ],
         "after_insert": "nirmaan_stack.integrations.controllers.project_cashflow_hold_update.on_project_expense",
         "on_update": [
+            # Made paid with no vendor: takes its latest bill's Vendor (spec #1812 story 54, owner 2026-12-04).
+            "nirmaan_stack.integrations.controllers.expense_bills.on_project_expense_update",
             "nirmaan_stack.integrations.controllers.project_cashflow_hold_update.on_project_expense",
             # Carries Paid back onto the originating request, then tells the requester.
             # STATE FIRST -- the request must already read Paid when the message goes out.

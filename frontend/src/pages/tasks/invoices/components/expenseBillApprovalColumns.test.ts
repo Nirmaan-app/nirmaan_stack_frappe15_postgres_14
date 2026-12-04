@@ -26,6 +26,7 @@ const ROW: PendingExpenseBillRow = {
     uploaded_by: "walk-accountant@example.com",
     uploaded_by_name: "Walk Accountant",
     bill_file: "/private/files/bill.pdf",
+    invoice_amount: null, invoice_base_amount: null, invoice_gst_amount: null, supplier_name: null, supplier_gstin: null,
 };
 
 const noop = () => undefined;

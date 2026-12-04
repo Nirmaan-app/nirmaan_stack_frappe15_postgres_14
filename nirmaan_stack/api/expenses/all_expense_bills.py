@@ -1,11 +1,12 @@
 # Copyright (c) 2026, Nirmaan (Stratos Infra Technologies Pvt. Ltd.) and contributors
 # For license information, please see license.txt
 
-"""Vendor Invoice Recon -> All Invoices -> Cashbook / Credit Card (#1646, spec #1637, GLOSSARY *Expense bills*):
+"""Vendor Invoice Recon -> All Invoices -> Cashbook / Credit Card / Other expenses (#1646, spec #1637, #1818,
+GLOSSARY *Expense bills*):
 every Expense bill of the pill, latest and history, paged, filtered and searched on the server.
 
 URL: /api/method/nirmaan_stack.api.expenses.all_expense_bills.get_all_expense_bills, in the data-table contract
-(`services/list_page.py`). The pill comes as the filter `["kind", "=", "cashbook" | "card"]` (the hook refetches on a
+(`services/list_page.py`). The pill comes as the filter `["kind", "=", "cashbook" | "card" | "other"]` (the hook refetches on a
 filter change). Rows are `services/expense_bills/bill_rows.py`'s, the ones Pending Approval reads too.
 
 Gate: the Vendor Invoice approvers (Admin, Accountant, Accountant Lead), as Pending Approval's pills.
@@ -19,7 +20,9 @@ from nirmaan_stack.services.list_page import ListSpec, page, split_filters
 from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES
 
 SPEC = ListSpec(
-    filterable=frozenset({"bill_check", "approval", "is_latest", "expense", "expense_doctype", "uploaded_by"}),
+    filterable=frozenset(
+        {"bill_check", "approval", "is_latest", "expense", "expense_doctype", "uploaded_by", "details_missing"}
+    ),
     dates=frozenset({"payment_date", "invoice_date", "creation"}),
     searchable=("paid_by", "invoice_no", "expense", "project_name", "uploaded_by_name", "name"),
     sortable=frozenset({"line_amount", "read_total", "invoice_no", "paid_by", "project_name", "uploaded_by_name", "name"}),
@@ -40,7 +43,7 @@ def get_all_expense_bills(
     for_export=False,
     **kwargs,
 ) -> dict:
-    """One page of the Expense bills on the pill `filters` names (`["kind", "=", "cashbook" | "card"]`), newest bill
+    """One page of the Expense bills on the pill `filters` names (`["kind", "=", "cashbook" | "card" | "other"]`), newest bill
     first unless `order_by` says otherwise.
 
     Each row: `name` (the Expense bill), `expense`, `expense_doctype`, `payment_date` (the spend date), `line_amount`,
@@ -49,7 +52,8 @@ def get_all_expense_bills(
     `rejected_on` (who decided it, their full name and when; "System", with no name, on an auto-approved one) and
     `rejection_reason`, `is_latest`, `invoice_no` and `invoice_date`,
     `paid_by`, `project` and `project_name`, `uploaded_by` and `uploaded_by_name` (who attached it), `bill_file`,
-    `creation`.
+    `creation`, and `details_missing` (1 when the bill is in Details missing: the filter
+    `["details_missing", "=", 1]`, #1816).
 
     Example: `filters=[["kind","=","card"],["bill_check","in",["Mismatched"]]]` ->
     `{"data": [{"name": "EB-2026-00042", "bill_check": "Mismatched", ...}], "total_count": 1, ...}`.

@@ -15,7 +15,8 @@ export interface AllExpenseBillRow {
     expense: string;
     expense_doctype: "Project Expenses" | "Non Project Expenses";
     /** The spend date. */
-    payment_date: string;
+    /** None on an Other expenses bill whose Expense is not paid yet (#1818). */
+    payment_date: string | null;
     /** The amount of the statement line the bill was compared against. */
     line_amount: number;
     /** The bill's total (incl. GST) the reader found; null unless the bill was compared (Matched / Mismatched). */
@@ -45,6 +46,15 @@ export interface AllExpenseBillRow {
     uploaded_by_name: string | null;
     bill_file: string;
     creation: string;
+    /** 1 when the bill is in Details missing (#1816): its Expense's latest, approved, and lacking its total, base or
+     *  GST, or its Vendor not confirmed (`services/expense_bills/bill_details.details_missing_sql`). */
+    details_missing: 0 | 1;
+    /** 1 when the bill is in Details missing because its Vendor is not confirmed (#1820, GLOSSARY *Vendor not
+     *  confirmed*): a supplier GSTIN, no Vendor, and no Matched read. */
+    vendor_not_confirmed: 0 | 1;
+    /** The Vendor the bill links (#1819, #1820) and its name; null when it links none. */
+    vendor: string | null;
+    vendor_name: string | null;
 }
 
 /** The approval as one line: a rejected bill's reason follows its status. */
@@ -75,6 +85,9 @@ export const BILL_HISTORY_OPTIONS = [
     { label: "Latest", value: "1" },
     { label: "Replaced", value: "0" },
 ];
+
+/** The Details missing filter (#1816, GLOSSARY *Details missing*): the bills an Admin or Accountant confirms. */
+export const DETAILS_MISSING_OPTIONS = [{ label: "Details missing", value: "1" }];
 
 /** A Porter Invoice's Validate result (its `validation_status`). */
 export const PORTER_VALIDATION_STATUSES = ["Queued", "Downloading", "Reading", "Comparing", "Passed", "Failed", "Error"] as const;

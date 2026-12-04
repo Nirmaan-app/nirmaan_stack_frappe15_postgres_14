@@ -18,6 +18,7 @@ import {
 import { billCheckText } from "../utils/expenseBillApprovalView";
 import {
     BillCheckResultCell, FileLinkCell, InvoiceNoDateCell, MoneyCell, invoiceNoDateText, rightAlignedHeader,
+    spendDate,
 } from "./ExpenseBillCells";
 
 interface AllExpenseBillColumnOptions {
@@ -27,7 +28,13 @@ interface AllExpenseBillColumnOptions {
         /** The bill whose Read again is being sent, if any. */
         readingAgainBill: string | null;
     };
+    /** Opens Confirm on a bill in Details missing (#1816); the list's viewers are the ones who may confirm. */
+    onConfirm?: (row: AllExpenseBillRow) => void;
 }
+
+/** The Details column as one line: the list, and why a bill is on it when its Vendor is not confirmed (#1820). */
+const detailsMissingText = (row: AllExpenseBillRow): string =>
+    !row.details_missing ? "" : row.vendor_not_confirmed ? "Details missing: Vendor not confirmed" : "Details missing";
 
 const decisionText = (row: AllExpenseBillRow): string => {
     const decided = billDecision(row);
@@ -54,13 +61,13 @@ const readAgainColumn = ({ onReadAgain, readingAgainBill }: NonNullable<AllExpen
     meta: { excludeFromExport: true },
 });
 
-export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOptions): ColumnDef<AllExpenseBillRow>[] => [
+export const getAllExpenseBillColumns = ({ readAgain, onConfirm }: AllExpenseBillColumnOptions): ColumnDef<AllExpenseBillRow>[] => [
     {
         accessorKey: "payment_date",
         size: 120,
         header: ({ column }) => <DataTableColumnHeader column={column} title="Spend date" />,
-        cell: ({ row }) => <div className="whitespace-nowrap">{formatDate(row.original.payment_date)}</div>,
-        meta: { exportHeaderName: "Spend date", exportValue: (row: AllExpenseBillRow) => formatDate(row.payment_date) },
+        cell: ({ row }) => <div className="whitespace-nowrap">{spendDate(row.original.payment_date)}</div>,
+        meta: { exportHeaderName: "Spend date", exportValue: (row: AllExpenseBillRow) => spendDate(row.payment_date) },
     },
     {
         accessorKey: "expense",
@@ -72,9 +79,9 @@ export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOpti
     {
         accessorKey: "line_amount",
         size: 120,
-        header: rightAlignedHeader<AllExpenseBillRow>("Line amount"),
+        header: rightAlignedHeader<AllExpenseBillRow>("Compared amount"),
         cell: ({ row }) => <MoneyCell value={row.original.line_amount} />,
-        meta: { exportHeaderName: "Line amount", exportValue: (row: AllExpenseBillRow) => formatForReport(row.line_amount), isNumeric: true },
+        meta: { exportHeaderName: "Compared amount", exportValue: (row: AllExpenseBillRow) => formatForReport(row.line_amount), isNumeric: true },
     },
     {
         accessorKey: "read_total",
@@ -140,6 +147,40 @@ export const getAllExpenseBillColumns = ({ readAgain }: AllExpenseBillColumnOpti
         cell: ({ row }) => (row.original.is_latest ? "Latest" : <span className="text-muted-foreground">Replaced</span>),
         enableSorting: false,
         meta: { exportHeaderName: "Bill", exportValue: (row: AllExpenseBillRow) => (row.is_latest ? "Latest" : "Replaced") },
+    },
+    {
+        // The Details missing filter's column (#1816): a listed bill says so and offers Confirm.
+        id: "details_missing",
+        accessorFn: (row) => String(row.details_missing),
+        size: 130,
+        header: ({ column }) => <DataTableColumnHeader column={column} title="Details" />,
+        cell: ({ row }) => !!row.original.details_missing && (
+            <div className="flex flex-col items-start gap-1">
+                <span className="text-xs font-medium text-amber-700">Details missing</span>
+                {!!row.original.vendor_not_confirmed && (
+                    <span className="text-xs text-muted-foreground">Vendor not confirmed</span>
+                )}
+                {onConfirm && (
+                    <Button size="sm" variant="outline" className="h-7" onClick={() => onConfirm(row.original)}>
+                        Confirm
+                    </Button>
+                )}
+            </div>
+        ),
+        enableSorting: false,
+        meta: {
+            exportHeaderName: "Details",
+            exportValue: detailsMissingText,
+        },
+    },
+    {
+        // The Vendor the bill links (#1819, #1820): found or made by its supplier GSTIN.
+        id: "vendor_name",
+        size: 150,
+        header: "Vendor",
+        cell: ({ row }) => <TruncatedText text={row.original.vendor_name || row.original.vendor || "--"} className="max-w-full" />,
+        enableSorting: false,
+        meta: { exportHeaderName: "Vendor", exportValue: (row: AllExpenseBillRow) => row.vendor_name || row.vendor || "" },
     },
     {
         accessorKey: "paid_by",

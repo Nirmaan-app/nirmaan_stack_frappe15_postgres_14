@@ -1,6 +1,6 @@
 /**
  * Vendor Invoice Recon -> Pending Invoice Approvals, split into pills (#1644, spec #1637): PO / WO / Cashbook /
- * Credit Card (`reconPillsFor("pending")`).
+ * Credit Card / Other expenses (#1818) (`reconPillsFor("pending")`).
  *
  * PO and WO are today's table of Pending Vendor Invoices (`PendingTasksTable`), each narrowed to its document type
  * and otherwise unchanged. Cashbook and Credit Card list the Expense bills waiting for a person

@@ -10,6 +10,8 @@ import { useFrappeGetCall, useFrappePostCall } from "frappe-react-sdk";
 import { useToast } from "@/components/ui/use-toast";
 import { getFrappeError } from "@/utils/frappeErrors";
 
+import { billFiguresPayload } from "../utils/billFigures";
+
 import {
     type ApproveBillValues, type ExpenseBillKind, type PendingExpenseBillRow, type RejectBillValues,
 } from "../utils/expenseBillApprovalView";
@@ -37,10 +39,13 @@ export const useExpenseBillApprovals = (kind: ExpenseBillKind) => {
     const onApprove = useCallback((row: PendingExpenseBillRow) => setApprovingBill(row.name), []);
     const onReject = useCallback((row: PendingExpenseBillRow) => setRejectingBill(row.name), []);
 
-    const submitApprove = useCallback(async ({ invoice_no, invoice_date }: ApproveBillValues) => {
+    const submitApprove = useCallback(async ({ invoice_no, invoice_date, ...figures }: ApproveBillValues) => {
         if (!approvingBill) return;
         try {
-            await approveCall({ bill: approvingBill, invoice_no: invoice_no || null, invoice_date: invoice_date || null });
+            await approveCall({
+                bill: approvingBill, invoice_no: invoice_no || null, invoice_date: invoice_date || null,
+                ...billFiguresPayload(figures),
+            });
             toast({ title: "Bill approved", description: approvingBill, variant: "success" });
             setApprovingBill(null);
             mutate();

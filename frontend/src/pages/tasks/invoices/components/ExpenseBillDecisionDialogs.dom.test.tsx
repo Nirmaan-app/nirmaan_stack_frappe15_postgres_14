@@ -14,6 +14,13 @@ const ROW: PendingExpenseBillRow = {
     invoice_no: "TYPED-3", invoice_date: "2026-09-04", paid_by: "TEST WALLET HOLDER", project: "PRJ-1",
     project_name: "Test Lakeview", uploaded_by: "walk-accountant@example.com", uploaded_by_name: "Walk Accountant",
     bill_file: "/private/files/bill.pdf",
+    invoice_amount: 1250, invoice_base_amount: 1059.32, invoice_gst_amount: 190.68, supplier_name: "Test Kumbh Hardware Mart",
+    supplier_gstin: "29AAACZ1234Q1ZU",
+};
+
+const FIGURES = {
+    invoice_amount: "1250", invoice_base_amount: "1059.32", invoice_gst_amount: "190.68",
+    supplier_name: "Test Kumbh Hardware Mart", supplier_gstin: "29AAACZ1234Q1ZU",
 };
 
 let container: HTMLDivElement;
@@ -61,7 +68,42 @@ describe("Approve bill", () => {
 
         type(fieldLabelled("Invoice number"), " INV-77 ");
         await press("Approve");
-        expect(sent).toEqual([{ invoice_no: "INV-77", invoice_date: "2026-09-04" }]);
+        expect(sent).toEqual([{ invoice_no: "INV-77", invoice_date: "2026-09-04", ...FIGURES }]);
+    });
+
+    it("shows the supplier, GSTIN, base and GST prefilled from the row", () => {
+        act(() => root.render(<ApproveBillDialog row={ROW} submitting={false} onSubmit={() => undefined} onClose={() => undefined} />));
+
+        expect(fieldLabelled<HTMLInputElement>("Supplier name").value).toBe("Test Kumbh Hardware Mart");
+        expect(fieldLabelled<HTMLInputElement>("Supplier GSTIN").value).toBe("29AAACZ1234Q1ZU");
+        expect(fieldLabelled<HTMLInputElement>("Base amount").value).toBe("1059.32");
+        expect(fieldLabelled<HTMLInputElement>("GST").value).toBe("190.68");
+        expect(fieldLabelled<HTMLInputElement>("Total (incl. GST)").value).toBe("1250");
+    });
+
+    it("refuses to approve without the base and the GST", async () => {
+        const sent: unknown[] = [];
+        const unread = { ...ROW, invoice_base_amount: null, invoice_gst_amount: null };
+        act(() => root.render(<ApproveBillDialog row={unread} submitting={false} onSubmit={(v) => sent.push(v)} onClose={() => undefined} />));
+
+        await press("Approve");
+        expect(sent).toEqual([]);
+        expect(document.body.textContent).toContain("Enter the bill's base amount.");
+        expect(document.body.textContent).toContain("Enter the bill's GST (0 when the bill has none).");
+    });
+
+    it("approves a bill with a GST of 0 and no supplier GSTIN", async () => {
+        const sent: unknown[] = [];
+        act(() => root.render(<ApproveBillDialog row={ROW} submitting={false} onSubmit={(v) => sent.push(v)} onClose={() => undefined} />));
+
+        type(fieldLabelled("Supplier GSTIN"), "");
+        type(fieldLabelled("Base amount"), "1250");
+        type(fieldLabelled("GST"), "0");
+        await press("Approve");
+        expect(sent).toEqual([{
+            invoice_no: "TYPED-3", invoice_date: "2026-09-04",
+            ...FIGURES, supplier_gstin: "", invoice_base_amount: "1250", invoice_gst_amount: "0",
+        }]);
     });
 
     it("refuses an invoice date after today", async () => {

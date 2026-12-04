@@ -1,6 +1,7 @@
 import { Card } from "@/components/ui/card";
 import { useDocCountStore } from "@/zustand/useDocCountStore";
 import { useCounts } from "@/hooks/useCounts";
+import { VENDOR_COUNT_SPECS, vendorCountSplit, vendorSplitLabel } from "@/utils/vendorTypes";
 import { TailSpin } from "react-loader-spinner";
 import { Link } from "react-router-dom";
 import { ActionCenter } from "@/components/layout/action-center/ActionCenter";
@@ -11,7 +12,7 @@ export const ProjectLead = () => {
     const { data, isLoading, error } = useCounts(
         [
             { key: "projects", doctype: "Projects" },
-            { key: "vendors", doctype: "Vendors" },
+            ...VENDOR_COUNT_SPECS,
             { key: "items", doctype: "Items" },
             { key: "approvedQuotes", doctype: "Approved Quotations" },
         ],
@@ -81,6 +82,7 @@ export const ProjectLead = () => {
                             <p className="text-center text-red-400 text-xl font-bold py-6">{(isLoading) ? (<TailSpin visible={true} height="30" width="30" color="#D03B45" ariaLabel="tail-spin-loading" radius="1" wrapperStyle={{}} wrapperClass="" />)
                                 : (data?.message?.vendors as number)}
                                 {error && <p>Error</p>}</p>
+                            <p className="text-center text-xs text-gray-500 -mt-4 pb-4">{vendorSplitLabel(vendorCountSplit(data?.message))}</p>
                         </Link>
                     </Card>
                     <Card className="hover:animate-shadow-drop-center border-red-400 rounded-lg border-2 flex flex-col items-center justify-center">

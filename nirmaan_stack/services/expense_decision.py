@@ -55,7 +55,8 @@ from nirmaan_stack.services.approval_tiers import (
 from nirmaan_stack.services.caller_transaction import EXPENSE_DECIDING
 from nirmaan_stack.services.ceo_hold.core import CEO_HOLD_STATUS
 from nirmaan_stack.services.expense_bills.approval import correct_latest_bill
-from nirmaan_stack.services.expense_bills.receive import is_wallet_or_card_spend, receive_bill
+from nirmaan_stack.services.expense_bills.bill_details import require_details
+from nirmaan_stack.services.expense_bills.receive import INVOICE_FIELDS, put_invoice, takes_expense_bill
 from nirmaan_stack.services.expense_statuses import (
     EXPENSE_APPROVED,
     EXPENSE_CEO_PENDING,
@@ -100,9 +101,9 @@ FALLBACK_REJECTION_REASON = "Rejected in Payments."
 
 # What Mark as Paid must end up holding. A value passed in `payment` replaces the stored one.
 PAYMENT_FIELDS = ("payment_date", "payment_ref", "payment_attachment")
-# The invoice details Mark as Paid may save in the same write (the pay dialog's invoice). A field
-# passed replaces the stored one, a blank one clears it; a field left out keeps it.
-INVOICE_FIELDS = ("invoice_date", "invoice_ref", "invoice_attachment")
+# The invoice details Mark as Paid may save in the same write (the pay dialog's invoice) are
+# `expense_bills.receive.INVOICE_FIELDS`: a field passed replaces the stored one, a blank one clears it; a field
+# left out keeps it. A new file becomes the Expense's Expense bill (`expense_bills.receive.put_invoice`, #1818).
 
 # ── Who may act ─────────────────────────────────────────────────────────────────────────────
 
@@ -306,16 +307,29 @@ def assert_may_edit(doc, stored: str | None, user: str | None, fields) -> None:
 def save_raiser_invoice(doctype: str, name: str, invoice: dict) -> None:
     """Story 15's carve-out from `edit_access`: the raiser of an Expense Request (or an Admin) adds
     its invoice later, until the Expense is Paid (`api/expense_requests/invoice.add_request_invoice`
-    checks who). Writes `INVOICE_FIELDS` and nothing else, so it saves elevated. Never commits."""
+    checks who). Writes `INVOICE_FIELDS` and nothing else, so it saves elevated; a new file becomes an Expense bill
+    waiting like any other a person uploads (`expense_bills.receive.put_invoice`, #1818). Never commits."""
     doc = frappe.get_doc(doctype, name, for_update=True)
     if doc.status in (EXPENSE_PAID, EXPENSE_REJECTED):
         frappe.throw(_("{0} is {1}; its invoice can no longer be added here.").format(name, doc.status))
-    doc.update({field: invoice.get(field) for field in INVOICE_FIELDS})
-    doc.save(ignore_permissions=True)
+    put_invoice(doc, {field: invoice.get(field) for field in INVOICE_FIELDS}, frappe.session.user)
+
+
+def approves_paid_bill_at_once(doc, user: str) -> bool:
+    """Is a new bill `user` puts on paid Expense `doc` from Payment Done approved at once in their name (#1643)? On
+    any Expense that takes an Expense bill (wallet, card or ordinary, #1818, spec #1812 story 18), and only from
+    `PAID_BILL_APPROVER_PROFILES`; the dialog then asks for the bill's total, base and GST (spec #1812)."""
+    return takes_expense_bill(doc) and has_role_profile(user, PAID_BILL_APPROVER_PROFILES)
 
 
 def save_paid_invoice(
-    doctype: str, name: str, invoice_attachment: str, invoice_ref: str, invoice_date: str, user: str
+    doctype: str,
+    name: str,
+    invoice_attachment: str,
+    invoice_ref: str,
+    invoice_date: str,
+    user: str,
+    details: dict | None = None,
 ) -> None:
     """The Payment Done tab's Upload / Edit Inv (owner, 2026-10-31): a carve-out from `edit_access` like
     `save_raiser_invoice`, for `role_profiles.PAID_INVOICE_PROFILES` (`api/expenses/paid_invoice` checks who).
@@ -326,8 +340,10 @@ def save_paid_invoice(
     write the expense, so cannot upload against it), which is then filed under the expense. Any other File
     URL is refused, so this cannot put another record's file on an expense.
 
-    A new file on a wallet spend or card spend goes through `expense_bills.receive_bill` as an Expense bill: approved
-    at once in `user`'s name when they hold `PAID_BILL_APPROVER_PROFILES`, else waiting like any other (#1643). A
+    A new file on an Expense that takes a bill goes through `expense_bills.receive_bill` as an Expense bill: approved
+    at once in `user`'s name when they hold `PAID_BILL_APPROVER_PROFILES` (`approves_paid_bill_at_once`), with the
+    total, base and GST required in `details` (`bill_details.require_details`, spec #1812), else waiting like any other
+    (#1643); `details` is then not used. A
     changed number or date with the same file lands no new bill; from those same profiles it corrects the latest
     bill's own number and date too (`expense_bills.approval.correct_latest_bill`). Never commits."""
     if doctype not in EXPENSE_DOCTYPES:
@@ -352,16 +368,13 @@ def save_paid_invoice(
             name, doc.status or "blank"))
     replaced = values["invoice_attachment"] != (doc.invoice_attachment or "")
     new_file = _uploaded_invoice_file(doc, values["invoice_attachment"], user) if replaced else None
-    bill_approver = is_wallet_or_card_spend(doc) and has_role_profile(user, PAID_BILL_APPROVER_PROFILES)
-    if replaced and is_wallet_or_card_spend(doc):
-        # A new bill on a wallet spend or card spend is an Expense bill (#1643); an approver's is approved at once.
-        receive_bill(doc, values["invoice_attachment"], values["invoice_ref"], values["invoice_date"], user,
-                     approve=bill_approver)
-    else:
-        doc.update(values)
-        doc.save(ignore_permissions=True)
-        if bill_approver:
-            correct_latest_bill(doctype, name, values["invoice_ref"], values["invoice_date"])
+    bill_approver = approves_paid_bill_at_once(doc, user)
+    # A new bill is an Expense bill (#1643, #1818); an approver's is approved at once, with the figures they gave.
+    approve = replaced and bill_approver
+    given = require_details(**(details or {})) if approve else None
+    landed = put_invoice(doc, values, user, approve=approve, details=given)
+    if not landed and bill_approver:
+        correct_latest_bill(doctype, name, values["invoice_ref"], values["invoice_date"])
     if new_file:
         # Files the upload under the expense, as an upload made against it would have been. A plain write:
         # it moves no bytes, and a File's own hooks have nothing to do for a link.
@@ -425,13 +438,17 @@ def decide(doctype: str, name: str, action: str, user: str, reason: str | None =
         doc.status = EXPENSE_RECONCILIATION_PENDING
     else:
         _record_payment(doc, payment or {}, user)
-        _record_invoice(doc, invoice or {})
         doc.status = EXPENSE_PAID
 
     # Inside the caller's per-row savepoint: hooks leave the commit to it (`caller_transaction`).
     frappe.flags[EXPENSE_DECIDING] = True
     try:
-        doc.save(ignore_permissions=True)
+        if action == MARK_PAID:
+            # The pay dialog's invoice, in the same save; a new file becomes an Expense bill waiting like any other
+            # a person uploads (#1818).
+            put_invoice(doc, {f: (invoice or {})[f] for f in INVOICE_FIELDS if f in (invoice or {})}, user)
+        else:
+            doc.save(ignore_permissions=True)
     finally:
         frappe.flags[EXPENSE_DECIDING] = False
     return doc.status
@@ -467,9 +484,3 @@ def _record_payment(doc, payment: dict, user: str) -> None:
     if doc.meta.has_field("payment_by") and not doc.get("payment_by"):
         doc.payment_by = user
 
-
-def _record_invoice(doc, invoice: dict) -> None:
-    for field in INVOICE_FIELDS:
-        if field in invoice:
-            value = invoice[field]
-            doc.set(field, (value.strip() if isinstance(value, str) else value) or None)

@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useState, useMemo } from "react";
 import {
-    useFrappeUpdateDoc, // Changed from useFrappeCreateDoc
     useFrappeFileUpload,
     useFrappeGetDocList,
     GetDocListArgs,
@@ -24,7 +23,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { CustomAttachment, AcceptedFileType } from "@/components/helpers/CustomAttachment";
 import { Checkbox } from "@/components/ui/checkbox";
 import { isPaidExpense } from "@/pages/ProjectPayments/config/queueRowActions";
-import { useExpenseFieldAccess } from "@/hooks/useExpenseDecision";
+import { useExpenseFieldAccess, useSaveExpenseEdit } from "@/hooks/useExpenseDecision";
 import { mayEditExpenseField } from "@/utils/expenses/expenseDecision";
 import { OFFICE_RENT_TDS, tdsTypeLock } from "@/utils/expenses/expenseTds";
 import { useWithheldTds } from "@/hooks/useWithheldTds";
@@ -138,7 +137,8 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
 
     const [expenseTypePopoverOpen, setExpenseTypePopoverOpen] = useState(false);
 
-    const { updateDoc, loading: updateLoading } = useFrappeUpdateDoc(); // Changed
+    // A new invoice file becomes the Expense's Expense bill on the server (#1818).
+    const { save: saveEdit, loading: updateLoading } = useSaveExpenseEdit("Non Project Expenses");
     const { upload, loading: uploadLoading } = useFrappeFileUpload();
 
     const expenseTypeFetchOptions = useMemo(() => getNonProjectExpenseTypeListOptions(), []);
@@ -302,7 +302,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         try {
             // Only what the server lets this caller change.
             const allowed = Object.fromEntries(Object.entries(dataToUpdate).filter(([field]) => mayEdit(field)));
-            await updateDoc("Non Project Expenses", expenseToEdit.name, allowed);
+            await saveEdit(expenseToEdit.name, allowed);
             await payTo.apply(payee);
             toast({ title: "Success!", description: "Non-project expense updated successfully!", variant: "success" });
             closeDialog();
@@ -312,7 +312,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
             toast({ title: "Failed!", description: getFrappeError(error) || "Failed to update expense.", variant: "destructive" });
         }
     }, [
-        updateDoc, expenseToEdit.name, formState, validateForm, toast, onSuccess, upload, mayEdit, payTo, closeDialog,
+        saveEdit, expenseToEdit.name, formState, validateForm, toast, onSuccess, upload, mayEdit, payTo, closeDialog,
         recordInvoiceDetails, invoiceAttachmentAction, newInvoiceAttachmentFile
     ]);
 

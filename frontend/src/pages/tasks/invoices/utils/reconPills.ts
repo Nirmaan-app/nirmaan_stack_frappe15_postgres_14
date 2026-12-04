@@ -2,9 +2,9 @@
  * Vendor Invoice Recon's pills (spec #1637): one table for Pending Approval (#1644) and All Invoices (#1646). Each pill
  * names the screens that show it and who sees it there.
  *
- * PO and WO are the Vendor Invoices of one document type. Cashbook and Credit Card are Expense bills; Porter is
- * Porter Invoices. Those three are for the Vendor Invoice approvers only (Admin, Accountant, Accountant Lead), as the
- * server checks.
+ * PO and WO are the Vendor Invoices of one document type. Cashbook, Credit Card and Other expenses (an ordinary
+ * expense's bill, #1818) are Expense bills; Porter is Porter Invoices. Those are for the Vendor Invoice approvers only
+ * (Admin, Accountant, Accountant Lead), as the server checks.
  */
 import { canActionInvoiceApprovals } from "@/constants/roles";
 
@@ -18,6 +18,7 @@ export const RECON_PILLS = [
     { key: "wo", label: "WO", kind: "vendor", documentType: "Service Requests", screens: ["pending", "all"], visibleTo: everyone },
     { key: "cashbook", label: "Cashbook", kind: "expense", screens: ["pending", "all"], visibleTo: canActionInvoiceApprovals },
     { key: "card", label: "Credit Card", kind: "expense", screens: ["pending", "all"], visibleTo: canActionInvoiceApprovals },
+    { key: "other", label: "Other expenses", kind: "expense", screens: ["pending", "all"], visibleTo: canActionInvoiceApprovals },
     { key: "porter", label: "Porter", kind: "porter", screens: ["all"], visibleTo: canActionInvoiceApprovals },
 ] as const satisfies readonly ({
     key: string;

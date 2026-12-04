@@ -1,3 +1,4 @@
+import { VENDOR_TYPES } from "@/utils/vendorTypes";
 import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   FrappeConfig,
@@ -178,7 +179,7 @@ export const ApprovePayments: React.FC<ApprovePaymentsProps> = ({ readOnly = fal
     isLoading: vendorsLoading,
     error: vendorsError,
   } = useVendorsList({
-    vendorTypes: ["Service", "Material", "Material & Service"],
+    vendorTypes: [...VENDOR_TYPES],
   });
 
   const {
