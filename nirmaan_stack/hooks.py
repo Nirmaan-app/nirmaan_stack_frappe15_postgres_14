@@ -563,6 +563,8 @@ doc_events = {
         ],
         "after_insert": "nirmaan_stack.integrations.controllers.project_cashflow_hold_update.on_project_expense",
         "on_update": [
+            # Made paid with no vendor: takes its latest bill's Vendor (spec #1812 story 54, owner 2026-12-04).
+            "nirmaan_stack.integrations.controllers.expense_bills.on_project_expense_update",
             "nirmaan_stack.integrations.controllers.project_cashflow_hold_update.on_project_expense",
             # Carries Paid back onto the originating request, then tells the requester.
             # STATE FIRST -- the request must already read Paid when the message goes out.

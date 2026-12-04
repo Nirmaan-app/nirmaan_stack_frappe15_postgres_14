@@ -181,7 +181,10 @@ Both share one approval lifecycle and are entered/managed together in a single u
   bill and a paid (`PAID_STATUSES`) Project Expense with an empty vendor; rejecting the bill or a new bill replacing it
   clears a bill-set vendor only. A person's vendor is never touched, and a save that changes a bill-set vendor makes
   it the person's (flag cleared). An unpaid expense never gets one, so the pay-to fill never fires from a bill.
-  ⚠️ Both writes are raw with `modified` untouched, so a caller holding the Expense can still save it; the Project
+  The other way round (owner ruling 2026-12-04): a Project Expense that a save makes paid, by any path, with no vendor
+  takes its latest, not Rejected bill's Vendor the same way (`take_vendor_on_paid`, from the Project Expenses
+  `on_update`); only on the move into paid, so a person who clears it later keeps it cleared.
+  ⚠️ Every write is raw with `modified` untouched, so a caller holding the Expense can still save it; the Project
   Expense `validate` keeps a bill-set vendor a stale copy never saw (`keep_bill_vendor`). A caller that sets a bill's
   Vendor locks the Expense before the bill. Non Project Expenses hold no vendor.
 

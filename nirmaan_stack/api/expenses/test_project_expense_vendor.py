@@ -274,6 +274,78 @@ class TestAnUnpaidProjectExpenseIsUntouchedByABill(ProjectExpenseVendorCase):
         self.assertEqual(frappe.db.get_value(PE, expense, list(PAY_TO), as_dict=True), PAY_TO)
 
 
+class TestAnExpensePaidAfterItsBillWasReadTakesTheBillsVendor(ProjectExpenseVendorCase):
+    """Owner ruling 1 (2026-12-04), the state reading of story 54: whenever a Project Expense becomes paid, by any
+    path, with no vendor, it takes its latest bill's Vendor, unless that bill is Rejected."""
+
+    def _read_while_unpaid(self, expense: str, read: BillRead | None = None) -> str:
+        before = self._vendor_of(expense)
+        self._as_new_user(ACCOUNTANT, save_expense_edit, PE, expense,
+                          {"invoice_attachment": cloud_url("pev-before-paid.pdf"), "invoice_ref": "INV-PEV-1"})
+        bill = self._latest_bill(PE, expense)
+        run_reading(bill, FakeReader(read or bill_read()))
+        self.assertEqual(frappe.db.get_value("Expense Bill", bill, "vendor"), self.bill_vendor)
+        self.assertEqual(self._vendor_of(expense), before, "an unpaid expense takes no Vendor from its bill")
+        return bill
+
+    def _decide(self, expense: str, action: str, **kwargs) -> None:
+        result = self._as_new_user(ACCOUNTANT, decide_expenses, [expense], action, **kwargs)
+        self.assertEqual(result["data"]["failed"], [])
+
+    def _mark_paid(self, expense: str) -> None:
+        self._decide(expense, "mark_paid", payment={
+            "payment_date": nowdate(), "payment_ref": "UTR-1823", "payment_attachment": cloud_url("pev-utr.pdf"),
+        })
+
+    def test_mark_as_paid_gives_an_expense_with_no_vendor_its_bills_vendor_and_keeps_its_pay_to(self):
+        expense = self._project_expense(status="Approved")
+        self._read_while_unpaid(expense)
+
+        self._mark_paid(expense)
+
+        self.assertEqual(self._vendor_of(expense), (self.bill_vendor, 1))
+        self.assertEqual(frappe.db.get_value(PE, expense, list(PAY_TO), as_dict=True), PAY_TO)
+
+    def test_mark_as_done_gives_it_too(self):
+        expense = self._project_expense(status="Approved")
+        self._read_while_unpaid(expense)
+
+        self._decide(expense, "mark_done")
+
+        self.assertEqual(frappe.db.get_value(PE, expense, "status"), "Reconciliation Pending")
+        self.assertEqual(self._vendor_of(expense), (self.bill_vendor, 1))
+
+    def test_a_vendor_a_person_picked_is_kept(self):
+        expense = self._project_expense(status="Approved", vendor=self.picked_vendor)
+        self._read_while_unpaid(expense)
+
+        self._mark_paid(expense)
+
+        self.assertEqual(self._vendor_of(expense), (self.picked_vendor, 0))
+
+    def test_a_rejected_bill_gives_no_vendor(self):
+        expense = self._project_expense(status="Approved")
+        bill = self._read_while_unpaid(expense, bill_read(split=False))  # Matched, but waits for a person
+        frappe.set_user(self.users.make(ACCOUNTANT))
+        try:
+            reject_expense_bill(bill, "Bill of another shop")
+        finally:
+            frappe.set_user("Administrator")
+
+        self._mark_paid(expense)
+
+        self.assertEqual(self._vendor_of(expense), (None, 0))
+
+    def test_a_person_who_clears_the_vendor_of_a_paid_expense_keeps_it_cleared(self):
+        expense = self._project_expense(status="Approved")
+        self._read_while_unpaid(expense)
+        self._mark_paid(expense)
+
+        self._as_new_user(ADMIN_PROFILE, save_expense_edit, PE, expense, {"vendor": None})
+
+        self.assertEqual(self._vendor_of(expense), (None, 0))
+
+
 class TestANonProjectExpenseIsUnchanged(ProjectExpenseVendorCase):
     def test_a_paid_non_project_expenses_row_is_unchanged_by_its_bills_vendor(self):
         expense = self._expense(NPE, amount=AMOUNT)
