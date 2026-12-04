@@ -34,6 +34,8 @@ export const TDSRepositoryView: React.FC<TDSRepositoryViewProps> = ({ data, proj
     const isAdmin = isAdminProfile(role) || isDeveloperProfile(role);
 
     const [isSetupDialogOpen, setIsSetupDialogOpen] = useState(false);
+    // A fresh dialog per opening: it copies the saved setup into its own state when it mounts.
+    const [setupDialogKey, setSetupDialogKey] = useState(0);
     const [isExportDialogOpen, setIsExportDialogOpen] = useState(false);
     // Bumped on each open: the PDF dialog remounts and starts from its defaults.
     const [exportDialogKey, setExportDialogKey] = useState(0);
@@ -41,6 +43,7 @@ export const TDSRepositoryView: React.FC<TDSRepositoryViewProps> = ({ data, proj
     const [activeTab, setActiveTab] = useState<HistoryTab>("history");
     // The request form replaces the tab row and tables while open; both stay mounted.
     const [isFormOpen, setIsFormOpen] = useState(false);
+    const [isImportOpen, setIsImportOpen] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
     const [isExportingHistory, setIsExportingHistory] = useState(false);
     // The finished PDF is being fetched; the export's own state is the operation's (`exportOp.view`).
@@ -337,7 +340,7 @@ export const TDSRepositoryView: React.FC<TDSRepositoryViewProps> = ({ data, proj
                             </Button>
                             {canEditTDS && (
                                 <Button 
-                                    onClick={() => setIsSetupDialogOpen(true)} 
+                                    onClick={() => { setSetupDialogKey(k => k + 1); setIsSetupDialogOpen(true); }} 
                                     variant="outline"
                                     className="bg-white border-gray-300 text-gray-900 hover:bg-gray-50 font-medium px-4 shadow-sm"
                                 >
@@ -381,13 +384,27 @@ export const TDSRepositoryView: React.FC<TDSRepositoryViewProps> = ({ data, proj
                                     </TabsTrigger>
                                 ))}
                             </TabsList>
-                            <Button
-                                onClick={() => setIsFormOpen(true)}
-                                className="bg-red-600 hover:bg-red-700 text-white font-medium px-4 shadow-sm"
-                            >
-                                <Plus className="w-4 h-4 mr-2" />
-                                Create New Request
-                            </Button>
+                            <div className="flex gap-2">
+                                {/* Opens the request form with the import dialog over it: imported rows land in its cart. */}
+                                <Button
+                                    variant="outline"
+                                    onClick={() => {
+                                        setIsFormOpen(true);
+                                        setIsImportOpen(true);
+                                    }}
+                                    className="font-medium px-4"
+                                >
+                                    <Download className="w-4 h-4 mr-2" />
+                                    Import from Other Project
+                                </Button>
+                                <Button
+                                    onClick={() => setIsFormOpen(true)}
+                                    className="bg-red-600 hover:bg-red-700 text-white font-medium px-4 shadow-sm"
+                                >
+                                    <Plus className="w-4 h-4 mr-2" />
+                                    Create New Request
+                                </Button>
+                            </div>
                         </div>
                         {HISTORY_TABS.map(tab => (
                             <TabsContent key={tab.value} value={tab.value} className="mt-0">
@@ -427,12 +444,15 @@ export const TDSRepositoryView: React.FC<TDSRepositoryViewProps> = ({ data, proj
                             setIsFormOpen(false);
                             setActiveTab('rejectedByClient');
                         }}
+                        importOpen={isImportOpen}
+                        onImportOpenChange={setIsImportOpen}
                     />
                 </div>
             </div>
 
             {/* Edit Dialog */}
             <SetupTDSRepositoryDialog
+                key={setupDialogKey}
                 isOpen={isSetupDialogOpen}
                 onClose={() => setIsSetupDialogOpen(false)}
                 onConfirm={handleUpdateConfirm}

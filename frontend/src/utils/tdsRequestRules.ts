@@ -88,6 +88,17 @@ export function cartRequestTypeOf(row: TdsCartRow): RequestType {
   return row.is_new_request ? "New Make" : "From Repository";
 }
 
+/** The longest BOQ Ref a row keeps (`Project TDS Item List.tds_boq_line_item`, as the form has always capped it). */
+export const BOQ_REF_MAX_LENGTH = 500;
+
+/**
+ * The cart with row `index`'s BOQ Ref set to `text`, cut to `BOQ_REF_MAX_LENGTH`. Every cart row's BOQ Ref
+ * stays editable until Send, whether it was picked by hand or imported from another project.
+ */
+export function withBoqRef<T extends { tds_boq_line_item?: string }>(rows: readonly T[], index: number, text: string): T[] {
+  return rows.map((row, i) => (i === index ? { ...row, tds_boq_line_item: text.slice(0, BOQ_REF_MAX_LENGTH) } : row));
+}
+
 /**
  * Project Custom identity on a project: the name, trimmed and ignoring case, + the trimmed make. The
  * server folds the name the same way (`submit.py` `_name_key`, pinned by the parity test), so the
@@ -668,4 +679,228 @@ export function pdfPrintOrder<T extends PdfRow>(
       packages: [...new Set(order)].map(pkg => ({ package: pkg, rows: byPackage.get(pkg)!.sort(byCategoryThenName) })),
     };
   });
+}
+
+// ── Import TDS from Other Project ───────────────────────────────────────────────────────────────
+// Rows ticked on another project's TDS list go into the Create New Request cart as new requests, and
+// are sent through `submit_tds_request` with its usual checks. These rules decide which source rows
+// can be imported and what cart row each becomes; the server re-checks every duplicate on Send.
+
+/** A source project's row, as `api/tds/import_rows.get_import_rows` returns it. */
+export interface ImportSourceRow {
+  name: string;
+  tds_item_id?: string | null;
+  tds_item_name?: string | null;
+  tds_make?: string | null;
+  tds_status?: string | null;
+  client_status?: string | null;
+  tds_request_id?: string | null;
+  tds_work_package?: string | null;
+  tds_category?: string | null;
+  tds_description?: string | null;
+  /** The TDS Item + make has a Repository Entry today. */
+  in_repository: boolean;
+  /** The row owns its datasheet File (a New Make or Project Custom upload), so it can be copied. */
+  own_datasheet: boolean;
+  /** The TDS Item's current name and Work Package, and the entry's datasheet: what a pick takes. */
+  item_name?: string | null;
+  item_work_package?: string | null;
+  entry_attachment?: string | null;
+}
+
+/** What an imported row is sent as. */
+export type ImportKind = "pick" | "newMake" | "custom";
+
+/** Why a source row can't be imported. */
+export type ImportBlock =
+  | "legacy"
+  | "notInRepository"
+  | "datasheetMissing"
+  | "adminOnly"
+  | "inCart"
+  | "onProject"
+  | "clientRejected";
+
+/** The words the dialog shows on a greyed-out row. An old (legacy) row is not listed at all. */
+export const IMPORT_BLOCK_LABEL: Record<ImportBlock, string> = {
+  legacy: "Old row (before Aug 2026)",
+  notInRepository: "No longer in TDS Repository",
+  datasheetMissing: "Datasheet missing",
+  adminOnly: "Admin/PMO only",
+  inCart: "Already in cart",
+  onProject: "Already on this project",
+  clientRejected: "Rejected by Client on this project",
+};
+
+/** A cart row as the import rules compare it: picked by hand, requested, or imported. */
+export interface ImportCartEntry {
+  tds_item_id?: string | null;
+  tds_item_name?: string | null;
+  make?: string | null;
+  is_project_custom?: boolean;
+}
+
+/** The target project's rows and cart, and whether the importer may request New Makes / Project Custom items. */
+export interface ImportContext<T extends TdsProjectRow & ClientStatusRow & { name: string }> {
+  canRequestNew: boolean;
+  projectRows: readonly T[] | undefined;
+  cart: readonly ImportCartEntry[];
+}
+
+/**
+ * Whether one source row can be imported (`importVerdict`): what it imports as (`kind`, null when nothing), the
+ * first reason it can't (`block`, null when it can), and the Rejected row it replaces on Send.
+ */
+export interface ImportVerdict<T> {
+  kind: ImportKind | null;
+  block: ImportBlock | null;
+  /** The Rejected (by Admin) row of the target project the import replaces on Send. */
+  replaces: T | undefined;
+}
+
+/** A row from before August 2026: its id is an old `ITEM-` / `CUS-` one (or none), which matches nothing. */
+function isLegacyImportRow(row: ImportSourceRow): boolean {
+  const id = row.tds_item_id ?? "";
+  return !isProjectCustomId(id) && (!id || id.startsWith("ITEM-") || id.startsWith("CUS-"));
+}
+
+/**
+ * What a source row imports as, whatever its status (which is never carried over):
+ * - a `PCUS-` row → a Project Custom request;
+ * - TDS Item + make in the Repository today → a pick (a New Make approved since is one too);
+ * - otherwise a waiting New Make, or a row that still owns its sheet → a New Make request;
+ * - otherwise no longer in the Repository (null).
+ */
+function importKindOf(row: ImportSourceRow): ImportKind | null {
+  if (isProjectCustomId(row.tds_item_id)) return "custom";
+  if (row.in_repository) return "pick";
+  if (row.tds_status === STORED_STATUS.newMake || row.own_datasheet) return "newMake";
+  return null;
+}
+
+function importCandidateOf(row: ImportSourceRow, kind: ImportKind): TdsResubmitCandidate {
+  return {
+    tds_item_id: kind === "custom" ? "" : row.tds_item_id,
+    tds_item_name: row.tds_item_name,
+    make: row.tds_make,
+    is_project_custom: kind === "custom",
+  };
+}
+
+function importKey(entry: ImportCartEntry): string {
+  return entry.is_project_custom
+    ? `custom|${customItemKey(entry.tds_item_name, entry.make)}`
+    : `item|${entry.tds_item_id ?? ""}|${entry.make ?? ""}`;
+}
+
+/**
+ * The request type an Import dialog row comes in as, for its badge (the cart's own badge: "Project Custom",
+ * "New Make"); null for a Repository pick, which has none.
+ */
+export function importRequestType(kind: ImportKind | null): RequestType | null {
+  if (kind === "custom") return "Project Custom";
+  if (kind === "newMake") return "New Make";
+  return null;
+}
+
+/** A project's TDS setup (`Project TDS Setting`, named by its project id) as the Import dialog's source list reads it. */
+export interface ImportSourceSetting {
+  name: string;
+  tds_project_name?: string | null;
+}
+
+/**
+ * The Import dialog's source projects: every project with a TDS setup except the one being imported into, shown by
+ * its project name (its id when the setup has no name), in the order given (owner, 2026-12-04).
+ */
+export function importSourceProjectOptions(
+  settings: readonly ImportSourceSetting[] | undefined,
+  currentProject: string
+): { value: string; label: string }[] {
+  return (settings ?? [])
+    .filter(s => s.name !== currentProject)
+    .map(s => ({ value: s.name, label: s.tds_project_name || s.name }));
+}
+
+/** A source row's status as its own project shows it in the Import dialog: the client's answer when there is one. */
+export function importSourceStatusLabel(row: ImportSourceRow): string {
+  return row.client_status === CLIENT_STATUS.approved || row.client_status === CLIENT_STATUS.rejected
+    ? row.client_status
+    : historyStatusLabel(row.tds_status);
+}
+
+/**
+ * Whether a source row can be imported into this project's cart, and what it replaces. Blocks, first that
+ * applies: an old id; no longer in the Repository; a request whose datasheet is missing; a request when the
+ * importer is not Admin / Developer / PMO Executive; the same item + make already in the cart; already live on
+ * this project (any status but Rejected, *Rejected by Client* named apart). A Rejected (by Admin) row here for
+ * the same item + make is replaced on Send, as a resubmit is.
+ */
+export function importVerdict<T extends TdsProjectRow & ClientStatusRow & { name: string }>(
+  row: ImportSourceRow,
+  ctx: ImportContext<T>
+): ImportVerdict<T> {
+  const blocked = (block: ImportBlock, kind: ImportKind | null = null): ImportVerdict<T> => ({
+    kind,
+    block,
+    replaces: undefined,
+  });
+  if (isLegacyImportRow(row)) return blocked("legacy");
+  const kind = importKindOf(row);
+  if (!kind) return blocked("notInRepository");
+  if (kind !== "pick" && !row.own_datasheet) return blocked("datasheetMissing", kind);
+  if (kind !== "pick" && !ctx.canRequestNew) return blocked("adminOnly", kind);
+  const candidate = importCandidateOf(row, kind);
+  const key = importKey(candidate);
+  if (ctx.cart.some(entry => importKey(entry) === key)) return blocked("inCart", kind);
+  const live = liveRowFor(ctx.projectRows, candidate);
+  if (live) return blocked(live.client_status === CLIENT_STATUS.rejected ? "clientRejected" : "onProject", kind);
+  return { kind, block: null, replaces: rejectedRowFor(ctx.projectRows, candidate) };
+}
+
+/** The cart row an importable source row becomes, before any datasheet copy: a new request with an empty BOQ Ref. */
+export function importedCartRow(row: ImportSourceRow, kind: ImportKind, replaces?: { name: string }) {
+  const isPick = kind === "pick";
+  const isCustom = kind === "custom";
+  return {
+    tds_item_id: isCustom ? "" : row.tds_item_id ?? "",
+    // A pick or New Make takes the TDS Item's name and package today; the server stores them from it too.
+    tds_item_name: (isCustom ? row.tds_item_name : row.item_name ?? row.tds_item_name) ?? "",
+    make: row.tds_make ?? "",
+    work_package: (isCustom ? row.tds_work_package : row.item_work_package ?? row.tds_work_package) ?? "",
+    category: isCustom ? row.tds_category ?? "" : "",
+    description: isPick ? "" : row.tds_description ?? "",
+    tds_attachment: isPick ? row.entry_attachment ?? "" : undefined,
+    tds_boq_line_item: "",
+    is_new_request: !isPick,
+    is_project_custom: isCustom,
+    previousDocName: replaces?.name,
+  };
+}
+
+/**
+ * The ticked rows in tick order: the ones to add (each with its kind and the Rejected row it replaces) and the
+ * ones skipped, checked one after another so a second row for an item + make the batch already added is
+ * skipped as already in the cart.
+ */
+export function planImport<T extends TdsProjectRow & ClientStatusRow & { name: string }>(
+  ticked: readonly ImportSourceRow[],
+  ctx: ImportContext<T>
+): {
+  add: { source: ImportSourceRow; kind: ImportKind; replaces: T | undefined }[];
+  skipped: { source: ImportSourceRow; block: ImportBlock }[];
+} {
+  const cart = [...ctx.cart];
+  const add: { source: ImportSourceRow; kind: ImportKind; replaces: T | undefined }[] = [];
+  const skipped: { source: ImportSourceRow; block: ImportBlock }[] = [];
+  for (const source of ticked) {
+    const verdict = importVerdict(source, { ...ctx, cart });
+    if (verdict.block || !verdict.kind) {
+      skipped.push({ source, block: verdict.block ?? "notInRepository" });
+      continue;
+    }
+    add.push({ source, kind: verdict.kind, replaces: verdict.replaces });
+    cart.push(importCandidateOf(source, verdict.kind));
+  }
+  return { add, skipped };
 }
