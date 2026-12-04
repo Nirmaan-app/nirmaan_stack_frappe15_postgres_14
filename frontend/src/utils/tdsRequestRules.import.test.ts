@@ -250,3 +250,20 @@ describe("importRequestType (the badge on an Import dialog row)", () => {
     expect(importRequestType(null)).toBeNull();
   });
 });
+
+describe("a row whose TDS Item was deleted (walk finding, 2026-12-04)", () => {
+  it("greys a New Make row whose TDS Item no longer exists, instead of letting Send refuse the whole cart", () => {
+    const gone = newMake({ tds_item_id: "TDS-ITEM-00203", item_name: null, item_work_package: null });
+    expect(importVerdict(gone, ctx({ canRequestNew: true })).block).toBe("itemGone");
+    expect(IMPORT_BLOCK_LABEL.itemGone).toBe("TDS Item no longer exists");
+  });
+
+  it("greys a pick whose TDS Item no longer exists the same way", () => {
+    const gone = source({ tds_item_id: "TDS-ITEM-00204", item_name: null, in_repository: false });
+    expect(importVerdict(gone, ctx()).block).toBe("itemGone");
+  });
+
+  it("leaves a Project Custom row alone: it has no TDS Item by design", () => {
+    expect(importVerdict(custom(), ctx({ canRequestNew: true })).block).toBeNull();
+  });
+});

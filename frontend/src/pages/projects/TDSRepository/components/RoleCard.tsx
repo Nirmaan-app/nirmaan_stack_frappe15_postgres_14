@@ -8,6 +8,7 @@ import { getSelectStyles } from "@/config/selectTheme";
 import {
     canAddAsNew,
     companyMenuMessage,
+    isAddOption,
     stakeholderOptionGroups,
     type StakeholderOption,
     type StakeholderType,
@@ -157,10 +158,13 @@ export const RoleCard: React.FC<RoleCardProps> = ({
                     // In the menu: the full name on its own line (it wraps, never cut off), its Type tags below it. In
                     // the box itself: the name only.
                     formatOptionLabel={(opt, meta) =>
-                        meta.context === "menu" ? (
+                        // The "+ Add '…'" row: blue, and drawn without Types (it has none).
+                        isAddOption(opt) ? (
+                            <span className="font-semibold text-blue-600">{opt.label}</span>
+                        ) : meta.context === "menu" ? (
                             <span className="flex flex-col gap-1">
                                 <span className="whitespace-normal break-words leading-snug">{opt.label}</span>
-                                {opt.types.length > 0 && (
+                                {(opt.types?.length ?? 0) > 0 && (
                                     <span className="flex flex-wrap gap-1">
                                         {opt.types.map(t => <StakeholderTypeTag key={t} type={t} />)}
                                     </span>

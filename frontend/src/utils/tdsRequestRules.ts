@@ -715,6 +715,7 @@ export type ImportKind = "pick" | "newMake" | "custom";
 export type ImportBlock =
   | "legacy"
   | "notInRepository"
+  | "itemGone"
   | "datasheetMissing"
   | "adminOnly"
   | "inCart"
@@ -725,6 +726,7 @@ export type ImportBlock =
 export const IMPORT_BLOCK_LABEL: Record<ImportBlock, string> = {
   legacy: "Old row (before Aug 2026)",
   notInRepository: "No longer in TDS Repository",
+  itemGone: "TDS Item no longer exists",
   datasheetMissing: "Datasheet missing",
   adminOnly: "Admin/PMO only",
   inCart: "Already in cart",
@@ -846,6 +848,9 @@ export function importVerdict<T extends TdsProjectRow & ClientStatusRow & { name
     replaces: undefined,
   });
   if (isLegacyImportRow(row)) return blocked("legacy");
+  // A row whose TDS Item was deleted since (the server sends no current name for it). Send would refuse the whole
+  // cart ("TDS Item … not found"), so it is greyed here. A Project Custom row has no TDS Item by design.
+  if (!isProjectCustomId(row.tds_item_id) && row.item_name === null) return blocked("itemGone");
   const kind = importKindOf(row);
   if (!kind) return blocked("notInRepository");
   if (kind !== "pick" && !row.own_datasheet) return blocked("datasheetMissing", kind);

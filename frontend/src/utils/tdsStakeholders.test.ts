@@ -12,6 +12,8 @@ import {
   withListTypes,
   logoFieldState,
   namesWithAnyType,
+  isAddOption,
+  shouldReloadMissedFilter,
   STAKEHOLDER_TYPE_COLORS,
   stakeholderTypeColor,
   stakeholderNameTaken,
@@ -260,5 +262,21 @@ describe("namesWithAnyType (the manager's Type filter, several Types)", () => {
     expect(namesWithAnyType(list, ["GC Contractor", "Consultant"])).toEqual(["TDS-STK-00003", "TDS-STK-00004"]);
     expect(namesWithAnyType(list, ["Architect"])).toEqual([]);
     expect(namesWithAnyType(list, [])).toBeNull();
+  });
+});
+
+describe("isAddOption (the box menu's '+ Add' row)", () => {
+  it("tells the '+ Add' row the picker makes from what was typed apart from a company", () => {
+    expect(isAddOption({ label: "+ Add 'Made-up Co' as a new stakeholder", value: "Made-up Co", __isNew__: true })).toBe(true);
+    expect(isAddOption({ value: "TDS-STK-00001", label: "Made-up Builders", types: ["Client"], stakeholder: null })).toBe(false);
+  });
+});
+
+describe("shouldReloadMissedFilter (the manager's Type filter, walk finding 2026-12-04)", () => {
+  it("reloads once a load ends when the filter changed while it ran, which the table drops", () => {
+    expect(shouldReloadMissedFilter('[["name","in",["A","B"]]]', '[["name","in",["A","B"]]]', false)).toBe(true);
+    expect(shouldReloadMissedFilter('[["name","in",["A","B"]]]', '[["name","in",["A","B"]]]', true)).toBe(false);
+    expect(shouldReloadMissedFilter(null, "[]", false)).toBe(false);
+    expect(shouldReloadMissedFilter('[["name","in",["A"]]]', '[["name","in",["A","B"]]]', false)).toBe(false);
   });
 });

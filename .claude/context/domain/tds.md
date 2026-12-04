@@ -106,7 +106,7 @@ Custom Items. The `tds/phase-*.md` plans are build history, not current behaviou
   because deleting a File deletes its stored object. Locally Frappe stores identical bytes once, so a copy
   can show its source's `/private/files/…` URL while being a separate File row.
 - **Import never writes a Project TDS row.** `import_rows.get_import_rows` reads the source;
-  `tdsRequestRules.importVerdict` / `planImport` decide each row (legacy, no longer in the Repository,
+  `tdsRequestRules.importVerdict` / `planImport` decide each row (legacy, TDS Item deleted, no longer in the Repository,
   datasheet missing, Admin/PMO only, in cart, on the project, Rejected by Client), and the cart is sent
   through `submit.submit_tds_request` with its checks unchanged. An old `ITEM-`/`CUS-` row is not listed (only
   counted); every other blocked row is greyed with its reason and can't be ticked.

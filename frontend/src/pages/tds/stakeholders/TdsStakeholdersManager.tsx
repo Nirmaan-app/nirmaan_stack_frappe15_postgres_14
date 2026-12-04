@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactSelect from "react-select";
 import { ColumnDef } from "@tanstack/react-table";
 import { Pencil, Plus, Trash2 } from "lucide-react";
@@ -14,6 +14,7 @@ import {
     STAKEHOLDER_TYPES,
     stakeholderTypes,
     namesWithAnyType,
+    shouldReloadMissedFilter,
     withListTypes,
     type StakeholderType,
     type TdsStakeholder,
@@ -195,6 +196,22 @@ export const TdsStakeholdersManager: React.FC<TdsStakeholdersManagerProps> = ({ 
         urlSyncKey: "tds_stakeholders",
         additionalFilters,
     });
+
+    // A filter changed while a load was running is dropped by the table: reload once that load ends (walk finding,
+    // 2026-12-04: Architect + Consultant showed only the Architect companies).
+    const filterKey = JSON.stringify(additionalFilters);
+    const missedFilter = useRef<string | null>(null);
+    useEffect(() => {
+        if (isLoading) missedFilter.current = filterKey;
+        // Only a filter change matters here, not every load.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [filterKey]);
+    useEffect(() => {
+        if (shouldReloadMissedFilter(missedFilter.current, filterKey, isLoading)) {
+            missedFilter.current = null;
+            refetch();
+        }
+    }, [isLoading, filterKey, refetch]);
 
     return (
         <div className="space-y-4" data-testid="tds-stakeholders-manager">

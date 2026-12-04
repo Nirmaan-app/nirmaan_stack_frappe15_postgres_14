@@ -282,3 +282,20 @@ export function namesWithAnyType(stakeholders: readonly TdsStakeholder[], types:
   if (!types.length) return null;
   return stakeholders.filter(s => stakeholderTypes(s).some(t => types.includes(t))).map(s => s.name);
 }
+
+/**
+ * Whether a setup box's menu row is the picker's own "+ Add '<typed>' as a new stakeholder" row (react-select's
+ * creatable row, marked `__isNew__`), not a company. That row has no Types, so it is drawn on its own.
+ */
+export function isAddOption(option: unknown): boolean {
+  return typeof option === "object" && option !== null && (option as { __isNew__?: unknown }).__isNew__ === true;
+}
+
+/**
+ * The manager's table drops a load asked for while another is still running (`useServerDataTable` skips it), so a
+ * Type picked quickly after another could leave the table on the first Type's result. The manager notes the filter it
+ * asked for during a load (`missed`), and reloads once that load ends if the filter is still that one.
+ */
+export function shouldReloadMissedFilter(missed: string | null, current: string, isLoading: boolean): boolean {
+  return !isLoading && missed !== null && missed === current;
+}

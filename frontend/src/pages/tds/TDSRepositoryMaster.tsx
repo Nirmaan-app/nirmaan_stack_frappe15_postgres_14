@@ -820,14 +820,15 @@ export const TDSRepositoryMaster: React.FC = () => {
             </div>
 
             {/* Tab toggle (red-active segmented control, matching project tab styling) */}
-            <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
+            {/* On a phone the four tabs don't fit: the strip scrolls sideways instead of cutting the last label. */}
+            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-gray-200 p-0.5 bg-gray-50">
                 {TAB_OPTIONS.map((t) => (
                     <button
                         key={t.key}
                         type="button"
                         onClick={() => setTab(t.key)}
                         className={cn(
-                            "px-5 py-1.5 text-sm font-medium rounded-md transition-colors",
+                            "shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md transition-colors sm:px-5",
                             activeTab === t.key
                                 ? "bg-[#dc2626] text-white shadow-sm"
                                 : "text-gray-600 hover:text-gray-900"
