@@ -20,6 +20,7 @@ from nirmaan_stack.api.expenses.vendor_expense_bills import get_unlinked_expense
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.api.outflow_import.test_porter_invoice_vendor import _made_up_gstin
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, OUTSIDER
+from nirmaan_stack.services.role_profiles import HR_EXECUTIVE_PROFILE, PROCUREMENT_PROFILES
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
 PORTER_INVOICE = "Porter Invoice"
@@ -99,7 +100,17 @@ class TestTheVendorPageListsItsExpenseBills(VendorBillsCase):
 
         self.assertEqual((page["data"], page["total_count"]), ([], 0))
 
-    def test_someone_outside_admin_and_the_accountant_profiles_cannot_list(self):
+    def test_the_hr_executive_and_every_procurement_profile_list_a_vendors_bills(self):
+        """Owner ruling 2026-12-04: the tab is theirs too, besides Admin, Developer and the Accountants."""
+        vendor, gstin = self._vendor()
+        bill = self._read_bill(gstin)
+
+        for profile in (HR_EXECUTIVE_PROFILE, *PROCUREMENT_PROFILES):
+            with self.subTest(profile=profile):
+                page = self._as(self.users.make(profile), _bills, vendor)
+                self.assertEqual([row["name"] for row in page["data"]], [bill])
+
+    def test_someone_outside_those_profiles_cannot_list(self):
         vendor, gstin = self._vendor()
         self._read_bill(gstin)
 
@@ -139,8 +150,9 @@ class TestUnlinkedExpenseVendorsAreListedForCleanup(VendorBillsCase):
         self.assertTrue(frappe.db.exists("Vendors", unlinked))
 
     def test_someone_outside_admin_and_the_accountant_profiles_cannot_list(self):
-        with self.assertRaises(frappe.PermissionError):
-            self._as(self.users.make(OUTSIDER), _cleanup_list)
+        for profile in (OUTSIDER, HR_EXECUTIVE_PROFILE, *PROCUREMENT_PROFILES):
+            with self.subTest(profile=profile), self.assertRaises(frappe.PermissionError):
+                self._as(self.users.make(profile), _cleanup_list)
 
     def _porter_invoice(self, vendor: str) -> None:
         """A made-up Porter Invoice linking `vendor`. The link is written raw: only the Porter invoice check sets it

@@ -9,8 +9,9 @@ GLOSSARY *Expense Vendor*). Both in the data-table contract (`services/list_page
 * `get_unlinked_expense_vendors`: Vendors -> Expense Vendors to clean up (`services/expense_bills/unlinked_vendors`).
   Read only: the app deletes no Vendor; each row links its Vendor page.
 
-Gate: who may list Expense bills on All Invoices (Admin, Accountant, Accountant Lead), for both: whether a bill links
-a Vendor is Expense bill data.
+Gates: the tab, `VENDOR_EXPENSE_BILL_PROFILES` (who may list Expense bills on All Invoices, plus the HR Executive and
+every procurement profile, owner ruling 2026-12-04); the cleanup list, `INVOICE_APPROVAL_PROFILES` (Admin, Developer,
+Accountant, Accountant Lead).
 """
 
 import frappe
@@ -19,9 +20,10 @@ from nirmaan_stack.services.expense_bills.bill_rows import vendor_bill_rows_sql
 from nirmaan_stack.services.expense_bills.unlinked_vendors import UNLINKED_EXPENSE_VENDORS_SQL
 from nirmaan_stack.services.expense_invoices import require_profile
 from nirmaan_stack.services.list_page import ListSpec, page, split_filters
-from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES
+from nirmaan_stack.services.role_profiles import INVOICE_APPROVAL_PROFILES, VENDOR_EXPENSE_BILL_PROFILES
 
 NOT_PERMITTED = "Only an Admin or an Accountant can list expense bills."
+VENDOR_BILLS_NOT_PERMITTED = "Only an Admin, an Accountant, HR or Procurement can list a Vendor's expense bills."
 
 BILLS_SPEC = ListSpec(
     filterable=frozenset({"bill_check", "approval", "is_latest", "expense", "expense_doctype"}),
@@ -60,7 +62,7 @@ def get_vendor_expense_bills(
     Example: `filters=[["vendor","=","VEN-Expense-0007"]]` ->
     `{"data": [{"name": "EB-2026-00042", "invoice_amount": 1180.0, ...}], "total_count": 1, ...}`.
     """
-    require_profile(INVOICE_APPROVAL_PROFILES, NOT_PERMITTED)
+    require_profile(VENDOR_EXPENSE_BILL_PROFILES, VENDOR_BILLS_NOT_PERMITTED)
     own, rest = split_filters(filters, {"vendor"})
     vendor = own.get("vendor")
     if not vendor:

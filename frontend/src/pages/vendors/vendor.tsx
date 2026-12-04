@@ -13,7 +13,7 @@ import { getUrlStringParam } from "@/hooks/useServerDataTable";
 import { urlStateManager } from "@/utils/urlStateManager";
 import LoadingFallback from "@/components/layout/loaders/LoadingFallback";
 import { useUserData } from "@/hooks/useUserData";
-import { canActionInvoiceApprovals, canBulkDownloadVendor, CHEQUE_VIEW_PROFILES } from "@/constants/roles";
+import { canBulkDownloadVendor, canListVendorExpenseBills, CHEQUE_VIEW_PROFILES } from "@/constants/roles";
 import { vendorHandlesMaterial, vendorHandlesService } from "@/utils/bulkDownload/bulkDownloadTypes";
 import { VendorHoldBanner } from "@/components/ui/vendor-hold-banner";
 import { VendorCreditManagementCard } from "./components/VendorCreditManagementCard";
@@ -95,9 +95,9 @@ export const VendorView: React.FC<{ vendorId: string }> = ({ vendorId }) => {
     // The Cheques tab: everyone with a Vendors link (the cheque users and PMO, read-only), as the server's cheque
     // read endpoints allow (`CHEQUE_VIEW_PROFILES`).
     const canSeeCheques = user_id === "Administrator" || CHEQUE_VIEW_PROFILES.includes(role);
-    // The Expense Bills tab (#1824): for a Vendor that Expense bills link, shown to whoever may list Expense bills on
-    // All Invoices (Admin, Accountants), as the server's gate on its list is.
-    const canListExpenseBills = role !== "Loading" && canActionInvoiceApprovals(role, user_id);
+    // The Expense Bills tab (#1824): for a Vendor that Expense bills link, shown to the profiles the server's gate on
+    // its list admits (Admin, Accountants, the HR Executive and Procurement).
+    const canListExpenseBills = role !== "Loading" && canListVendorExpenseBills(role, user_id);
     const expenseBillCount = useVendorExpenseBillCount(vendorId, canListExpenseBills);
     const hasExpenseBillsTab = showsExpenseBillsTab(canListExpenseBills, expenseBillCount);
     useEffect(() => {

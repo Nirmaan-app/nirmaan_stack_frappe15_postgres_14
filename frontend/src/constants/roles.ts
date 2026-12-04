@@ -299,6 +299,26 @@ export const canActionInvoiceApprovals = (
   (!!role && INVOICE_APPROVAL_PROFILES.includes(role));
 
 /**
+ * May see a Vendor's Expense bills: the Vendor page's Expense Bills tab (#1824, spec #1812 story 45). The invoice
+ * approvers plus the HR Executive and every procurement profile (owner ruling 2026-12-04). Mirrors
+ * `role_profiles.VENDOR_EXPENSE_BILL_PROFILES`, the tab's list endpoint's gate (pinned by `test_role_mirrors`). The
+ * Vendors list's "Expense Vendors to clean up" view stays with `canActionInvoiceApprovals`.
+ */
+export const VENDOR_EXPENSE_BILL_PROFILES: readonly string[] = [
+  ...INVOICE_APPROVAL_PROFILES,
+  HR_EXECUTIVE_PROFILE,
+  ...PROCUREMENT_PROFILES,
+];
+
+/** True when `role` (a role PROFILE) may see a Vendor's Expense Bills tab. */
+export const canListVendorExpenseBills = (
+  role?: string | null,
+  userId?: string | null
+): boolean =>
+  userId === "Administrator" ||
+  (!!role && VENDOR_EXPENSE_BILL_PROFILES.includes(role));
+
+/**
  * May generate and void a GST-off Work Order's generated invoice, and upload its signed copy (#1546 /
  * #1547, spec #1528 story 89). Mirrored server-side by `role_profiles.WO_GENERATED_INVOICE_PROFILES`,
  * the enforcement boundary.

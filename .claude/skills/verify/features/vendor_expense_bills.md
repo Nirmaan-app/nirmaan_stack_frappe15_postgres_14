@@ -5,9 +5,10 @@ Vendor page: every bill linking it, on any pill (Cashbook, Credit Card, Other ex
 invoice number and date, spend date, Expense, total, base, GST, status and a View link to its file. A Vendor no bill
 links has no such tab. The vendor ledger, balances, credit and Payments tab are unchanged. The Vendors list gains
 "Expense Vendors to clean up": the Expense Vendors that no Expense bill and no Porter Invoice links (left behind by a
-re-match), each linking its Vendor page for a person to check and remove; the app deletes none. Both are shown to
-whoever may list Expense bills on All Invoices (Admin, Accountant, Accountant Lead, the Software Developer profile),
-as their endpoints (`api/expenses/vendor_expense_bills.py`) require.
+re-match), each linking its Vendor page for a person to check and remove; the app deletes none. The cleanup list is
+shown to whoever may list Expense bills on All Invoices (Admin, Accountant, Accountant Lead, the Software Developer
+profile); the Expense Bills tab also to the HR Executive and every procurement profile (owner ruling 2026-12-04), as
+their endpoints (`api/expenses/vendor_expense_bills.py`) require.
 
 ## Sub-features
 
