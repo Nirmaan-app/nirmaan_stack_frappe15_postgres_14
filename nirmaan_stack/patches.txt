@@ -228,3 +228,4 @@ nirmaan_stack.patches.v3_0.rename_work_order_legacy_print_invoice_fields
 nirmaan_stack.patches.v3_0.drop_invoice_data
 nirmaan_stack.patches.v3_0.vendors_one_per_gstin
 nirmaan_stack.patches.v3_0.backfill_expense_bill_suppliers
+nirmaan_stack.patches.v3_0.link_porter_invoice_vendors

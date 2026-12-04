@@ -9,7 +9,7 @@ Part of the Porter pipeline (`api/outflow_import/porter.py` holds its endpoints;
 EACH PORTER INVOICE, UP TO `VALIDATION_CONCURRENCY` AT ONCE
 -----------------------------------------------------------
     Queued -> (Vendor)      the Vendor holding its Porter GSTIN is linked, an Expense Vendor created from the
-                            statement when none does (#1822, `_link_vendor`); a failure there is logged and
+                            statement when none does (#1822, `link_porter_vendor`); a failure there is logged and
                             leaves the invoice with no Vendor, and the check goes on
            -> Downloading   the PDF is fetched from the statement's link (`fetch_invoice_pdf`: timeout,
                             size cap, must be a PDF) and stored as the invoice's one private File
@@ -167,7 +167,7 @@ def validate_invoice(name: str) -> None:
     if invoice is None:
         return
 
-    _link_vendor(invoice)
+    link_porter_vendor(invoice)
     stage = "download"
     try:
         content = _download_pdf(invoice)
@@ -217,11 +217,13 @@ def _claim(name: str) -> frappe._dict | None:
     return invoice
 
 
-def _link_vendor(invoice) -> None:
+def link_porter_vendor(invoice) -> None:
     """The invoice's `vendor`: the Vendor holding its Porter GSTIN, of any type, or a new Expense Vendor named as the
     statement names Porter's billing entity (spec #1812 stories 51-52, ADR-0056). The GSTIN is the statement's, not
     what Gemini read, so it is trusted. One Vendor per GSTIN: Porter's state registrations stay apart. A GSTIN the
-    resolver does not accept (wrong check digit, one of the company's own) links none.
+    resolver does not accept (wrong check digit, one of the company's own) links none. `invoice` needs `name`,
+    `porter_gstin` and `billing_entity`. Called by each check attempt, and by the patch
+    `v3_0.link_porter_invoice_vendors` for invoices checked before #1822. Commits.
 
     ⚠️ RAW `set_value`, as every write here: it runs no link check, so a Vendor the resolver committed on its own
     connection after this connection's snapshot is set all the same (what `vendor_by_gstin.put_vendor` does for a
