@@ -36,6 +36,7 @@ from nirmaan_stack.services.hod import (
 	maintenance,
 	pages,
 	sources,
+	zones,
 )
 
 DOCTYPE = "Project HOD Document"
@@ -257,6 +258,40 @@ def _library(project: str, doc, library_document: str, fill: bool) -> list:
 	return out
 
 
+def _zone_parts(key: str, fd: dict, info: dict, system, library) -> dict:
+	"""What ONE zone of a zone-wise document prints (`zones.ZONE_DOCUMENTS`): its header block and its
+	own entries. `fd` is that zone's form (`zones.zone_forms`); a document without zones is one zone."""
+	# The form's own date, or BLANK (owner 2026-10-06): an empty date is written on the paper by hand,
+	# never filled with the day it happened to be downloaded.
+	parts: dict = {"header": _header(info, system, fd.get("date") or None)}
+	if key == "attic_stock_list":
+		parts["rows"] = _pad(fd.get("rows"), BLANK_ROWS[key])
+	elif key == "key_list":
+		receiver = fd.get("receiver") if isinstance(fd.get("receiver"), dict) else {}
+		parts["rows"] = _pad(fd.get("rows"), BLANK_ROWS[key])
+		parts["receiver"] = {**receiver, "date": _fmt(receiver.get("date"))}
+		parts["belongs_to"] = fd.get("belongs_to") if fd.get("belongs_to") is not None else info["customer_name"]
+	elif key == "inventory_list":
+		parts["inventory"] = _inventory(fd)
+	elif key == "maintenance_checklist":
+		parts["sheets"] = maintenance.sheets(library, fd)
+		# The six-monthly and the yearly checks are separate VISITS, so each sheet prints its own date
+		# (owner 2026-09-25) -- `maintenance.sheets` picked it, this formats it. Blank when the team
+		# entered none, to be written by hand on the visit.
+		for sheet in parts["sheets"]:
+			sheet["date"] = _fmt(sheet["date"])
+	elif key == "equipment_warranty":
+		equipment = fd.get("equipment") if isinstance(fd.get("equipment"), list) else None
+		parts["equipment"] = equipment if equipment is not None else checklist.parse_lines(system.warranty_equipment)
+		parts["commissioning_date"] = _fmt(fd.get("commissioning_date"))
+	elif key == "completion_certificate":
+		start = fd.get("commissioning_date")
+		parts["handed_over_to"] = (fd.get("handed_over_to") if fd.get("handed_over_to") is not None else info["customer_name"]) or ""
+		parts["dlp_from"] = _fmt(start)
+		parts["dlp_to"] = _fmt(dates.dlp_end(getdate(start))) if start else ""
+	return parts
+
+
 def hod_print_context(doc) -> dict:
 	"""Everything the "HOD Document" print format needs for one Project HOD Document row."""
 	entry = index.get(doc.document)
@@ -287,17 +322,24 @@ def hod_print_context(doc) -> dict:
 		"form": fd,
 	}
 
-	if key == "escalation_chart":
+	if key in zones.ZONE_DOCUMENTS:
+		# Worked out once for the whole document, the same for every zone.
+		if key == "maintenance_checklist":
+			ctx["library"] = _library(doc.project, doc, index.LIB_MAINT, fill=False)
+		elif key == "equipment_warranty":
+			ctx["levels"] = escalation.levels(_row_form(doc.project, doc.hod_system, "escalation_chart"))
+		units = [
+			{"label": z["label"], **_zone_parts(key, z["form"], info, system, ctx.get("library"))}
+			for z in zones.zone_forms(fd)
+		]
+		# The first zone also sits at the top level, where the print format has always read the
+		# document -- so a document without zones gives the print format exactly what it got before.
+		ctx.update({k: v for k, v in units[0].items() if k != "label"})
+		ctx["zones"] = units
+		# The ZONE row and the page per zone print only when there is more than one zone.
+		ctx["zone_wise"] = len(units) > 1
+	elif key == "escalation_chart":
 		ctx["levels"] = escalation.levels(fd)
-	elif key == "attic_stock_list":
-		ctx["rows"] = _pad(fd.get("rows"), BLANK_ROWS[key])
-	elif key == "key_list":
-		receiver = fd.get("receiver") if isinstance(fd.get("receiver"), dict) else {}
-		ctx["rows"] = _pad(fd.get("rows"), BLANK_ROWS[key])
-		ctx["receiver"] = {**receiver, "date": _fmt(receiver.get("date"))}
-		ctx["belongs_to"] = fd.get("belongs_to") if fd.get("belongs_to") is not None else info["customer_name"]
-	elif key == "inventory_list":
-		ctx["inventory"] = _inventory(fd)
 	elif key == "om_manual":
 		ctx["library"] = _library(doc.project, doc, index.LIB_OM, fill=True)
 		layouts = frappe.flags.get(LAYOUT_FLAG) or {}
@@ -312,29 +354,11 @@ def hod_print_context(doc) -> dict:
 			parts = (layouts.get(block["name"]) or "").split("-")
 			block["split"] = parts[0] == "split"
 			block["rhythm"] = parts[1] if len(parts) == 2 else ""
-	elif key == "maintenance_checklist":
-		ctx["library"] = _library(doc.project, doc, index.LIB_MAINT, fill=False)
-		ctx["sheets"] = maintenance.sheets(ctx["library"], fd)
-		# The six-monthly and the yearly checks are separate VISITS, so each sheet prints its own date
-		# (owner 2026-09-25) -- `maintenance.sheets` picked it, this formats it. Blank when the team
-		# entered none, to be written by hand on the visit.
-		for sheet in ctx["sheets"]:
-			sheet["date"] = _fmt(sheet["date"])
 	elif key == "recommended_tools":
 		ctx["tools"] = checklist.parse_lines(system.tools)
 		# The Remarks column prints EMPTY, written in by hand (owner 2026-10-06): the screen no longer takes a
 		# remark per tool, so an old `form_data.tool_remarks` is not printed either.
 		ctx["tool_rows"] = [{"tool": t, "remarks": ""} for t in ctx["tools"]]
-	elif key == "equipment_warranty":
-		equipment = fd.get("equipment") if isinstance(fd.get("equipment"), list) else None
-		ctx["equipment"] = equipment if equipment is not None else checklist.parse_lines(system.warranty_equipment)
-		ctx["commissioning_date"] = _fmt(fd.get("commissioning_date"))
-		ctx["levels"] = escalation.levels(_row_form(doc.project, doc.hod_system, "escalation_chart"))
-	elif key == "completion_certificate":
-		start = fd.get("commissioning_date")
-		ctx["handed_over_to"] = (fd.get("handed_over_to") if fd.get("handed_over_to") is not None else info["customer_name"]) or ""
-		ctx["dlp_from"] = _fmt(start)
-		ctx["dlp_to"] = _fmt(dates.dlp_end(getdate(start))) if start else ""
 	elif entry["kind"] == index.FROM_APP:
 		src = sources_for(doc.project, doc.hod_system, key)
 		# The page introduces what the binder puts behind it, so it lists the ticked records only.
