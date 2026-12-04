@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { NoTDSRepositoryView } from './NoTDSRepositoryView';
 import { TDSRepositoryView } from './TDSRepositoryView';
-import { TDSRepositoryData } from './components';
+import { TDSRepositoryData, type RoleData } from './components';
 import { useTdsSettings } from '../data/tds/useTdsQueries';
 import { toTdsRepositoryData } from '../data/tds/tdsSettings';
 import { useCreateTdsSetting, useUpdateTdsSetting, useUploadTdsFile } from '../data/tds/useTdsMutations';
 import { toast } from "@/components/ui/use-toast";
+import { getFrappeError } from "@/utils/frappeErrors";
+import { logoActionOf, logoWhenSaveFails } from "@/utils/tdsStakeholders";
+import { useCopyStakeholderLogo } from '../data/tds/useTdsStakeholders';
 import { TailSpin } from "react-loader-spinner";
 
 interface TDSRepositoryTabProps {
@@ -18,6 +21,7 @@ export const TDSRepositoryTab: React.FC<TDSRepositoryTabProps> = ({ projectId })
     const { createDoc } = useCreateTdsSetting();
     const { updateDoc } = useUpdateTdsSetting();
     const { upload } = useUploadTdsFile();
+    const copyStakeholderLogo = useCopyStakeholderLogo();
 
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -61,47 +65,46 @@ export const TDSRepositoryTab: React.FC<TDSRepositoryTabProps> = ({ projectId })
 
             if (!docName) throw new Error("Failed to get Document Name");
 
-            // 3. Upload Files (Linked to Doc) & Collect URLs
-            const uploadQueue: Array<{ file: File; field: string }> = [];
-            
-            // Safe File check helper
-            const isFile = (f: any) => f instanceof File;
-
-            // Handle explicitly removed logos (null) by setting field to null in textData (or finalUpdates)
-            if (rawData.client.logo === null) finalUpdates['client_logo'] = null;
-            if (rawData.projectManager.logo === null) finalUpdates['mananger_logo'] = null;
-            if (rawData.architect.logo === null) finalUpdates['architect_logo'] = null;
-            if (rawData.consultant.logo === null) finalUpdates['consultant_logo'] = null;
-            if (rawData.gcContractor.logo === null) finalUpdates['gc_contractor_logo'] = null;
-            if (rawData.mepContractor.logo === null) finalUpdates['mep_contractorlogo'] = null;
-
-            if (isFile(rawData.client.logo)) uploadQueue.push({ file: rawData.client.logo as File, field: 'client_logo' });
-            if (isFile(rawData.projectManager.logo)) uploadQueue.push({ file: rawData.projectManager.logo as File, field: 'mananger_logo' });
-            if (isFile(rawData.architect.logo)) uploadQueue.push({ file: rawData.architect.logo as File, field: 'architect_logo' });
-            if (isFile(rawData.consultant.logo)) uploadQueue.push({ file: rawData.consultant.logo as File, field: 'consultant_logo' });
-            if (isFile(rawData.gcContractor.logo)) uploadQueue.push({ file: rawData.gcContractor.logo, field: 'gc_contractor_logo' });
-            if (isFile(rawData.mepContractor.logo)) uploadQueue.push({ file: rawData.mepContractor.logo, field: 'mep_contractorlogo' });
-
-            // Execute uploads
-            await Promise.all(uploadQueue.map(async ({ file, field }) => {
-                 try {
-                     console.log(`Uploading ${field}...`);
-                     const res = await upload(file, {
-                         doctype: "Project TDS Setting",
-                         docname: docName,
-                         fieldname: field,
-                         isPrivate: true
-                     });
-                     
-                     const fileUrl = res?.file_url;
-                     if (fileUrl) {
-                         finalUpdates[field] = fileUrl;
-                         console.log(`Got URL for ${field}: ${fileUrl}`);
-                     }
-                 } catch (e) {
-                     console.error(`Failed to upload ${field}`, e);
-                     toast({ title: "Upload Warning", description: `Failed to upload logo for ${field}`, variant: "destructive" });
-                 }
+            // 3. Logos, box by box (`logoActionOf`): a picked stakeholder's logo is COPIED into a new File of
+            // this setting's field, so the project owns it; a logo replaced for this project is uploaded; a
+            // removed one is cleared; a saved one is left alone.
+            const boxes: Array<[RoleData, string]> = [
+                [rawData.client, 'client_logo'],
+                [rawData.projectManager, 'mananger_logo'],
+                [rawData.architect, 'architect_logo'],
+                [rawData.consultant, 'consultant_logo'],
+                [rawData.gcContractor, 'gc_contractor_logo'],
+                [rawData.mepContractor, 'mep_contractorlogo'],
+            ];
+            const settingName = docName;
+            await Promise.all(boxes.map(async ([box, field]) => {
+                const action = logoActionOf({
+                    name: box.name,
+                    logo: box.logo,
+                    enabled: box.enabled,
+                    stakeholder: box.stakeholder ?? null,
+                    logoFrom: box.logoFrom ?? (box.logo instanceof File ? 'upload' : box.logo ? 'saved' : 'none'),
+                });
+                try {
+                    if (action.kind === 'copy') {
+                        finalUpdates[field] = await copyStakeholderLogo(action.stakeholder, settingName, field);
+                    } else if (action.kind === 'upload') {
+                        const res = await upload(action.file, {
+                            doctype: "Project TDS Setting",
+                            docname: settingName,
+                            fieldname: field,
+                            isPrivate: true
+                        });
+                        if (res?.file_url) finalUpdates[field] = res.file_url;
+                    } else if (action.kind === 'clear') {
+                        finalUpdates[field] = null;
+                    }
+                } catch (e) {
+                    console.error(`Failed to save the logo for ${field}`, e);
+                    const { set } = logoWhenSaveFails(action);
+                    if (set !== undefined) finalUpdates[field] = set;
+                    toast({ title: "Logo not saved", description: `${box.name}: ${getFrappeError(e)}`, variant: "destructive" });
+                }
             }));
 
             // 4. Final Update (Text + Files for existing; Files only for new)

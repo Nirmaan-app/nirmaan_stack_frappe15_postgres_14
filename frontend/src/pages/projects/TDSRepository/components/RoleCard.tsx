@@ -1,18 +1,37 @@
-import React, { useRef, useState, useEffect } from 'react';
-import { Upload, X, RefreshCw } from 'lucide-react';
+import React, { useRef, useState, useEffect, useMemo } from 'react';
+import { X, RefreshCw } from 'lucide-react';
+import CreatableSelect from "react-select/creatable";
+import { components, type MenuListProps } from "react-select";
 import { CustomAttachment } from '../../../../components/helpers/CustomAttachment';
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { getSelectStyles } from "@/config/selectTheme";
+import {
+    canAddAsNew,
+    companyMenuMessage,
+    stakeholderOptionGroups,
+    type StakeholderOption,
+    type StakeholderType,
+    type TdsStakeholder,
+} from "@/utils/tdsStakeholders";
 import { Switch } from "@/components/ui/switch";
+import { StakeholderTypeTag } from "@/pages/tds/stakeholders/StakeholderTypeTag";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 interface RoleCardProps {
-    label: string;
+    label: StakeholderType;
     placeholder: string;
     icon: React.ReactNode;
+    /** The box's company: its name, and the picked stakeholder (null for a name the project had saved). */
     value: string;
-    onChange: (value: string) => void;
+    stakeholder: string | null;
+    /** Every TDS Stakeholder: the box lists them all, its own Type first. */
+    stakeholders: readonly TdsStakeholder[];
+    /** Loading the list failed: the menu says so, and "+ Add" is not offered (it would fail too). */
+    listFailed?: boolean;
+    onPick: (stakeholder: TdsStakeholder) => void;
+    /** "+ Add '<typed>' as a new stakeholder": a missing company, added to the list with this box's Type. */
+    onAddNew: (typedName: string) => void;
     logo: File | string | null;
     onLogoUpload: (file: File) => void;
     onLogoRemove: () => void;
@@ -22,12 +41,34 @@ interface RoleCardProps {
     helperText?: React.ReactNode;
 }
 
+/**
+ * The company menu's list, scrolled by the mouse wheel. The menu is portalled to <body> above the TDS setup dialog,
+ * and a modal Radix dialog blocks wheel scrolling outside itself, so the list scrolls itself here and lets the wheel
+ * through only at its top or bottom (as `FuzzySearchSelect` does). Module-level, so react-select keeps one
+ * component identity and the open menu is never remounted.
+ */
+const WheelScrollMenuList = (props: MenuListProps<StakeholderOption, false>) => {
+    const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+        const list = e.currentTarget;
+        const atTop = list.scrollTop <= 0;
+        const atBottom = list.scrollTop + list.clientHeight >= list.scrollHeight - 1;
+        if ((e.deltaY < 0 && atTop) || (e.deltaY > 0 && atBottom)) return;
+        e.stopPropagation();
+        list.scrollTop += e.deltaY;
+    };
+    return <components.MenuList {...props} innerProps={{ ...(props.innerProps || {}), onWheel: handleWheel }} />;
+};
+
 export const RoleCard: React.FC<RoleCardProps> = ({
     label,
     placeholder,
     icon,
     value,
-    onChange,
+    stakeholder,
+    stakeholders,
+    listFailed = false,
+    onPick,
+    onAddNew,
     logo,
     onLogoUpload,
     onLogoRemove,
@@ -50,6 +91,21 @@ export const RoleCard: React.FC<RoleCardProps> = ({
             setPreviewUrl(null);
         }
     }, [logo]);
+
+    const groups = useMemo(() => stakeholderOptionGroups(stakeholders, label), [stakeholders, label]);
+    // What the menu shows for the typed text: the app's fuzzy search, inside each group (react-select's own
+    // filter is off, so it can't drop what the search found).
+    const [query, setQuery] = useState("");
+    const menuGroups = useMemo(
+        () => stakeholderOptionGroups(stakeholders, label, query),
+        [stakeholders, label, query]
+    );
+    // A name the project saved before the list existed shows as it is until a company is picked.
+    const selected = useMemo<StakeholderOption | null>(() => {
+        if (stakeholder) return groups.flatMap(g => g.options).find(o => o.value === stakeholder) ?? null;
+        if (!value) return null;
+        return { value: `saved:${value}`, label: value, types: ["Saved on this project"], stakeholder: null };
+    }, [groups, stakeholder, value]);
 
     const handleReplaceClick = () => {
         if (!enabled) return;
@@ -87,17 +143,41 @@ export const RoleCard: React.FC<RoleCardProps> = ({
                 />
             </div>
 
-            {/* Input */}
-            <div className="space-y-1">
-                <Input
-                    value={value}
-                    onChange={(e) => onChange(e.target.value)}
+            {/* Company picker: a typed name is only a search; Confirm takes a picked company. */}
+            <div className="space-y-1" data-testid={`tds-setup-box-${label}`}>
+                <CreatableSelect<StakeholderOption>
+                    options={menuGroups}
+                    filterOption={null}
+                    onInputChange={(text) => setQuery(text)}
+                    value={selected}
+                    onChange={(opt) => { if (opt?.stakeholder) onPick(opt.stakeholder); }}
+                    onCreateOption={(typed) => onAddNew(typed.trim())}
+                    formatCreateLabel={(typed) => `+ Add '${typed.trim()}' as a new stakeholder`}
+                    isValidNewOption={(typed) => !listFailed && canAddAsNew(typed, stakeholders)}
+                    // In the menu: the full name on its own line (it wraps, never cut off), its Type tags below it. In
+                    // the box itself: the name only.
+                    formatOptionLabel={(opt, meta) =>
+                        meta.context === "menu" ? (
+                            <span className="flex flex-col gap-1">
+                                <span className="whitespace-normal break-words leading-snug">{opt.label}</span>
+                                {opt.types.length > 0 && (
+                                    <span className="flex flex-wrap gap-1">
+                                        {opt.types.map(t => <StakeholderTypeTag key={t} type={t} />)}
+                                    </span>
+                                )}
+                            </span>
+                        ) : (
+                            <span className="truncate">{opt.label}</span>
+                        )
+                    }
+                    components={{ MenuList: WheelScrollMenuList }}
                     placeholder={placeholder}
-                    disabled={!enabled}
-                    className={cn(
-                        "h-10 bg-white border-gray-200 focus:border-blue-500 focus:ring-blue-500/20 transition-all",
-                        error && "border-red-500 focus:border-red-500 focus:ring-red-500/20"
-                    )}
+                    isDisabled={!enabled}
+                    aria-label={`${label} company`}
+                    styles={getSelectStyles()}
+                    menuPortalTarget={document.body}
+                    menuPosition="fixed"
+                    noOptionsMessage={() => companyMenuMessage(listFailed)}
                 />
                 {error && <span className="text-xs text-red-500 font-medium">{error}</span>}
             </div>
