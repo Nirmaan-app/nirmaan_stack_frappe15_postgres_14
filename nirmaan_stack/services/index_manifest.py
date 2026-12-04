@@ -194,6 +194,7 @@ INDEXES: tuple[tuple[str, tuple[str, ...], str, bool], ...] = (
     ('Reminder Schedule Log', ('reminder_schedule',), 'Reminder_Schedule_Log_reminder_schedule_idx', False),
     ('Sent Back Category', ('amended_from',), 'Sent_Back_Category_amended_from_idx', False),
     ('TDS Items Child Table', ('parent',), 'tds_items_child_parent_index', False),
+    ('TDS Stakeholder Type', ('parent',), 'tds_stakeholder_type_parent_index', False),
     ('Target Rates', ('item_name',), 'Target_Rates_item_name_idx', False),
     ('Target Rates', ('rate',), 'Target_Rates_rate_idx', False),
     ('Task', ('assignee',), 'Task_assignee_idx', False),

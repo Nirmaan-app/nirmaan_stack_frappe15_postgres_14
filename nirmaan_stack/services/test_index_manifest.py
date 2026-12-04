@@ -121,7 +121,8 @@ class TestTheManifestMatchesTheDeclarations(FrappeTestCase):
         # DEV2-B5: 44 -> 45, BoQ Rate Match Feedback's one (boq/sheet_name/excel_row)
         # SRS-1: 45 -> 48, BoQ AI Suggest Row Record's add_unique + add_index (project) and Run Record's add_index (run_id)
         # BCS-FX: 48 -> 50, BoQ Row Helper Edit's and BoQ Summary Inputs' add_index (the BCS branch's BCS-4 / BCS-5)
-        self.assertEqual(len(calls), 50)
+        # TDS Stakeholders: 50 -> 51, TDS Stakeholder Type's add_index (parent)
+        self.assertEqual(len(calls), 51)
         self.assertEqual(calls[("BoQ Rate Match Feedback", ("boq", "sheet_name", "excel_row"), False)],
                          "boq_rate_match_feedback_boq_sheet_name_excel_row_idx")
         self.assertEqual(calls[("BoQ Rate Match Run", ("boq", "sheet_name", "active"), False)],
