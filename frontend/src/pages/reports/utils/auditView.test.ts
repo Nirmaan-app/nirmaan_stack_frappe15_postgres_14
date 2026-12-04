@@ -10,11 +10,15 @@ import {
   auditRangeChosenAtLoad,
   compactRupees,
   sharePercent,
+  AUDIT_BLANK,
+  AUDIT_BLANK_FACETS,
   auditFacetOptions,
+  auditFilterBadges,
+  auditKeepPickedOptions,
   auditRangeLabel,
+  auditReportTypeSplit,
   auditTabSources,
   invoicedPercent,
-  isAuditTabDisabled,
   isOrderOutsideRange,
   resolveAuditTab,
   summariseAuditInvoices,
@@ -23,8 +27,7 @@ import {
   toAuditApiDate,
 } from "./auditView";
 
-const labels = (view: "project" | "nonproject", tab: "orders" | "invoices" | "payments") =>
-  auditColumnSpecs(view, tab).map((c) => c.label);
+const labels = (tab: "orders" | "invoices" | "payments") => auditColumnSpecs(tab).map((c) => c.label);
 
 const order = (over: Partial<AuditOrderRow> = {}): AuditOrderRow => ({
   against: "PO", id: "PO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
@@ -32,96 +35,67 @@ const order = (over: Partial<AuditOrderRow> = {}): AuditOrderRow => ({
 });
 
 const invoice = (over: Partial<AuditInvoiceRow> = {}): AuditInvoiceRow => ({
-  against: "PO", id: "PO/001", invoice_no: "INV-1", project: "P1", project_name: "Alpha", vendor: "V1",
-  vendor_name: "Acme", expense_type: null, description: null, date: "2026-04-12", invoice_amount: 500, order_date: "2026-04-10", invoice_url: null, ...over,
+  report_type: "Project data", against: "PO", id: "PO/001", invoice_no: "INV-1", project: "P1", project_name: "Alpha", vendor: "V1",
+  vendor_name: "Acme", vendor_gst: null, vendor_pan: null, billing_gst: "Bengaluru", expense_type: null,
+  description: null, date: "2026-04-12", created_on: "2026-04-13", invoice_excl_gst: null, invoice_gst: null, invoice_amount: 500, order_date: "2026-04-10", invoice_url: null, ...over,
 });
 
 const payment = (over: Partial<AuditPaymentRow> = {}): AuditPaymentRow => ({
-  against: "WO", id: "WO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
+  report_type: "Project data", against: "WO", id: "WO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
   expense_type: null, description: null, date: "2026-04-15", utr: "UTR1", amount_paid: 900, tds: 100, net_paid: 1000,
   is_gst_payment: false, order_date: "2026-03-01", ...over,
 });
 
-describe("column sets per view and tab (exact order and labels, no status column)", () => {
-  it("Orders, project view", () => {
-    expect(labels("project", "orders")).toEqual([
+describe("column sets per tab (exact order and labels, no status column)", () => {
+  it("Orders (project data only): no Report Type column", () => {
+    expect(labels("orders")).toEqual([
       "Type", "Against", "Project", "Vendor", "Created date", "Excl. GST", "GST", "Incl. GST", "Total Invoiced",
     ]);
   });
 
-  it("Invoices, project view", () => {
-    expect(labels("project", "invoices")).toEqual([
-      "Type", "Invoice No.", "Against", "Project", "Vendor", "Invoice date", "Invoice Amount",
+  it("Invoices: Report Type first, then the invoice columns of 2026-12-02", () => {
+    expect(labels("invoices")).toEqual([
+      "Report Type", "Type", "Against", "Invoice No.", "Project", "Vendor", "Vendor GST", "Vendor PAN",
+      "Nirmaan Billing GST", "Invoice date", "Created On", "Invoiced excl GST", "GST Amount", "Invoice incl GST",
     ]);
   });
 
-  it("Invoices, non-project view has no Project / Vendor (the expense type sits under the Type pill)", () => {
-    expect(labels("nonproject", "invoices")).toEqual([
-      "Type", "Invoice No.", "Against", "Invoice date", "Invoice Amount",
+  it("Payments: Report Type first; the UTR column reads UTR / Ref for every row", () => {
+    expect(labels("payments")).toEqual([
+      "Report Type", "Type", "Against", "Project", "Vendor", "Payment date", "UTR / Ref", "Amount Paid", "TDS", "Net Paid",
     ]);
   });
 
-  it("Payments, project view", () => {
-    expect(labels("project", "payments")).toEqual([
-      "Type", "Against", "Project", "Vendor", "Payment date", "UTR / Ref", "Amount Paid", "TDS", "Net Paid",
-    ]);
-  });
-
-  it("Payments, non-project view: UTR reads Payment ref", () => {
-    expect(labels("nonproject", "payments")).toEqual([
-      "Type", "Against", "Payment date", "Payment ref", "Amount Paid", "TDS", "Net Paid",
-    ]);
-  });
-
-  it("Orders in non-project view has no table at all", () => {
-    expect(auditColumnSpecs("nonproject", "orders")).toEqual([]);
-  });
-
-  it("no table anywhere has a status column, and column keys are unique per table", () => {
-    for (const view of ["project", "nonproject"] as const) {
-      for (const tab of ["orders", "invoices", "payments"] as const) {
-        const specs = auditColumnSpecs(view, tab);
-        expect(specs.some((c) => /status/i.test(c.label) || /status/i.test(c.key))).toBe(false);
-        expect(new Set(specs.map((c) => c.key)).size).toBe(specs.length);
-      }
+  it("no table has a status column, and column keys are unique per table", () => {
+    for (const tab of ["orders", "invoices", "payments"] as const) {
+      const specs = auditColumnSpecs(tab);
+      expect(specs.some((c) => /status/i.test(c.label) || /status/i.test(c.key))).toBe(false);
+      expect(new Set(specs.map((c) => c.key)).size).toBe(specs.length);
     }
   });
 
-  it("there is no type-switch column: Type is always first, so its facet replaces the toggle", () => {
-    expect(auditColumnSpecs("project", "payments")[0].key).toBe("against");
-    expect(auditColumnSpecs("nonproject", "invoices")[0].key).toBe("against");
+  it("Report Type is the first column of Invoices and Payments: its filter replaces the old view select", () => {
+    expect(auditColumnSpecs("invoices")[0].key).toBe("report_type");
+    expect(auditColumnSpecs("payments")[0].key).toBe("report_type");
+    expect(auditColumnSpecs("orders")[0].key).toBe("against");
   });
 });
 
 describe("which tab opens (URL `audit_tab`)", () => {
-  it("non-project view never opens Orders: it falls back to Invoices", () => {
-    expect(resolveAuditTab("nonproject", "orders")).toBe("invoices");
-    expect(isAuditTabDisabled("nonproject", "orders")).toBe(true);
+  it("each tab name opens that tab", () => {
+    for (const tab of ["orders", "invoices", "payments"] as const) expect(resolveAuditTab(tab)).toBe(tab);
   });
 
-  it("project view keeps Orders", () => {
-    expect(resolveAuditTab("project", "orders")).toBe("orders");
-    expect(isAuditTabDisabled("project", "orders")).toBe(false);
-  });
-
-  it("a missing, empty, garbage or wrongly cased param opens the view's first usable tab", () => {
+  it("a missing, empty, garbage or wrongly cased param opens Orders", () => {
     for (const raw of [null, undefined, "", "ORDERS", "Payments", "bogus", " invoices"]) {
-      expect(resolveAuditTab("project", raw)).toBe("orders");
-      expect(resolveAuditTab("nonproject", raw)).toBe("invoices");
+      expect(resolveAuditTab(raw)).toBe("orders");
     }
   });
 
-  it("invoices and payments survive a view switch both ways", () => {
-    for (const tab of ["invoices", "payments"] as const) {
-      expect(resolveAuditTab("project", tab)).toBe(tab);
-      expect(resolveAuditTab("nonproject", tab)).toBe(tab);
-    }
-  });
-
-  it("card subtitles say what each tab covers", () => {
-    expect(auditTabSources("project", "orders")).toBe("PO + WO");
-    expect(auditTabSources("project", "payments")).toBe("PO + WO + Expense");
-    expect(auditTabSources("nonproject", "invoices")).toBe("Non-Project Expense");
+  it("the context line says what each tab covers", () => {
+    expect(auditTabSources("orders")).toBe("PO + WO");
+    expect(auditTabSources("invoices")).toBeNull();
+    expect(auditTabSources("payments")).toBeNull();
   });
 });
 
@@ -266,6 +240,22 @@ describe("dates and facets", () => {
     ]);
     expect(auditFacetOptions(rows, (r) => r.expense_type)).toEqual([]);
   });
+
+  it("facet options with blanks count every empty value as one N/A option", () => {
+    expect(AUDIT_BLANK).toBe("N/A");
+    const rows = [invoice({ vendor_gst: "29AAAAA1111A1Z1" }), invoice(), invoice({ vendor_gst: "" })];
+    expect(auditFacetOptions(rows, (r) => r.vendor_gst, true)).toEqual([
+      { label: "29AAAAA1111A1Z1 (1)", value: "29AAAAA1111A1Z1" },
+      { label: "N/A (2)", value: "N/A" },
+    ]);
+  });
+
+  it("Vendor GST / PAN filters offer N/A; Nirmaan Billing GST never does (it falls back to Bengaluru)", () => {
+    expect([...AUDIT_BLANK_FACETS].sort()).toEqual(["vendor_gst", "vendor_pan"]);
+    const rows = [invoice({ billing_gst: "Nirmaan Bengaluru" }), invoice({ billing_gst: "" }), invoice({ billing_gst: null })];
+    const billing = auditFacetOptions(rows, (r) => r.billing_gst, AUDIT_BLANK_FACETS.has("billing_gst"));
+    expect(billing).toEqual([{ label: "Nirmaan Bengaluru (1)", value: "Nirmaan Bengaluru" }]);
+  });
 });
 
 describe("compactRupees", () => {
@@ -316,12 +306,69 @@ describe("auditBreakdown", () => {
   });
 });
 
+describe("auditFilterBadges (one badge per active table filter, above the cards)", () => {
+  const titles = { report_type: "Report Type", against: "Type", vendor: "Vendor" };
+
+  it("names each filter by its title, lists up to two values, then counts the rest", () => {
+    expect(auditFilterBadges([
+      { id: "report_type", value: ["Project data"] },
+      { id: "against", value: ["PO", "WO"] },
+      { id: "vendor", value: ["Apex Steel", "BlueLine", "Coastal Cables"] },
+    ], titles)).toEqual(["Report Type: Project data", "Type: PO, WO", "Vendor: Apex Steel, +2 more"]);
+  });
+
+  it("adds the search last, and skips an empty filter or search", () => {
+    expect(auditFilterBadges([{ id: "against", value: [] }], titles, "  apex ")).toEqual(["Search: “apex”"]);
+    expect(auditFilterBadges([], titles, "   ")).toEqual([]);
+  });
+
+  it("falls back to the column id when it has no title", () => {
+    expect(auditFilterBadges([{ id: "utr", value: "X1" }], titles)).toEqual(["utr: X1"]);
+  });
+});
+
+describe("auditKeepPickedOptions (a filter's picked value never disappears)", () => {
+  it("adds a picked value that no row holds any more as (0), after the others", () => {
+    const options = [{ label: "PO (2)", value: "PO" }];
+    expect(auditKeepPickedOptions(options, ["PO", "Non-Project Expense"])).toEqual([
+      { label: "PO (2)", value: "PO" },
+      { label: "Non-Project Expense (0)", value: "Non-Project Expense" },
+    ]);
+  });
+
+  it("returns the options unchanged when every picked value is there, or nothing is picked", () => {
+    const options = [{ label: "PO (2)", value: "PO" }];
+    expect(auditKeepPickedOptions(options, ["PO"])).toBe(options);
+    expect(auditKeepPickedOptions(options, [])).toBe(options);
+  });
+});
+
+describe("auditReportTypeSplit (the Project data / Non Project data line of the Invoices and Payments cards)", () => {
+  it("lists both kinds in order with amount and count, and the two add up to the total (credit notes negative)", () => {
+    const rows = [
+      invoice({ invoice_amount: 1000 }),
+      invoice({ invoice_amount: -200 }),
+      invoice({ report_type: "Non Project data", against: "Non-Project Expense", invoice_amount: 800 }),
+    ];
+    expect(auditReportTypeSplit(rows, (r) => r.invoice_amount)).toEqual([
+      { key: "Project data", count: 2, value: 800 },
+      { key: "Non Project data", count: 1, value: 800 },
+    ]);
+  });
+
+  it("shows a kind with no rows as ₹0 (0)", () => {
+    expect(auditReportTypeSplit([payment({ net_paid: 500 })], (r) => r.net_paid)).toEqual([
+      { key: "Project data", count: 1, value: 500 },
+      { key: "Non Project data", count: 0, value: 0 },
+    ]);
+  });
+});
+
 describe("auditAgainstFor", () => {
-  it("matches each view and tab", () => {
-    expect(auditAgainstFor("project", "orders")).toEqual(["PO", "WO"]);
-    expect(auditAgainstFor("project", "payments")).toEqual(["PO", "WO", "Project Expense"]);
-    expect(auditAgainstFor("nonproject", "invoices")).toEqual(["Non-Project Expense"]);
-    expect(auditAgainstFor("nonproject", "orders")).toEqual([]);
+  it("Orders holds PO and WO; Invoices and Payments all four types", () => {
+    expect(auditAgainstFor("orders")).toEqual(["PO", "WO"]);
+    expect(auditAgainstFor("invoices")).toEqual(["PO", "WO", "Project Expense", "Non-Project Expense"]);
+    expect(auditAgainstFor("payments")).toEqual(["PO", "WO", "Project Expense", "Non-Project Expense"]);
   });
 });
 

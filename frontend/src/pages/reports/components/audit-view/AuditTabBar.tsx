@@ -1,11 +1,11 @@
 /** Audit View: the Orders / Invoices / Payments tabs, each with its count. */
 import { cn } from "@/lib/utils";
 
-import { AUDIT_TAB_META, AUDIT_TABS, AuditTab, AuditView, AuditViewSummary, isAuditTabDisabled } from "../../utils/auditView";
+import { AUDIT_TAB_META, AUDIT_TABS, AuditTab, AuditViewSummary } from "../../utils/auditView";
 
-/** The count on a tab, from the summary; undefined until it loads (Orders has none in Non Project View). */
+/** The count on a tab, from the summary; undefined until it loads. */
 const tabCount = (key: AuditTab, summary: AuditViewSummary | null): number | undefined => {
-  if (key === "orders") return summary?.orders?.count;
+  if (key === "orders") return summary?.orders.count;
   if (key === "invoices") return summary?.invoices.count;
   return summary?.payments.count;
 };
@@ -15,7 +15,6 @@ const COMPACT_COUNT = new Intl.NumberFormat("en-IN", { notation: "compact", maxi
 const compactCount = (n: number): string => (n < 1000 ? n.toLocaleString("en-IN") : COMPACT_COUNT.format(n));
 
 interface TabBarProps {
-  view: AuditView;
   tab: AuditTab | null;
   locked: boolean;
   onSelect: (tab: AuditTab) => void;
@@ -27,17 +26,14 @@ interface TabBarProps {
  * Plain tabs -- just the name and the count -- attached to the panel below. Locked (greyed, not
  * clickable) until a date range is picked. (The "Show details" figure cards were removed, owner 2026-11-23.)
  */
-export function TabBar({ view, tab, locked, onSelect, summary, isLoading }: TabBarProps) {
+export function TabBar({ tab, locked, onSelect, summary, isLoading }: TabBarProps) {
   return (
     <div className="flex flex-col gap-1 border-b px-3 sm:px-4 lg:flex-row lg:items-end lg:gap-3">
       {/* No overflow-x-auto here: the tabs overlap the bar's bottom border by 1px (-mb-px) so the open tab
           joins the panel, and a scroll container turns that 1px into a vertical scrollbar. */}
       <div role="tablist" aria-label="Audit View tabs" className="flex min-w-0 flex-1 gap-1 sm:gap-1.5">
-        {/* A tab that does not apply to this view (Orders in Non Project View: overheads have no PO / WO)
-            is not shown at all, rather than as a greyed "n/a" tab. */}
-        {AUDIT_TABS.filter((key) => !isAuditTabDisabled(view, key)).map((key) => {
-          const notApplicable = false;
-          const disabled = locked || notApplicable;
+        {AUDIT_TABS.map((key) => {
+          const disabled = locked;
           const selected = key === tab;
           const count = tabCount(key, summary);
           return (
@@ -49,8 +45,8 @@ export function TabBar({ view, tab, locked, onSelect, summary, isLoading }: TabB
               aria-selected={selected}
               aria-controls="audit-view-panel"
               aria-disabled={disabled || undefined}
-              tabIndex={disabled ? -1 : selected || (!tab && key === AUDIT_TABS.find((t) => !isAuditTabDisabled(view, t))) ? 0 : -1}
-              title={notApplicable ? "Non-project expenses have no PO or WO" : locked ? "Pick a date range first" : undefined}
+              tabIndex={disabled ? -1 : selected || (!tab && key === AUDIT_TABS[0]) ? 0 : -1}
+              title={locked ? "Pick a date range first" : undefined}
               onClick={() => !disabled && onSelect(key)}
               className={cn(
                 // Below lg (phones, tablets, or a laptop with the sidebar open): the tabs share the row by content
@@ -71,7 +67,7 @@ export function TabBar({ view, tab, locked, onSelect, summary, isLoading }: TabB
               )}
             >
               {AUDIT_TAB_META[key].title}
-              {!locked && !notApplicable && (
+              {!locked && (
                 <span
                   className={cn(
                     "rounded-full px-1.5 py-px text-[11px] font-semibold tabular-nums",
@@ -87,7 +83,6 @@ export function TabBar({ view, tab, locked, onSelect, summary, isLoading }: TabB
                   )}
                 </span>
               )}
-              {notApplicable && <span className="text-[11px] font-normal">n/a</span>}
             </button>
           );
         })}
