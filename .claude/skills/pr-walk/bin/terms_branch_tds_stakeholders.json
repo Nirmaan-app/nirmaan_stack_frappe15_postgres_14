@@ -1,0 +1,21 @@
+[
+ ["TDS (here)", "Technical Data Sheet: a maker's sheet for one product. Not the tax called TDS."],
+ ["TDS Repository", "The company-wide list of TDS items (category, work package, make, the sheet itself)."],
+ ["Project TDS setup", "The per-project form (Configure TDS Repository / Edit Details) that names the project's Client, Architect, Consultant, General Contractor and MEP Contractor, with their logos."],
+ ["Setup box", "One of those role boxes in the project TDS setup. With this branch it picks a company from the TDS Stakeholders list instead of taking a typed name."],
+ ["TDS Stakeholders", "The new company list behind the setup boxes. Each company has a name, one or more Types (Client, Architect, Consultant, GC, MEP Contractor) and an optional logo."],
+ ["Type", "The role a company can play. A company may hold more than one Type; a setup box lists only the companies of its Type."],
+ ["Seed", "The one-time patch that fills TDS Stakeholders from every project's existing TDS setup, merging the same name across projects."],
+ ["Manager tab", "The TDS Repository tab where Admin edits, adds and deletes TDS Stakeholders. PMO may only view and add."],
+ ["Import TDS", "A button on a project's TDS tab that lists another project's TDS rows, so they can be put in a cart and sent as requests to this project."],
+ ["Source project", "The project whose TDS rows Import TDS lists."],
+ ["Row verdict", "What Import TDS says of one source row: can be picked, already on this project, legacy, not in the repository, datasheet missing, Admin/PMO only, or replaces a rejected row."],
+ ["Admin/PMO only", "A source row only Admin or PMO may import (a custom or new-make row). A PM sees it locked."],
+ ["Legacy row", "An old TDS row made before the current request flow; Import TDS does not offer it."],
+ ["New Make", "A TDS row for a make that is not yet in the repository for that item."],
+ ["Cart / Send", "The rows ticked in Import TDS, and the button that sends them to the project as TDS requests in one go."],
+ ["Before / After", "Before is develop at 64e696ddb, where the branch starts. After is the branch's own code (tds/stakeholders at c80cbad52)."],
+ ["PM / PMO", "Project Manager (sees only own projects) and Project Management Office (sees every project)."],
+ ["Role check", "A test that one role sees, or does not see, what the branch says it should."],
+ ["Must / Should / Nit / Note", "How serious a pinned point is: must fix before merge, should fix, small polish, or just worth knowing."]
+]
