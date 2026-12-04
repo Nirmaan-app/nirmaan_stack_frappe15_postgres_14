@@ -91,6 +91,8 @@ def _feature_rows(args: tuple[str, dict, str]) -> list[dict]:
 
 
 def features(data: Path, workers: int, out) -> None:
+    """Write one CSV row per parsed row of every dataset BoQ to `out`: its cells and formatting, the reviewer's
+    answer, and whether replay_eval scores it."""
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
     w = None
@@ -158,6 +160,7 @@ def paired_diff(boqs: dict, before: list[dict], after: list[dict]) -> Counter:
 
 
 def main() -> None:
+    """Command line: features or diff (see the module docstring)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["features", "diff"])
     ap.add_argument("--data", required=True, type=Path)

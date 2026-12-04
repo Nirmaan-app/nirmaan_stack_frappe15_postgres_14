@@ -155,6 +155,8 @@ def _render_sheet(job: tuple[int, str, str, frozenset]) -> dict | None:
 
 def prepare(data: Path, run: str, split: str, sample: int, seed: int, workers: int,
             sheets_file: Path | None = None, effort: str | None = None) -> None:
+    """Pick the run's sheets (a seeded sample of the split, or a fixed list), replay the parser, build the examples
+    library and every chunk prompt, and write DIR/ai/<run>/: requests.jsonl, sheets.json and meta.json."""
     A, G = _ai_modules()
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
@@ -331,6 +333,8 @@ def apply_check(rows: list[dict], suggestions: list[dict]) -> dict:
 
 
 def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) -> Counter:
+    """Counts for one repeat of a run (see the module docstring for each count). A sheet with a failed chunk is
+    scored without Claude; a revision row copied from the previous version is never flagged, as on the screen."""
     boqs = json.loads((data / "dataset.json").read_text())
     frozen = {k: set(v) for k, v in json.loads((data / "frozen.json").read_text()).items()}
     out = data / "ai" / run
@@ -360,6 +364,8 @@ def score_run(data: Path, run: str, no_claude: bool = False, repeat: int = 1) ->
             if t["skip"] or t["final_label"] in NO_STRUCTURE or t["excel_row"] not in by_excel:
                 continue
             label, par, tflag, pflag, c_label, c_par = view[by_excel[t["excel_row"]]]
+            if t["copied"]:     # review_flags.row_flags: a copied revision row has no flag
+                tflag = pflag = False
             px = None if par is None else excel_of[par]
             row_key = f"{sheet_key}|{t['excel_row']}"
             lu, pu, lok, pok = row_verdict(t, (label, px), row_key in frozen["unseen_label"],
@@ -416,6 +422,7 @@ def score(data: Path, runs: list[str]) -> None:
 
 
 def main() -> None:
+    """Command line: prepare, smoke, submit, collect or score (see the module docstring)."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["prepare", "smoke", "submit", "collect", "score"])
     ap.add_argument("--data", required=True, type=Path)
