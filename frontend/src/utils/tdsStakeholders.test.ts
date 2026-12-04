@@ -236,7 +236,7 @@ describe("Type tag colours", () => {
 
 describe("withListTypes (the manager's Edit gets the company's Types)", () => {
   it("adds the Types the full list has for a table row, which carries only the old single Type", () => {
-    const row = { name: "TDS-STK-00009", stakeholder_name: "Made-up Works", stakeholder_type: "GC Contractor", logo: null };
+    const row: TdsStakeholder = { name: "TDS-STK-00009", stakeholder_name: "Made-up Works", stakeholder_type: "GC Contractor", logo: null };
     const typesByName = new Map([["TDS-STK-00009", ["Project Manager", "GC Contractor"] as StakeholderType[]]]);
     expect(stakeholderTypes(withListTypes(row, typesByName))).toEqual(["Project Manager", "GC Contractor"]);
     expect(stakeholderTypes(withListTypes(row, new Map()))).toEqual(["GC Contractor"]);
