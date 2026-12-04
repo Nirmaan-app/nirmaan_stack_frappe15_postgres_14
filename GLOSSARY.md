@@ -582,6 +582,23 @@ The catalogue is three levels deep: an **Items SKU** belongs to a **TDS Item** (
 - **Project TDS Setting** — a project's report branding: client, architect, consultant and contractor
   names and logos, used on the report cover.
 
+- **TDS Stakeholder** — a company in the shared list a Project TDS Setting's six boxes (Client, Project
+  Manager, Architect, Consultant, GC Contractor, MEP Contractor) pick from: a name, a Type and an optional
+  logo. The Type only helps find it; any box may pick any company. Two names equal apart from capitals and
+  extra spaces are the same company. A project keeps **its own copy** of the name and logo it picked, so a
+  change to the list never reaches a project already set up. A new setup's MEP Contractor starts as
+  Nirmaan. Anyone who can edit a setup can add one; only an Admin changes or removes one. (Owner, 2026-12-03.)
+  *Avoid*: stakeholder master, company master, vendor (for this).
+
+- **Import TDS from Other Project** — copying rows of another project's TDS list into this project's
+  request cart as **new requests**: a pick takes its Repository Entry's datasheet today; a New Make or
+  Project Custom Item brings a **copy** of its own datasheet. The source's status, Client Status and
+  request id are never carried over, and nothing is saved until the cart is sent, with the send's usual
+  checks. Only those who may request new (Admin, Software Developer, PMO Executive) may import a New Make or
+  Project Custom row; others see it greyed. Rows from before August 2026 are not listed (the
+  dialog only says how many). (Owner, 2026-12-03; 2026-12-04.)
+  *Avoid*: copy project TDS, clone TDS, TDS transfer.
+
 - **Unlinked TDS Item** — a TDS Item in the shared catalogue with **no member SKUs**. It is inferred from
   having zero members, not from a flag. Legacy `CUS-` catalogue rows became Unlinked TDS Items.
   *Avoid*: Custom Item, custom group.
