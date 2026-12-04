@@ -74,6 +74,9 @@ export interface CardInvoiceValues extends Partial<Record<BillFigureField, strin
     invoice_attachment: string;
     invoice_ref: string | null;
     invoice_date: string | null;
+    /** How many picked files were joined into a new `invoice_attachment`; left out for one. Two or more make its
+     *  Expense bill Not checked (owner, 2026-12-05). */
+    bill_count?: number;
 }
 
 interface InvoiceFormState {
@@ -212,10 +215,11 @@ export const UpdateInvoiceDetailsDialog: React.FC<UpdateInvoiceDetailsDialogProp
                     invoice_attachment: dataToUpdate.invoice_attachment ?? existingAttachmentUrl ?? "",
                     invoice_ref: dataToUpdate.invoice_ref,
                     invoice_date: dataToUpdate.invoice_date || null,
+                    ...(pickedFiles.length > 1 ? { bill_count: pickedFiles.length } : {}),
                     ...(showFigures ? billFiguresPayload(figures) : {}),
                 });
             } else {
-                await saveEdit(expense.name, dataToUpdate);
+                await saveEdit(expense.name, dataToUpdate, pickedFiles.length);
             }
             // The dialog stays open, spinner showing, until the screen has its fresh list (owner, 2026-12-03): it closes
             // only once everything is done, so the saved row is already gone from the list behind it. The save itself

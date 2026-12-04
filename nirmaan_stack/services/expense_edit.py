@@ -14,12 +14,13 @@ from nirmaan_stack.services.expense_decision import assert_may_edit
 from nirmaan_stack.services.outflow_import.ledgers import EXPENSE_DOCTYPES
 
 
-def save_expense_edit(doctype: str, name: str, values: dict, user: str) -> None:
+def save_expense_edit(doctype: str, name: str, values: dict, user: str, bill_count: int = 1) -> None:
     """`values` saved on Expense `name` through the document door with `user`'s permissions, so `guard_hand_save` holds
     them to `edit_access`. A new invoice file among them is not written by that save: once `user` may change the
     invoice (`assert_may_edit`), it becomes the Expense's Expense bill, waiting like any other a person uploads
-    (`expense_bills.receive.put_invoice`). Clearing the file, or a file on an Expense that takes no bill, is part of the
-    save; a cleared file retires the Expense's bills (`expense_bills.receive.retire_removed_invoice`). Never commits."""
+    (`expense_bills.receive.put_invoice`), holding `bill_count` bills. Clearing the file, or a file on an Expense that
+    takes no bill, is part of the save; a cleared file retires the Expense's bills
+    (`expense_bills.receive.retire_removed_invoice`). Never commits."""
     if doctype not in EXPENSE_DOCTYPES:
         frappe.throw(_("{0} is not an expense ledger.").format(doctype))
     doc = frappe.get_doc(doctype, name, for_update=True)
@@ -36,4 +37,4 @@ def save_expense_edit(doctype: str, name: str, values: dict, user: str) -> None:
     if removes_file:
         retire_removed_invoice(doc)
     if lands_bill:
-        put_invoice(doc, {"invoice_attachment": new_file}, user)
+        put_invoice(doc, {"invoice_attachment": new_file}, user, bill_count=bill_count)

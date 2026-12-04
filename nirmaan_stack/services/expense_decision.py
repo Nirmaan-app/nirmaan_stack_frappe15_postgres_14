@@ -330,6 +330,7 @@ def save_paid_invoice(
     invoice_date: str,
     user: str,
     details: dict | None = None,
+    bill_count: int = 1,
 ) -> None:
     """The Payment Done tab's Upload / Edit Inv (owner, 2026-10-31): a carve-out from `edit_access` like
     `save_raiser_invoice`, for `role_profiles.PAID_INVOICE_PROFILES` (`api/expenses/paid_invoice` checks who).
@@ -343,7 +344,7 @@ def save_paid_invoice(
     A new file on an Expense that takes a bill goes through `expense_bills.receive_bill` as an Expense bill: approved
     at once in `user`'s name when they hold `PAID_BILL_APPROVER_PROFILES` (`approves_paid_bill_at_once`), with the
     total, base and GST required in `details` (`bill_details.require_details`, spec #1812), else waiting like any other
-    (#1643); `details` is then not used. A
+    (#1643); `details` is then not used. `bill_count` is how many bills the new file holds (`receive_bill`). A
     changed number or date with the same file lands no new bill; from those same profiles it corrects the latest
     bill's own number and date too (`expense_bills.approval.correct_latest_bill`). Never commits."""
     if doctype not in EXPENSE_DOCTYPES:
@@ -372,7 +373,7 @@ def save_paid_invoice(
     # A new bill is an Expense bill (#1643, #1818); an approver's is approved at once, with the figures they gave.
     approve = replaced and bill_approver
     given = require_details(**(details or {})) if approve else None
-    landed = put_invoice(doc, values, user, approve=approve, details=given)
+    landed = put_invoice(doc, values, user, approve=approve, details=given, bill_count=bill_count)
     if not landed and bill_approver:
         correct_latest_bill(doctype, name, values["invoice_ref"], values["invoice_date"])
     if new_file:

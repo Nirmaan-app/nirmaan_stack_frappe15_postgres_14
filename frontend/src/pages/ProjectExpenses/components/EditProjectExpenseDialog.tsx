@@ -264,7 +264,7 @@ export const EditProjectExpenseDialog: React.FC<EditProjectExpenseDialogProps> =
             // Only what the server lets this caller change (the payment date / ref are never sent).
             const dataToUpdate = Object.fromEntries(Object.entries(changes).filter(([field]) => mayEdit(field)));
 
-            await saveEdit(expenseToEdit.name, dataToUpdate);
+            await saveEdit(expenseToEdit.name, dataToUpdate, newInvoiceFiles.length);
             await payTo.apply(payee);
             toast({ title: "Success", description: "Expense updated successfully.", variant: "success" });
             closeDialog();

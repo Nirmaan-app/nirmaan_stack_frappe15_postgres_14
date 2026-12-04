@@ -307,7 +307,7 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         try {
             // Only what the server lets this caller change.
             const allowed = Object.fromEntries(Object.entries(dataToUpdate).filter(([field]) => mayEdit(field)));
-            await saveEdit(expenseToEdit.name, allowed);
+            await saveEdit(expenseToEdit.name, allowed, newInvoiceAttachmentFiles.length);
             await payTo.apply(payee);
             toast({ title: "Success!", description: "Non-project expense updated successfully!", variant: "success" });
             closeDialog();

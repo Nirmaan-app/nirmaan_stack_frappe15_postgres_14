@@ -154,7 +154,7 @@ INVOICE_FIELDS = ("invoice_date", "invoice_ref", "invoice_attachment")
 
 
 def put_invoice(
-    doc, invoice: dict, user: str, *, approve: bool = False, details: BillDetails | None = None
+    doc, invoice: dict, user: str, *, approve: bool = False, details: BillDetails | None = None, bill_count: int = 1
 ) -> str | None:
     """Put `invoice` on Expense `doc` (read `FOR UPDATE` by the caller) and save it elevated: the one way a person's
     invoice reaches an Expense (#1818: Mark as Paid, the Payment Done upload, the raiser adding it later, the edit
@@ -162,7 +162,8 @@ def put_invoice(
 
     `invoice` holds any of `INVOICE_FIELDS`: a field given replaces the stored one, a blank one clears it, a field
     left out keeps it. A new file on an Expense that takes a bill (`takes_expense_bill`) is filed by `receive_bill` as
-    its Expense bill, with `approve` and `details` as there; anything else (the number or date alone, a cleared file, a
+    its Expense bill, with `approve`, `details` and `bill_count` as there (a dialog's files joined into one PDF send
+    their count, owner 2026-12-05); anything else (the number or date alone, a cleared file, a
     refund's or Porter expense's file) is written as given. A cleared file retires the Expense's bills
     (`retire_removed_invoice`). Never commits."""
     for field in INVOICE_FIELDS:
@@ -175,7 +176,9 @@ def put_invoice(
         doc.invoice_date = invoice["invoice_date"]
     new_file = invoice.get("invoice_attachment")
     if new_file and new_file != (doc.invoice_attachment or "") and takes_expense_bill(doc):
-        return receive_bill(doc, new_file, doc.invoice_ref, doc.invoice_date, user, approve=approve, details=details)
+        return receive_bill(
+            doc, new_file, doc.invoice_ref, doc.invoice_date, user, bill_count, approve=approve, details=details
+        )
     removed = "invoice_attachment" in invoice and not new_file and bool(doc.invoice_attachment)
     if "invoice_attachment" in invoice:
         doc.invoice_attachment = new_file

@@ -19,10 +19,11 @@ from nirmaan_stack.services.expense_edit import save_expense_edit as save_edit
 
 
 @frappe.whitelist(methods=["POST"])
-def save_expense_edit(doctype: str, name: str, values) -> dict:
+def save_expense_edit(doctype: str, name: str, values, bill_count: int = 1) -> dict:
     """Save `values` (fields of Expense `name`, a dict or its JSON; a null clears a field) on `doctype` (Project
     Expenses or Non Project Expenses). A new `invoice_attachment` lands an Expense bill, Pending and read like any
-    other bill a person uploads.
+    other bill a person uploads. `bill_count` is how many picked files the dialog joined into that file: two or more
+    make the bill Not checked at once, never read (`expense_bills.receive.receive_bill`).
 
     Example: `{"doctype": "Project Expenses", "name": "PE-0042", "values": {"description": "Diesel",
     "invoice_attachment": "/private/files/bill.pdf", "invoice_ref": "INV-9"}}` -> `{"name": "PE-0042"}`.
@@ -31,6 +32,6 @@ def save_expense_edit(doctype: str, name: str, values) -> dict:
         values = json.loads(values)
     if not isinstance(values, dict):
         frappe.throw("values must be an object of fields.")
-    save_edit(doctype, name, values, frappe.session.user)
+    save_edit(doctype, name, values, frappe.session.user, bill_count)
     frappe.db.commit()
     return {"name": name}

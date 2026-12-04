@@ -121,17 +121,19 @@ def attach_card_invoice(
     invoice_ref: str | None = None,
     invoice_date: str | None = None,
     doctype: str = NON_PROJECT_EXPENSE,
+    bill_count: int = 1,
 ) -> dict:
     """File `invoice_attachment` (a File URL already uploaded against the expense) as card spend `expense`'s
     invoice, on ledger `doctype` (a moved card spend is a Project Expense); `invoice_ref` and `invoice_date` are
     optional (a food receipt may have neither). The spend then leaves the list. Refused: no file, a future date, not
     a card spend, already invoiced or marked No invoice.
+    `bill_count`: how many picked files the dialog joined into the file; two or more make its bill Not checked.
 
     Example: `{"expense": "NPE-0042", "invoice_attachment": "/private/files/zomato.pdf"}` -> `{"name": "NPE-0042"}`.
     """
     user = require_upload_access()
     doc, facts = _locked_facts(expense, doctype)
-    return save_invoice(doc, facts, invoice_attachment, invoice_ref, invoice_date, user)
+    return save_invoice(doc, facts, invoice_attachment, invoice_ref, invoice_date, user, bill_count)
 
 
 @frappe.whitelist(methods=["POST"])

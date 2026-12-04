@@ -22,7 +22,8 @@ from nirmaan_stack.api.expenses.all_expense_bills import get_all_expense_bills
 from nirmaan_stack.api.expenses.expense_bill_approval import get_pending_expense_bills
 from nirmaan_stack.api.expenses.expense_edit import save_expense_edit
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
-from nirmaan_stack.api.expenses.test_card_invoices import NPE, CardInvoiceCase
+from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice
+from nirmaan_stack.api.expenses.test_card_invoices import NPE, PROCUREMENT, CardInvoiceCase
 from nirmaan_stack.api.expenses.test_expense_bills import (
     APPROVER_FIGURES,
     READ_SPLIT,
@@ -110,6 +111,55 @@ class TestTheEditDialogs(OrdinaryExpenseCase):
         frappe.db.rollback()
         self.assertEqual(bills_of(NPE, expense), [])
 
+
+
+class TestAJoinedInvoice(OrdinaryExpenseCase):
+    """Two or more files picked in an expense dialog are joined into one PDF, and the save sends how many (owner,
+    2026-12-05): its Expense bill is Not checked at once, against the expense's own amount, and never read, as a
+    Cashbook bill merged from several bill links is. One file is read as any bill is."""
+
+    def test_one_file_from_the_edit_dialog_is_read(self):
+        expense = self._ordinary()
+
+        self._as(self._editor(ACCOUNTANT), save_expense_edit, NPE, expense,
+                 {"invoice_attachment": cloud_url("one.pdf")}, bill_count=1)
+
+        [bill] = bills_of(NPE, expense)
+        self.assertEqual(bill.bill_check, "Checking")
+        self.assertEqual(readings_queued(self.jobs), [("long", bill.name)])
+
+    def test_two_files_joined_in_the_edit_dialog_are_not_checked_and_never_read(self):
+        expense = self._ordinary()
+
+        self._as(self._editor(ACCOUNTANT), save_expense_edit, NPE, expense,
+                 {"invoice_attachment": cloud_url("joined.pdf"), "invoice_ref": "J-2"}, bill_count=2)
+
+        [bill] = bills_of(NPE, expense)
+        self.assertEqual((bill.bill_check, bill.status, float(bill.line_amount), bill.invoice_no),
+                         ("Not checked", "Pending", 2360.0, "J-2"))
+        self.assertEqual(readings_queued(self.jobs), [])
+
+    def test_two_files_joined_on_payment_done_are_not_checked_and_approved_with_the_figures_given(self):
+        expense = self._ordinary(status="Paid", amount=1180)
+        lead = self.users.make(ACCOUNTANT_LEAD)
+
+        self._as(lead, set_paid_expense_invoice, NPE, expense, self._upload(lead), "J-3", TYPED_DATE,
+                 bill_count=2, **APPROVER_FIGURES)
+
+        [bill] = bills_of(NPE, expense)
+        self.assertEqual((bill.bill_check, bill.status, bill.approved_by), ("Not checked", "Approved", lead))
+        self.assertEqual((float(bill.invoice_base_amount), float(bill.invoice_gst_amount)), (1000.0, 180.0))
+        self.assertEqual(readings_queued(self.jobs), [])
+
+    def test_two_files_joined_for_a_card_spend_are_not_checked(self):
+        spend = self._expense(self.statement)
+
+        self._as(self.users.make(PROCUREMENT), attach_card_invoice, spend, cloud_url("joined-card.pdf"),
+                 bill_count=2)
+
+        [bill] = bills_of(NPE, spend)
+        self.assertEqual(bill.bill_check, "Not checked")
+        self.assertEqual(readings_queued(self.jobs), [])
 
 class TestMarkAsPaid(OrdinaryExpenseCase):
     def test_the_invoice_given_with_mark_as_paid_becomes_a_pending_bill_compared_with_the_expense_amount(self):

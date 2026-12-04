@@ -55,6 +55,7 @@ def set_paid_expense_invoice(
     invoice_gst_amount: str | None = None,
     supplier_name: str | None = None,
     supplier_gstin: str | None = None,
+    bill_count: int = 1,
 ) -> dict:
     """Set the invoice of Paid expense `expense` (`doctype`: Project Expenses or Non Project Expenses),
     replacing any it had. `invoice_attachment` is the File URL already on it, or one the caller just uploaded
@@ -62,7 +63,8 @@ def set_paid_expense_invoice(
 
     When the new bill is approved at once (`get_paid_invoice_form`), `invoice_amount` (the total),
     `invoice_base_amount` and `invoice_gst_amount` are required too (GST may be 0) and `supplier_name` and
-    `supplier_gstin` are kept; otherwise they are not used.
+    `supplier_gstin` are kept; otherwise they are not used. `bill_count` is how many picked files the dialog joined
+    into the file: two or more make its bill Not checked at once, never read.
 
     Example: `{"doctype": "Non Project Expenses", "expense": "NPE-0042", "invoice_attachment":
     "/private/files/bill.pdf", "invoice_ref": "INV-77", "invoice_date": "2026-10-30", "invoice_amount": 1180,
@@ -76,6 +78,6 @@ def set_paid_expense_invoice(
         "supplier_name": supplier_name,
         "supplier_gstin": supplier_gstin,
     }
-    save_paid_invoice(doctype, expense, invoice_attachment, invoice_ref, invoice_date, user, details)
+    save_paid_invoice(doctype, expense, invoice_attachment, invoice_ref, invoice_date, user, details, bill_count)
     frappe.db.commit()
     return {"name": expense}

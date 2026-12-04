@@ -98,13 +98,15 @@ export const SAVE_EXPENSE_EDIT_API = "nirmaan_stack.api.expenses.expense_edit.sa
  * The save of an Expense's edit dialogs (Edit Project / Non-Project Expense, Update Invoice Details, the pay dialog's
  * plain update), in place of the REST resource API (#1818): the server saves the fields with the caller's
  * permissions, and a new invoice file becomes the Expense's Expense bill. `values` take null to clear a field.
+ * `billCount` is how many picked files were joined into that new file: two or more make its bill Not checked, as a
+ * merged Cashbook bill is (`expense_bills.receive.receive_bill`).
  */
 export function useSaveExpenseEdit(doctype: ExpenseDoctype) {
   const { call, loading } = useFrappePostCall(SAVE_EXPENSE_EDIT_API);
 
   const save = useCallback(
-    async (name: string, values: Record<string, unknown>): Promise<void> => {
-      await call({ doctype, name, values });
+    async (name: string, values: Record<string, unknown>, billCount = 1): Promise<void> => {
+      await call({ doctype, name, values, bill_count: Math.max(1, billCount) });
     },
     [call, doctype],
   );
