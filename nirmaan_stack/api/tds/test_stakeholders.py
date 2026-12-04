@@ -243,9 +243,11 @@ class TestStakeholderLogos(FrappeTestCase):
 		frappe.set_user("Administrator")
 		self.stakeholders.append(added["name"])
 		stored = frappe.db.get_value(STAKEHOLDER, added["name"], ["stakeholder_name", "stakeholder_type", "logo"], as_dict=True)
+		# The old single Type is the first Type in the setup dialog's order (Consultant comes before MEP Contractor),
+		# not the first one sent: what `add_stakeholder` stores and `useAddTdsStakeholder` returns as `ordered[0]`.
 		self.assertEqual((stored.stakeholder_name, stored.stakeholder_type, stored.logo),
-						 (f"Made-up Services {self.suffix}", "MEP Contractor", upload.file_url))
-		# Several Types, in the setup dialog's order; the old single Type is the first.
+						 (f"Made-up Services {self.suffix}", "Consultant", upload.file_url))
+		# Several Types, in the setup dialog's order.
 		self.assertEqual(_types_of(added["name"]), ["Consultant", "MEP Contractor"])
 		self.assertEqual(frappe.db.get_value("File", upload.name, ["attached_to_doctype", "attached_to_name"]),
 						 (STAKEHOLDER, added["name"]))
