@@ -47,7 +47,9 @@ spend = frappe.get_doc({"doctype": NPE, "type": FALLBACK_EXPENSE_TYPE, "status":
 batch = frappe.get_doc({"doctype": "Outflow Import Batch", "source": "ICICI Credit Card Statement"}).insert(
     ignore_permissions=True).name
 line = frappe.get_doc({"doctype": "Outflow Import Row", "import_batch": batch, "transfer_id": f"WALKB{stamp}",
-                       "amount": 1180, "row_status": "Settled", "direction": "Debit"}).insert(ignore_permissions=True).name
+                       "amount": 1180, "row_status": "Settled", "direction": "Debit",
+                       # every Settled line carries how it was settled (test_review reads the newest lines DB-wide)
+                       "settlement_origin": "No suggestion"}).insert(ignore_permissions=True).name
 frappe.get_doc({"doctype": "Outflow Row Match", "import_row": line, "import_batch": batch, "transfer_id": f"WALKB{stamp}",
                 "source": "ICICI Credit Card Statement", "target_doctype": NPE, "target_name": spend,
                 "target_amount": 1180, "match_kind": "Settled", "match_basis": "card statement",

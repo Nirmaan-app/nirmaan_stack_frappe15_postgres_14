@@ -39,8 +39,9 @@ def purge_expense_bills(expenses: list[str]) -> None:
 
 #: The made-up supplier GSTINs (correct check digits, held by no real business) the bill suites read or approve. A
 #: Matched reading of one creates an Expense Vendor (spec #1812, #1819), and `purge_bill_vendors` removes only those.
-#: A suite that reads a bill with a new GSTIN adds it here, or its Expense Vendor is left behind.
-SUPPLIER_GSTIN = "29AAACZ1234Q1ZU"
+#: A suite that reads a bill with a new GSTIN adds it here, or its Expense Vendor is left behind. The verify walks use
+#: other GSTINs, so an Expense Vendor a walk leaves in the env never holds one of these.
+SUPPLIER_GSTIN = "29AAACZ4321Q1ZS"
 OTHER_SUPPLIER_GSTIN = "27AABCY9876K1ZE"
 REQUEST_SUPPLIER_GSTIN = "29ABCDE1234F1ZW"
 FIXTURE_GSTINS = (SUPPLIER_GSTIN, OTHER_SUPPLIER_GSTIN, REQUEST_SUPPLIER_GSTIN)

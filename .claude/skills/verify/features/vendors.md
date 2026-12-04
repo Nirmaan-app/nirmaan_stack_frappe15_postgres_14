@@ -14,7 +14,7 @@ Last walked (walk_vendor_work_orders.py): 2026-11-23 UTC at 4fb4ccdea, passed.
 
 Last walked (walk_vendor_msme.py): 2026-11-24 UTC at eb86b4b67, passed.
 
-Last walked (walk_vendor_gstin.py): 2026-12-03 UTC at 98182a6e1, failed.
+Last walked (walk_vendor_gstin.py): 2026-12-03 UTC at 30bbff8d1, passed.
 
 ## Sub-features
 
