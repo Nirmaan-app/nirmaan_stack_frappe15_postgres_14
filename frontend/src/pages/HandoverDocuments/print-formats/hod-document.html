@@ -929,7 +929,7 @@ html, body { font-family: 'Inter', Helvetica, Arial, sans-serif; font-size: 10px
     {#- The named parties are BOLD (owner 2026-12-04): the vendor, the project with its zone, the package
         and the client -- they are what a reader checks first. -#}
     <p class="hd-para-cert">This is to certify that work has been successfully completed by<b> {{ v(h.vendor) }}</b> at<b> {{ v(h.project) }}{% if h.zone %} ({{ v(h.zone) }}){% endif %}</b> in the field of<b> {{ v(h.package) }}</b> and has been handed over to the client<b> {{ fill(ctx.handed_over_to) }}</b> in accordance with the contract specifications and drawings.</p>
-    <p class="hd-para-cert">The Defects Liability Period commences from the date of Commissioning, up to Twelve months of period i.e., from {{ fill(ctx.dlp_from) }} to {{ fill(ctx.dlp_to) }}. During this period, the contractor will diligently address and rectify any defects, faults, or issues identified in the completed works.</p>
+    <p class="hd-para-cert">The Defects Liability Period commences from the date of Commissioning, up to Twelve months of period i.e., from <b>{{ fill(ctx.dlp_from) }}</b> to <b>{{ fill(ctx.dlp_to) }}</b>. During this period, the contractor will diligently address and rectify any defects, faults, or issues identified in the completed works.</p>
     <p class="hd-para-cert">This certificate marks the conclusion of the Defects Liability Period, and any further issues or defects identified after this date will be subject to the standard warranty provisions outlined in the construction contract.</p>
     {{ authorized_signature() }}
 
