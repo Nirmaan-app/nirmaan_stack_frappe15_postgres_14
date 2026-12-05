@@ -7,7 +7,6 @@ import { Category } from "@/types/NirmaanStack/Category";
 import { Items } from "@/types/NirmaanStack/Items";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
 import type { Address } from "@/types/NirmaanStack/Address";
-import { VENDOR_DOCTYPE } from "../vendors.constants";
 import { useApiErrorLogger } from "@/utils/sentry/useApiErrorLogger";
 
 

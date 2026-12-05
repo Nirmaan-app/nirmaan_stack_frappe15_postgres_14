@@ -1,0 +1,11 @@
+[
+ ["Vendor Code", "A short code read from a vendor's GSTIN: the 6th character (PAN holder type, e.g. C Company, F Firm, P Individual), the 1st-2nd (state code), the 8th-11th (the PAN's 4 digits) and the 13th. 29AARCA4819R2ZN gives C-29-4819-2. Blank with no GSTIN. Two vendors may share one."],
+ ["GSTIN", "A vendor's 15-character GST number: state code, the PAN, an entity number, Z and a check digit."],
+ ["Backfill", "The patch v3_0.backfill_vendor_code: it wrote the code once for every vendor that existed before the field."],
+ ["PO/WO Vendors", "The Vendors list's first tab: every vendor a PO or Work Order is raised on (Material, Service, Material & Service). Its count sits beside the label."],
+ ["Expense Vendors", "Vendors made from an expense bill's GSTIN (type Expense Vendor), on their own tab, which has no Type column."],
+ ["Expense Vendors to clean up", "Expense Vendors no bill or Porter Invoice links, for Admin and the Accountants to remove. Unchanged by these commits."],
+ ["Audit View", "Reports › Audit View: Orders, Invoices and Payments for a date range, one row per record, with column filters, a search box and Export."],
+ ["N/A (filter)", "The column-filter choice for an empty cell. The cell itself shows —."],
+ ["Before / after", "Before is develop at 1c25e7fa6 (no Vendor Code); after is 2411b7deb. Both envs hold the same backup."]
+]
