@@ -264,6 +264,8 @@ def _zone_parts(key: str, fd: dict, info: dict, system, library) -> dict:
 	# The form's own date, or BLANK (owner 2026-10-06): an empty date is written on the paper by hand,
 	# never filled with the day it happened to be downloaded.
 	parts: dict = {"header": _header(info, system, fd.get("date") or None)}
+	# The zone's own address when one was typed, else the project's (`zones.zone_location`).
+	parts["header"]["location"] = zones.zone_location(fd, info["location"])
 	if key == "attic_stock_list":
 		parts["rows"] = _pad(fd.get("rows"), BLANK_ROWS[key])
 	elif key == "key_list":

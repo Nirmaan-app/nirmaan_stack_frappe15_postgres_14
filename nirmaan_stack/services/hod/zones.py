@@ -39,6 +39,19 @@ ZONE_DOCUMENTS = frozenset(
 # Keys that describe the whole document, not one zone: kept at the top level, handed to every zone.
 SHARED_KEYS = ("included",)
 
+# The zone's own LOCATION (owner 2026-12-05): a zone can sit at another address than the project's, so
+# each zone may hold its own `location` text, typed on the screen. It is a zone key like `date` -- at the
+# top level of a document without zones. Empty or missing means the project's address, so every document
+# saved before this prints exactly as it did.
+LOCATION_KEY = "location"
+
+
+def zone_location(form: dict, project_location: str | None) -> str:
+	"""The address a zone prints: its own typed `location`, else the project's address."""
+	typed = form.get(LOCATION_KEY) if isinstance(form, dict) else None
+	typed = typed.strip() if isinstance(typed, str) else ""
+	return typed or project_location or ""
+
 ZONE_WISE_KEY = "zoneWise"
 ZONES_KEY = "zones"
 _ZONE_OWN_KEYS = ("id", "label")

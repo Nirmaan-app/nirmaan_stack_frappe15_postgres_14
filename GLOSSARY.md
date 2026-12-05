@@ -516,6 +516,18 @@ Two separate holds sit on a Vendor. They share the word "hold" and nothing else 
 
 - **Manual Snag** — a Snag entered by hand rather than imported, belonging to no Batch. It behaves identically to an imported Snag in every other respect.
 
+## Handover documents (HOD)
+
+- **Zone (of a handover document)** — one part of the site (a floor, block or area) that a zone document is
+  filled for separately: Inventory List, Attic Stock List, Key List, Maintenance Checklist, Equipment Warranty
+  and Completion Certificate. Each zone prints as its own sheet. A document with one zone is saved exactly as
+  before zones existed. Not the **Area (of a Snag)**. *Avoid*: section, block (as a term).
+
+- **Location (of a zone)** — the address a zone's sheet prints in its LOCATION row. It is the project's address
+  unless someone types another one in the zone's Location box; only a different address is saved, so an
+  untouched zone keeps following the project's address. The Completion Certificate prints no Location.
+  *Avoid*: site address, zone address.
+
 ## Technical Data Sheets (TDS)
 
 ⚠️ **"TDS" names two unrelated things in this system.** This section is the **Technical Data Sheet**:

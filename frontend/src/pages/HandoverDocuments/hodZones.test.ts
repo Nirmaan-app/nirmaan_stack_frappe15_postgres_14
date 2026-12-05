@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   isZoneWise,
+  LOCATED_DOCUMENTS,
   matchingZone,
   readZones,
+  shownLocation,
   withNewZones,
+  withTidyLocation,
   withZoneForm,
   withZoneMoved,
   writeZones,
@@ -216,5 +219,56 @@ describe("matchingZone", () => {
 
   it("is undefined when there are no zones", () => {
     expect(matchingZone([], "Ground Floor")).toBeUndefined();
+  });
+});
+
+describe("a zone's location", () => {
+  const PROJECT = "MG Road, Bengaluru-Karnataka-560001";
+
+  it("is offered on the five zone documents that print a LOCATION row, not the Completion Certificate", () => {
+    expect([...LOCATED_DOCUMENTS].sort()).toEqual(
+      [...ZONE_DOCUMENTS].filter((k) => k !== "completion_certificate").sort(),
+    );
+  });
+
+  it("shows the project address until someone types", () => {
+    expect(shownLocation(INVENTORY, PROJECT)).toBe(PROJECT);
+    expect(shownLocation({ ...INVENTORY, location: "Hosur" }, PROJECT)).toBe("Hosur");
+    // Emptied by the user: the box stays empty (the help text says the project address prints).
+    expect(shownLocation({ location: "" }, PROJECT)).toBe("");
+  });
+
+  it("stores a different address, trimmed", () => {
+    expect(withTidyLocation({ ...INVENTORY, location: "  Plot 12, SIPCOT, Hosur " }, PROJECT)).toEqual({
+      ...INVENTORY,
+      location: "Plot 12, SIPCOT, Hosur",
+    });
+  });
+
+  it("stores nothing for an untouched, emptied or unchanged box", () => {
+    for (const location of [undefined, "", "   ", PROJECT, ` ${PROJECT} `, 12]) {
+      const form = location === undefined ? { ...INVENTORY } : { ...INVENTORY, location };
+      expect(withTidyLocation(form, PROJECT)).toEqual(INVENTORY);
+    }
+  });
+
+  it("does not change the form it is given", () => {
+    const form = { ...INVENTORY, location: PROJECT };
+    withTidyLocation(form, PROJECT);
+    expect(form.location).toBe(PROJECT);
+  });
+
+  it("is kept per zone when two zones are stored", () => {
+    const zones = withNewZones(readZones(INVENTORY), ["Warehouse"]);
+    const typed = withZoneForm(zones, 1, { ...zones[1].form, location: "Hosur" });
+    const stored = writeZones(typed.map((z) => ({ ...z, form: withTidyLocation(z.form, PROJECT) })));
+    const back = readZones(stored);
+    expect(back.map((z) => shownLocation(z.form, PROJECT))).toEqual([PROJECT, "Hosur"]);
+    expect((stored.zones as Record<string, unknown>[])[0]).not.toHaveProperty("location");
+  });
+
+  it("one zone keeps it at the top level, where the PDF reads it", () => {
+    const stored = writeZones(readZones({ ...INVENTORY, location: "Hosur" }));
+    expect(stored).toEqual({ ...INVENTORY, location: "Hosur" });
   });
 });

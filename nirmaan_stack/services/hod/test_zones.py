@@ -123,5 +123,35 @@ class TestZoneWiseShape(unittest.TestCase):
 		self.assertEqual(zones.zone_forms(data), [{"id": "", "label": "", "form": {"locations": []}}])
 
 
+class TestZoneLocation(unittest.TestCase):
+	PROJECT = "MG Road, Bengaluru-Karnataka-560001"
+
+	def test_a_document_saved_before_locations_prints_the_project_address(self):
+		self.assertEqual(zones.zone_location(INVENTORY, self.PROJECT), self.PROJECT)
+
+	def test_a_typed_location_wins_trimmed(self):
+		form = {**INVENTORY, "location": "  Plot 12, SIPCOT, Hosur  "}
+		self.assertEqual(zones.zone_location(form, self.PROJECT), "Plot 12, SIPCOT, Hosur")
+
+	def test_an_empty_or_blank_location_falls_back_to_the_project(self):
+		for typed in ("", "   ", None, 12, ["x"]):
+			self.assertEqual(zones.zone_location({"location": typed}, self.PROJECT), self.PROJECT, typed)
+
+	def test_no_project_address_and_nothing_typed_is_empty_text(self):
+		self.assertEqual(zones.zone_location({}, ""), "")
+		self.assertEqual(zones.zone_location({}, None), "")
+
+	def test_each_zone_keeps_its_own_location(self):
+		data = {
+			"zoneWise": True,
+			"zones": [
+				{"id": "z1", "label": "Tower A", **INVENTORY},
+				{"id": "z2", "label": "Warehouse", "location": "Plot 12, SIPCOT, Hosur", **INVENTORY},
+			],
+		}
+		printed = [zones.zone_location(z["form"], self.PROJECT) for z in zones.zone_forms(data)]
+		self.assertEqual(printed, [self.PROJECT, "Plot 12, SIPCOT, Hosur"])
+
+
 if __name__ == "__main__":
 	unittest.main()

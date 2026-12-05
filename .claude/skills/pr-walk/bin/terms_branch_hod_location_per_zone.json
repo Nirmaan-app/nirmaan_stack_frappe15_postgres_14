@@ -1,0 +1,9 @@
+[
+ ["Handover documents (HOD)", "The papers a project hands the client per package (HVAC, Electrical, ...): Inventory List, Key List, Maintenance Checklist, Warranty, Completion Certificate and others. Filled in the HOD Tracker and printed as PDFs."],
+ ["Zone", "One part of the site (a floor, block or area) that a handover document is filled for separately. Each zone prints as its own sheet; a document with one zone is saved exactly as before zones existed."],
+ ["Location", "The address in a sheet's LOCATION row. It is the project's address unless someone types another one in the zone's Location box; only a different address is saved, so an untouched zone keeps following the project's address."],
+ ["Location box", "New on this branch: a box beside the date on Inventory List, Attic Stock List, Key List, Maintenance Checklist and Equipment Warranty (\"Location of <zone>\" with two or more zones). The Completion Certificate prints no address and has no box."],
+ ["DLP", "Defects Liability Period: the twelve months after commissioning in which the contractor fixes defects. The Completion Certificate states its from and to dates; this branch prints them in bold."],
+ ["Mark as Done", "The handover document dialog's save button: it saves the form and marks the document Done."],
+ ["Server render", "Localhost runs the branch only, so the before side of the bold-date check is develop's print format rendered on the server for the same row, not a screen of develop."]
+]

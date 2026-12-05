@@ -489,6 +489,43 @@ through the existing `Print Format` fixture.
 **Address (settled):** the Commission print format's corporate address "No.234, 1st Floor, 9th Main, 16th Cross,
 6th Sector, HSR Layout" — the HOD Excel's "No L-376/A, 17th Cross" was outdated.
 
+## Owner rulings 2026-12-04/05: zones, a zone's Location, bold names and dates
+
+**Zones.** Six documents are filled once per zone (a floor, block or area) when the site needs it, like the
+zone-wise Commission Report: Inventory List, Attic Stock List, Key List, Maintenance Checklist, Equipment
+Warranty and Completion Certificate (`zones.ZONE_DOCUMENTS`, mirrored by `hodZones.ZONE_DOCUMENTS`). No switch:
+the dialog's "Add Zone" adds them.
+
+- One zone saves in the old shape (no zones key). Two or more save
+  `form_data = {zoneWise: true, zones: [{id, label, …the document's own fields}]}`; zone 1 keeps the entries
+  the document had. Rows saved before zones are never rewritten.
+- `included` (the Maintenance Checklist's ticked parts) describes the whole document and stays at the top
+  level (`zones.SHARED_KEYS`): the binder reads it there.
+- Print: one sheet per zone. The five documents with the header block print a ZONE row after LOCATION; the
+  Completion Certificate names the zone in its sentence, "at **PROJECT (zone)** in the field of".
+
+**A zone's Location.** The five zone documents that print a LOCATION row (`hodZones.LOCATED_DOCUMENTS`: all but
+the Completion Certificate, which prints no address) have a Location box per zone, filled in with the
+project's address (`Projects.location`).
+
+- Stored as `location` in the zone's form (top level for a document without zones), trimmed, **only when it
+  differs from the project's address** (`hodZones.withTidyLocation`). Empty, or the project's own address,
+  stores nothing, so an untouched zone keeps following the project's address if that is corrected later.
+  Keep this; do not switch to always saving the text unless the owner asks.
+- The print takes the zone's `location`, else the project's address (`zones.zone_location`, read in
+  `print_context._zone_parts`). The print format itself is unchanged: it still prints `h.location`.
+- Free text; anyone who may fill the document may change it.
+
+**Bold in the Completion Certificate.** In the certifying sentence the vendor, the project (with its zone),
+the package and the client are bold, and so are the Defects Liability Period's from and to dates, with or
+without zones. The space before a bold name sits inside the `<b>` (`by<b> X</b>`): wkhtmltopdf's justify
+shrank a space left outside it ("bySTRATOS").
+
+**One print format, three copies.** Desk's "HOD Document" print format, the fixture
+(`nirmaan_stack/fixtures/print_format.json`) and the repo copy
+(`frontend/src/pages/HandoverDocuments/print-formats/hod-document.html`) are the same HTML; change all three
+together. `api/hod/test_print_context.py` fails when the fixture and the repo copy differ.
+
 ## Build phases
 
 | # | Slice | Status |
@@ -501,6 +538,7 @@ through the existing `Print Format` fixture.
 | 4 | Library + template documents (O&M with `[blanks]`, Do's & Don'ts, Maintenance, Tools, Warranty, Completion) | built; library filled for all 11 systems, tables and all |
 | 5 | Binder + content download, pre-check, progress | built; not yet run from the button |
 | 5+ | A new system → a library record (no code); a new FORM layout → a form + a print-format block | — |
+| 6 | Zones on six documents; a Location per zone (owner rulings 2026-12-04/05 above) | built |
 
 Remaining work (browser walk-through, go-live) is tracked in `handover-documents-gaps.md`.
 

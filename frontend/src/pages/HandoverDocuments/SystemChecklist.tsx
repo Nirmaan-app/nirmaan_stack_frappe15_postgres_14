@@ -705,6 +705,7 @@ export const SystemChecklist: React.FC<SystemChecklistProps> = ({
           onOpenChange={(o) => !o && setOpenRow(null)}
           projectId={project.name}
           customerName={project.customer_name}
+          projectLocation={project.location}
           hodSystem={system.name}
           displayName={system.display_name}
           row={openRowData}

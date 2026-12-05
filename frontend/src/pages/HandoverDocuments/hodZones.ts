@@ -29,6 +29,42 @@ export const ZONE_DOCUMENTS: ReadonlySet<string> = new Set([
 /** Keys that describe the whole document, not one zone. */
 export const SHARED_KEYS: readonly string[] = ["included"];
 
+/** The zone documents whose sheet prints a LOCATION row, so the dialog offers a Location box (owner
+ *  2026-12-05: a zone can sit at another address than the project's). The Completion Certificate prints no
+ *  address. Mirrors `zones.LOCATION_KEY` / `zones.zone_location`. */
+export const LOCATED_DOCUMENTS: ReadonlySet<string> = new Set([
+  "inventory_list",
+  "attic_stock_list",
+  "key_list",
+  "maintenance_checklist",
+  "equipment_warranty",
+]);
+const LOCATION_KEY = "location";
+
+/** What the Location box shows: the zone's own text once someone has typed in it (even emptied), else
+ *  the project's address. */
+export function shownLocation(
+  form: Record<string, unknown>,
+  projectLocation: string,
+): string {
+  const typed = form[LOCATION_KEY];
+  return typeof typed === "string" ? typed : projectLocation;
+}
+
+/** The form as it is stored: a location is kept ONLY when it differs from the project's address. Empty,
+ *  or the project's own address, stores nothing -- so the sheet keeps following the project's address if
+ *  that changes later, and an untouched document is stored exactly as before. */
+export function withTidyLocation(
+  form: Record<string, unknown>,
+  projectLocation: string,
+): Record<string, unknown> {
+  const typed = form[LOCATION_KEY];
+  const text = typeof typed === "string" ? typed.trim() : "";
+  const out = omit(form, [LOCATION_KEY]);
+  if (text && text !== projectLocation.trim()) out[LOCATION_KEY] = text;
+  return out;
+}
+
 const ZONE_WISE_KEY = "zoneWise";
 const ZONES_KEY = "zones";
 
