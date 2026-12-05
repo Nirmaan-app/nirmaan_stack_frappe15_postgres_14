@@ -27,6 +27,7 @@ FULL_ACCESS_ROLES = {
     "Nirmaan Design Lead Profile",
     "Nirmaan Design Executive Profile",
     "Nirmaan HR Executive Profile",
+    "Nirmaan HR Lead Profile",
     # Company-wide WO desk, never assigned projects. It is also in FILTERED_ACCESS_ROLES
     # (via PROCUREMENT_PROFILES); this set is checked first, so full access wins.
     SERVICE_PROCUREMENT_EXECUTIVE_PROFILE,

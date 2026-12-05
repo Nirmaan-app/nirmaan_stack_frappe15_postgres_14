@@ -59,11 +59,6 @@ export const API_RECHECK_AUTO_APPROVE = "nirmaan_stack.api.invoices.recheck_auto
 export const API_RECHECK_PENDING_QUEUE = "nirmaan_stack.api.invoices.recheck_auto_approve.recheck_pending_queue";
 
 /**
- * @deprecated Use API_APPROVE_VENDOR_INVOICE instead
- */
-export const API_UPDATE_INVOICE_TASK_STATUS = "nirmaan_stack.api.tasks.update_task_status.update_invoice_task_status";
-
-/**
  * API endpoint for updating invoice reconciliation
  */
 export const API_UPDATE_INVOICE_RECONCILIATION = "nirmaan_stack.api.invoices.update_invoice_reconciliation.update_invoice_reconciliation";

@@ -104,22 +104,6 @@ export interface OutflowImportRowDocType {
 	bill_problem?: string | null
 	/** Statement Type : Data */
 	row_kind?: string | null
-	/** Stored Bill : Attach */
-	stored_bill?: string | null
-	/** Bill Check : Select */
-	bill_check?: "" | "Checking" | "Matched" | "Mismatched" | "Not read" | "Not checked" | null
-	/** Bill Check Reason : Small Text */
-	bill_check_reason?: string | null
-	/** Reading Claimed At : Datetime */
-	read_claimed_at?: string | null
-	/** Read Total : Currency */
-	read_total?: number
-	/** Read Invoice No : Data */
-	read_invoice_no?: string | null
-	/** Read Invoice Date : Date */
-	read_invoice_date?: string | null
-	/** Reader Output : JSON */
-	reader_output?: unknown | null
 	/** Cashbook Refund Partner : Data */
 	cashbook_refund_partner?: string | null
 }

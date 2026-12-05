@@ -313,23 +313,14 @@ export function NewSidebar() {
         },
       ]
       : []),
-    ...(role == "Nirmaan HR Executive Profile"
+    // HR Lead has everything HR Executive has (owner, 2026-12-03): Users and Assets.
+    ...([HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE].includes(role as string)
       ? [
         {
           key: "/users",
           icon: UsersRound,
           label: "Users",
         },
-        {
-          key: "/asset-management",
-          icon: Package,
-          label: "Assets",
-        },
-      ]
-      : []),
-    // HR Lead has every asset permission HR Executive has (owner, 2026-10-15), so the Assets link too.
-    ...(role == "Nirmaan HR Lead Profile"
-      ? [
         {
           key: "/asset-management",
           icon: Package,

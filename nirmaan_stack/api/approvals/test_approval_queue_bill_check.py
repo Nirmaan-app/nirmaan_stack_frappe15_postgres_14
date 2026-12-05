@@ -18,7 +18,7 @@ import frappe
 from nirmaan_stack.api.approvals.get_approval_queue import get_approval_queue
 from nirmaan_stack.api.expenses.expense_bill_approval import reject_expense_bill
 from nirmaan_stack.api.expenses.test_expense_bill_list import CardSpendOnTheListCase
-from nirmaan_stack.api.expenses.test_expense_bills import FakeReader, run_reading
+from nirmaan_stack.api.expenses.test_expense_bills import READ_SPLIT, FakeReader, run_reading
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.cloud_file_fixture import cloud_url
 from nirmaan_stack.services.expense_bills.bill_check import BillRead, ReadFailed
@@ -52,7 +52,7 @@ class TestAllPaymentsBillCheck(CardSpendOnTheListCase):
 
     def test_an_expense_row_shows_its_latest_bill_and_its_bill_check(self):
         _, bill = self._attach()
-        run_reading(bill, FakeReader(BillRead(Decimal("1180.40"), "INV-9", date(2026, 9, 9))))
+        run_reading(bill, FakeReader(BillRead(Decimal("1180.40"), "INV-9", date(2026, 9, 9), **READ_SPLIT)))
 
         row = self._rows()[self.spend]
 

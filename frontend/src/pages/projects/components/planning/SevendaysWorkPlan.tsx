@@ -630,13 +630,15 @@ export const SevendaysWorkPlan = ({
     // The input's own state is the source of truth, seeded once from the URL and written back to it
     // (`planningSearch`) so a searched link can be shared. It is not read back through useUrlParam, whose
     // on-mount re-read would restore a stale value after a remount.
-    const [searchText, setSearchText] = useState(() => urlStateManager.getParam("planningSearch") ?? "");
+    // Overview keeps its own search, off the URL: it neither picks up the Planning tab's search nor leaves one there.
+    const [searchText, setSearchText] = useState(() => (isOverview ? "" : urlStateManager.getParam("planningSearch") ?? ""));
     const handleSearchChange = (value: string) => {
         setSearchText(value);
-        urlStateManager.updateParam("planningSearch", value.trim() ? value : null);
+        if (!isOverview) urlStateManager.updateParam("planningSearch", value.trim() ? value : null);
     };
-    // Overview and the Milestones view show no search box, so they must not filter by a search left in the URL.
-    const showSearch = !isOverview && activeView === "activities";
+    // The search box sits with the activity filters (Planned Activities view, and Overview). The Milestones view
+    // shows none, so it must not filter by a search left in the URL.
+    const showSearch = showActivityFilters;
     const words = useMemo(() => (showSearch ? searchWords(searchText) : []), [showSearch, searchText]);
     const searchActive = words.length > 0;
 
@@ -1164,7 +1166,8 @@ export const SevendaysWorkPlan = ({
             {(showActivityFilters || !isOverview) && (
                 <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:ml-auto">
                     {showSearch && (
-                        <div className="relative w-full sm:w-64">
+                        // On Overview a phone shares the line with the date + status filters, so the box adds no line.
+                        <div className={isOverview ? "relative flex-1 min-w-[8rem] sm:flex-none sm:w-64" : "relative w-full sm:w-64"}>
                             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
                             <Input
                                 value={searchText}
@@ -1231,7 +1234,7 @@ export const SevendaysWorkPlan = ({
                             <div className="text-lg font-medium mb-1">No Plan Activities</div>
                             <div className="text-sm">There are no planned activities{filterPhrase} available in <span className="font-semibold">{activeZone}</span> zone.</div>
                         </div>
-                    ) : (showActivityFilters && totalPlannedActivities === 0 && (!isOverview || statusFilterActive)) ? (
+                    ) : (showActivityFilters && totalPlannedActivities === 0 && (!isOverview || statusFilterActive || searchActive)) ? (
                         <div className="rounded-lg border bg-gray-50 p-8 text-center text-gray-500">
                             <div className="text-base font-medium text-gray-700 mb-1">
                                 {searchActive

@@ -179,10 +179,11 @@ HR_LEAD_PROFILE = "Nirmaan HR Lead Profile"
 
 # User admins (owner, 2026-11-05; GLOSSARY.md): create users, give or change any role profile (Admin included)
 # and reset passwords -- the people who see the Users page. Nobody else, on the screen, in Desk or through the API.
+# HR Lead has everything HR Executive has (owner, 2026-12-03).
 # ENFORCEMENT boundary: `api/users.create_user` / `reset_password` and the User `validate` hook
-# (`integrations/controllers/user.py`). Mirrored client-side by `UsersRoute` in
-# `frontend/src/utils/auth/ProtectedRoute.tsx` -- keep the two in sync.
-USER_ADMIN_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, PMO_EXECUTIVE_PROFILE, HR_EXECUTIVE_PROFILE)
+# (`integrations/controllers/user.py`). Mirrored client-side by `USER_ADMIN_PROFILES` in
+# `frontend/src/constants/roles.ts` (read by `UsersRoute` in `utils/auth/ProtectedRoute.tsx`) -- keep the two in sync.
+USER_ADMIN_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, PMO_EXECUTIVE_PROFILE, HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE)
 
 # Upload / replace a Paid expense's invoice from the Payments queue's Payment Done tab (owner, 2026-10-31): the
 # queue's settle roles plus HR. The invoice file, number and date only; no other field of a Paid expense opens
@@ -195,6 +196,14 @@ PAID_INVOICE_PROFILES = PAYMENT_SETTLE_PROFILES + (HR_EXECUTIVE_PROFILE, HR_LEAD
 # spec #1637, GLOSSARY *Expense bill approval*): Admin and Accountant Lead. Anyone else's new bill there waits like
 # any other (auto-approved when Matched). Enforced in `expense_decision.save_paid_invoice`; no screen reads it.
 PAID_BILL_APPROVER_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, ACCOUNTANT_LEAD_PROFILE)
+
+# See a Vendor's Expense bills: the Vendor page's Expense Bills tab (#1824, spec #1812 story 45). Whoever may list
+# Expense bills on All Invoices, plus HR Executive, HR Lead and every procurement profile (owner rulings 2026-12-04
+# and 2026-12-05).
+# ENFORCEMENT boundary of `api/expenses/vendor_expense_bills.get_vendor_expense_bills`; the cleanup list of
+# unlinked Expense Vendors stays with `INVOICE_APPROVAL_PROFILES`. Mirrored client-side by
+# `VENDOR_EXPENSE_BILL_PROFILES` in `frontend/src/constants/roles.ts` (pinned by `test_role_mirrors`).
+VENDOR_EXPENSE_BILL_PROFILES = INVOICE_APPROVAL_PROFILES + (HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE) + PROCUREMENT_PROFILES
 
 # Set or change a person's `Nirmaan Users.department` (owner, 2026-10-12). Many roles have
 # write on Nirmaan Users (their own profile), so the doctype's role rows cannot say this;

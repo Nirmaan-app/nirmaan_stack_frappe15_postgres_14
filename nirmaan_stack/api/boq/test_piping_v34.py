@@ -46,6 +46,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq import rate_master
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import config_validation, extraction, loader
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import item_as_v81
 
@@ -794,6 +795,7 @@ class TestSlice12e2Live(FrappeTestCase):
     """LIVE site, after `loader.load_rate_master(v36, replace=True)` (batch rmbulk-a656afd62046). Read-only."""
 
     def test_live_04_the_live_catalogue_is_v36_by_content_and_serves_eleven_inputs(self):
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         v36 = _read(V36)
         a = {it["item_uid"]: it for it in v36["items"]}
         rows = frappe.get_all("BoQ Rate Master Item", filters={"discipline": "HVAC", "active": 1},

@@ -30,10 +30,6 @@ export interface ServiceRequestsDocType {
 	advance?: string | null
 	/** Project GST : Data */
 	project_gst?: string | null
-	/** Invoice Number : Data */
-	invoice_no?: string | null
-	/** Invoice Date : Date */
-	invoice_date?: string | null
 	/** Latest Payment Date : Datetime */
 	latest_payment_date?: string | null
 	/** Total Amount : Currency */
@@ -58,4 +54,8 @@ export interface ServiceRequestsDocType {
 	approved_on?: string | null
 	/** Approved By : Data */
 	approved_by?: string | null
+	/** Legacy Print Invoice Number : Data */
+	legacy_print_invoice_no?: string | null
+	/** Legacy Print Invoice Date : Date */
+	legacy_print_invoice_date?: string | null
 }

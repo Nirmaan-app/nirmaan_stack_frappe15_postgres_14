@@ -161,13 +161,13 @@ class TestRaNumbers(GeneratedInvoiceTestCase):
         self.assertEqual(self._stored(self._generate(wo, 9_000)["name"]).ra_number, 2)
 
     def test_an_older_work_order_starts_after_the_highest_ra_already_used(self):
-        wo = self._wo(invoice_no=f"INV-25-26-{self.project[-5:]}-RA-3")
+        wo = self._wo(legacy_print_invoice_no=f"INV-25-26-{self.project[-5:]}-RA-3")
         self._vendor_invoice(wo, 1_000, "Approved", invoice_no="RA-5")
         self.assertEqual(self._stored(self._generate(wo, 1_000)["name"]).ra_number, 6)
 
     def test_a_rejected_vendor_invoice_holds_no_number(self):
         """A Rejected invoice bills nothing, so its "RA-n" is not counted (ADR-0040 Amdt B)."""
-        wo = self._wo(invoice_no=f"INV-25-26-{self.project[-5:]}-RA-3")
+        wo = self._wo(legacy_print_invoice_no=f"INV-25-26-{self.project[-5:]}-RA-3")
         self._vendor_invoice(wo, 1_000, "Rejected", invoice_no="RA-5")
         self.assertEqual(self._stored(self._generate(wo, 1_000)["name"]).ra_number, 4)
 

@@ -60,7 +60,9 @@ edit changes the Expense only.
   list each waiting bill: spend date, line amount, bill total read ("--" unless Matched or Mismatched), Bill check
   with its reason, invoice number and date (the bill's own, else the ones typed on the Expense), Paid by (wallet or
   card holder), Project, Invoice Added By, a `View` link to the file, `Approve` and `Reject`.
-- `approve` Approve -> dialog with the fields labelled `Invoice number` and `Invoice date` prefilled -> Approve;
+- `approve` Approve -> dialog with the fields labelled `Invoice number` and `Invoice date` prefilled, and the bill's
+  figures (Supplier name, Supplier GSTIN, Base amount, GST, Total (incl. GST); required: total, base, GST; see
+  [Expense bill details](./expense_bill_details.md)) -> Approve;
   the row leaves. DB: Approved, `approved_by` the person, `approved_on`; number and date on the bill and the Expense;
   a Version on both.
 - `reject` Reject -> the field labelled `Reason` -> Reject; the row leaves. DB: Rejected with the reason,

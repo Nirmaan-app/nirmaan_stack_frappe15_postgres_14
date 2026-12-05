@@ -2,9 +2,8 @@ import React, { Suspense, useCallback, useEffect, useMemo, useState } from "reac
 import { useUserData } from "@/hooks/useUserData";
 import LoadingFallback from "@/components/layout/loaders/LoadingFallback";
 import { REPORTS_TABS } from './constants';
-import { useKeptReportForTab } from './hooks/useKeptReportForTab';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AuditViewReportType, DCMIRReportType, POReportOption, SROption, PaymentTDSReportType, ProjectReportType, ReportType, useReportStore, VendorReportType, CustomerReportType } from './store/useReportStore';
+import { DCMIRReportType, POReportOption, SROption, PaymentTDSReportType, ProjectReportType, ReportType, useReportStore, VendorReportType, CustomerReportType } from './store/useReportStore';
 import { getUrlStringParam } from '@/hooks/useServerDataTable';
 import { urlStateManager } from '@/utils/urlStateManager';
 import { cn } from '@/lib/utils';
@@ -90,11 +89,6 @@ const paymentTdsReportOptions: { label: string; value: PaymentTDSReportType }[] 
     { label: 'TDS Deduction', value: 'TDS Deduction' },
 ];
 
-const auditViewReportOptions: { label: string; value: AuditViewReportType }[] = [
-    { label: 'Projects Data', value: 'All Project View' },
-    { label: 'Non Projects Data', value: 'Non Project View' },
-];
-
 export default function ReportsContainer() {
     const { role, user_id } = useUserData(); // Get current user's role
     const selectedReportType = useReportStore((state) => state.selectedReportType);
@@ -162,21 +156,17 @@ export default function ReportsContainer() {
         // The dependency array is now stable and won't cause loops.
     }, [activeTab, role, initialTab, setDefaultReportType, setSelectedReportType]);
 
-    const keptReportFor = useKeptReportForTab(activeTab, selectedReportType);
     const handleTabClick = useCallback((value: string) => {
         if (activeTab !== value) {
             // When user clicks a tab, update the URL. The effects above will handle state changes.
-            // Clear report and filter params to ensure a clean state for the new tab (Audit View: its last type).
-            const keptReport = keptReportFor(value);
+            // Clear report and filter params to ensure a clean state for the new tab.
             urlStateManager.updateParam("tab", value);
-            // Set directly too: updateParam does not notify when the URL already holds this value.
-            if (keptReport) setSelectedReportType(keptReport);
-            urlStateManager.updateParam("report", keptReport);
+            urlStateManager.updateParam("report", null);
             // This is important: Clear the filters specific to the inflow table.
             urlStateManager.updateParam("inflow_report_table_filters", null);
             urlStateManager.updateParam("outflow_report_table_filters", null); // Also clear outflow filters
         }
-    }, [activeTab, keptReportFor, setSelectedReportType]);
+    }, [activeTab]);
 
     const handleReportTypeChange = (value: string) => {
         const validReportType = currentReportOptions.find(opt => opt.value === value)?.value as ReportType;
@@ -295,9 +285,9 @@ export default function ReportsContainer() {
         } else if (activeTab === REPORTS_TABS.PAYMENT_TDS) {
             const allowed = paymentTabReports(role);
             return paymentTdsReportOptions.filter(option => allowed.includes(option.value));
-        } else if (activeTab === REPORTS_TABS.AUDIT_VIEW) {
-            return AUDIT_VIEW_PROFILES.includes(role) ? auditViewReportOptions : [];
         }
+        // Audit View has no Report Type select: project and non-project rows share one table, told apart by its
+        // first column, Report Type (owner 2026-12-02).
         return [];
     }, [activeTab, role, hiddenOrderReports]);
 
@@ -409,9 +399,8 @@ export default function ReportsContainer() {
             return <BulkDownloadPage key="all" scope={ALL_PROJECTS_SCOPE} />;
         }
         if (activeTab === REPORTS_TABS.AUDIT_VIEW) {
-            // Only once the type is known: on a refresh it lands a moment late, and a type change starts the page over.
-            if (selectedReportType !== 'All Project View' && selectedReportType !== 'Non Project View') return <LoadingFallback />;
-            return <AuditViewReport view={selectedReportType === 'Non Project View' ? 'nonproject' : 'project'} />;
+            // No Report Type select (`currentReportOptions` is []): one table holds project and non-project rows.
+            return <AuditViewReport />;
         }
         if (activeTab === REPORTS_TABS.DCS_MIRS) {
             return (

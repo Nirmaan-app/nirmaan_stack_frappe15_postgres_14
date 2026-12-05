@@ -40,6 +40,7 @@ from nirmaan_stack.services.role_profiles import (
     PROJECT_MANAGER_PROFILE,
 )
 from nirmaan_stack.services.vendor_refunds import CANCELLED, RECEIVED, RECONCILIATION_PENDING
+from nirmaan_stack.services.vendor_types import an_ordinary_vendor
 
 VENDOR_REFUNDS = "Vendor Refunds"
 
@@ -62,7 +63,7 @@ class WaitingRefundFixture(unittest.TestCase):
     def setUp(self):
         frappe.set_user("Administrator")
         self.project = frappe.db.get_value("Projects", {}, "name")
-        self.vendor = frappe.db.get_value("Vendors", {}, "name")
+        self.vendor = an_ordinary_vendor().name
         self.pos, self.adjustments = [], []
         self.credit = credit_fixture.snapshot([self.vendor])
         frappe.db.commit()

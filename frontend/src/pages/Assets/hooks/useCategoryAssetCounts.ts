@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { useFrappeGetDocList } from 'frappe-react-sdk';
 
+import { unassignedAssetCount } from '@/utils/assetLostDamaged';
+
 import { ASSET_CACHE_KEYS, ASSET_MASTER_DOCTYPE } from '../assets.constants';
 
 interface CategoryCountRow {
@@ -29,8 +31,8 @@ const toMap = (rows: CategoryCountRow[] | undefined) => {
  * Asset counts per category: all assets, assets someone holds now, and Lost/Damaged ones (owner, 2026-10-31).
  * Unassigned = all - assigned - Lost/Damaged, which is the same set the summary cards count as unassigned
  * (`current_assignee` not set, not Lost/Damaged; a Lost/Damaged asset never has a holder).
- * The Categories table and the summary card's "most unassigned" list share these two queries and
- * their SWR keys, so their numbers always agree.
+ * The Categories table and the summary card's "most unassigned" list share these queries and
+ * their SWR keys, so their numbers always agree. The Categories table also shows the Lost/Damaged count.
  */
 export function useCategoryAssetCounts(enabled = true) {
     const { data: totals, isLoading: totalsLoading } = useFrappeGetDocList<CategoryCountRow>(
@@ -69,9 +71,10 @@ export function useCategoryAssetCounts(enabled = true) {
         const assignedByCategory = toMap(assigned);
         const lostDamagedByCategory = toMap(lostDamaged);
         const unassignedOf = (category: string) =>
-            Math.max(
-                (totalByCategory[category] ?? 0) - (assignedByCategory[category] ?? 0) - (lostDamagedByCategory[category] ?? 0),
-                0
+            unassignedAssetCount(
+                totalByCategory[category] ?? 0,
+                assignedByCategory[category] ?? 0,
+                lostDamagedByCategory[category] ?? 0
             );
 
         /** Every category with unassigned assets, most first, optionally limited to some categories. */
@@ -87,6 +90,8 @@ export function useCategoryAssetCounts(enabled = true) {
         return {
             totalByCategory,
             assignedByCategory,
+            lostDamagedByCategory,
+            unassignedOf,
             unassignedByCategory,
             isLoading: totalsLoading || assignedLoading || lostDamagedLoading,
         };

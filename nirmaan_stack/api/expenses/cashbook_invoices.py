@@ -111,17 +111,19 @@ def attach_cashbook_invoice(
     invoice_attachment: str,
     invoice_ref: str | None = None,
     invoice_date: str | None = None,
+    bill_count: int = 1,
 ) -> dict:
     """File `invoice_attachment` (a File URL already uploaded against the expense) as wallet spend `expense`'s
     invoice, on ledger `doctype`; `invoice_ref` and `invoice_date` are optional. The spend then leaves the list.
     Refused: no file, a future date, no Cashbook marker, already invoiced or marked No invoice.
+    `bill_count`: how many picked files the dialog joined into the file; two or more make its bill Not checked.
 
     Example: `{"expense": "PE-0042", "doctype": "Project Expenses", "invoice_attachment": "/private/files/b.pdf"}`
     -> `{"name": "PE-0042"}`.
     """
     user = require_upload_access()
     doc, facts = _locked_facts(expense, doctype)
-    return save_invoice(doc, facts, invoice_attachment, invoice_ref, invoice_date, user)
+    return save_invoice(doc, facts, invoice_attachment, invoice_ref, invoice_date, user, bill_count)
 
 
 @frappe.whitelist(methods=["POST"])

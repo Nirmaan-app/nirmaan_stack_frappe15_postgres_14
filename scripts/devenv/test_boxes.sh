@@ -124,7 +124,7 @@ rc_is 0 "agent_tail on a box without orca is a no-op"
 
 # ---- task.sh and handoff.sh, on a temp laptop repo (it holds the task records) and a checkout of it per box
 L="$T/laptop"; mkdir -p "$L/scripts/devenv"
-cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$L/scripts/devenv/"
+cp "$HERE/boxes.sh" "$HERE/task.sh" "$HERE/handoff.sh" "$HERE/landed.sh" "$HERE/develop.sh" "$HERE/brief_skills.py" "$HERE/dod.py" "$L/scripts/devenv/"
 cat > "$L/scripts/devenv/devenv.sh" <<'EOF'
 #!/bin/bash
 # Stands in for devenv.sh on a test box: an env is a worktree of the box's checkout.
@@ -263,8 +263,8 @@ line '^t4 +air$' "list shows a recorded task"; line '^legacy +no record$' "list 
 line '^gone +contabo \(no laptop branch\)$' "list shows a record whose laptop branch is gone"
 log_lacks "ssh" "list never uses SSH"
 
-# ---- data.sh send; the air box's data.sh is a stand-in that reports what restore got
-cp "$HERE/data.sh" "$L/scripts/devenv/"
+# ---- data.sh send; the air box's data.sh is first a stand-in, so its scripts/devenv differs from the laptop's
+cp "$HERE/data.sh" "$HERE/devenv_tree.py" "$L/scripts/devenv/"
 printf '#!/bin/bash\necho "restore got $1 $2 $3"\n' > "$AIR/scripts/devenv/data.sh"; chmod +x "$AIR/scripts/devenv/data.sh"
 echo "dump" > "$T/nirmaan-backup-test.tar.gz"
 send() { run env ${TASK_ENV:-} /bin/bash "$L/scripts/devenv/data.sh" send "$@"; }
@@ -274,8 +274,16 @@ TASK_ENV="STUB_DOWN=1" send air "$T/nirmaan-backup-test.tar.gz"
 rc_is 3 "data.sh send to an unreachable box is exit 3"; has "Nothing was changed" "data.sh send says nothing changed"
 fresh_log
 send air "$T/nirmaan-backup-test.tar.gz"
-rc_is 0 "data.sh send to air"; has "box   air (me@air-test), checkout ~/work/y/variants/master   [named]" "data.sh send prints the box line"
-has "restore got restore $T/boxes/me@air-test/incoming/nirmaan-backup-test.tar.gz --yes" "restore runs from the box's checkout on the copied backup"
+rc_is 1 "data.sh send to a box whose scripts/devenv differs stops"; has "differs from this laptop's" "the stop says why"
+has "box   air (me@air-test), checkout ~/work/y/variants/master   [named]" "data.sh send prints the box line"
+log_lacks "incoming" "nothing is copied to a box whose scripts/devenv differs"
+# Level: the box's scripts/devenv is now the laptop's, so the box runs the real restore (which stops here: no bench).
+rm -rf "$AIR/scripts/devenv"; cp -R "$L/scripts/devenv" "$AIR/scripts/devenv"
+fresh_log
+send air "$T/nirmaan-backup-test.tar.gz"
+has "runs the same scripts/devenv as this laptop" "a level box passes the check"
+has "no bench at" "the box's own restore ran"
+log_has "~/work/y/variants/master/scripts/devenv/data.sh restore ~/incoming/nirmaan-backup-test.tar.gz --yes" "restore runs from the box's checkout on the copied backup"
 log_has "-t me@air-test" "restore gets a terminal"
 
 echo; echo "all $N checks passed"

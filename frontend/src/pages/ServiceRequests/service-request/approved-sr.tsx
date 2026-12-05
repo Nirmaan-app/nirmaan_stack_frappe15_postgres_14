@@ -1204,8 +1204,6 @@ export const ApprovedSR = ({ summaryPage = false, accountsPage = false }: Approv
                 />
             )}
 
-            {/* <SRAttachments SR={orderData} /> */}
-
             <InvoiceDialog docType={"Service Requests"} docName={service_request?.name} docMutate={service_request_mutate} vendor={service_request?.vendor} />
 
             {/* SR Comments Card */}

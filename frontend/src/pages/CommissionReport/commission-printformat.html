@@ -11,6 +11,10 @@
 
     URL param: task_row=<child_row_name>
 -->
+{#- Corporate address = Project GST 29ABFCS9095N1Z9 (Bengaluru), read at print time -#}
+{%- set corp_gst = frappe.db.get_value("Project GST", {"gstin": "29ABFCS9095N1Z9"}, ["address", "city", "state", "pincode"], as_dict=True) -%}
+{%- set corporate_address = [corp_gst.address, [corp_gst.city, corp_gst.pincode] | select | join(" - "), corp_gst.state] | select | join(", ") if corp_gst else "" -%}
+
 
 {%- set req_row = (frappe.form_dict.task_row or frappe.request.args.task_row) | string | trim -%}
 
@@ -23,7 +27,7 @@
 {%- set target = ns.target -%}
 
 {# Per-task signature top-margin (a CSS value). Tasks not listed fall back to the 30px CSS default. #}
-{%- set SIG_MARGINS = {"CCTV Commissioning Report": "120px", "Nitrogen Pressure Testing Report": "5px", "Pipe Pressure Testing Report": "5px","Access Control Commissioning Report": "100px", "Gas Supression System Commissioning Report": "12px", "RR Commissioning Report": "100px", "WLD Commissioning Report": "100px", "DX Commissioning Report": "0px", "VRF Commissioning Report": "0px", "FA Commissioning Report": "12px"} -%}
+{%- set SIG_MARGINS = {"CCTV Commissioning Report": "120px", "Nitrogen Pressure Testing Report": "5px","Pipe Pressure Testing Report": "5px", "Access Control Commissioning Report": "100px", "Gas Supression System Commissioning Report": "12px", "RR Commissioning Report": "100px", "WLD Commissioning Report": "100px", "DX Commissioning Report": "0px", "VRF Commissioning Report": "0px", "FA Commissioning Report": "12px"} -%}
 
 <style>
 @page { size: A4 portrait; margin-left: 12mm; margin-right: 12mm; margin-top:1mm; }
@@ -168,7 +172,7 @@ thead { display: table-header-group; }
 <div id="footer-html">
     <div style="text-align: center; border-top: 1px solid #000;  background: #fff; font-family: 'Inter', Helvetica, Arial, sans-serif; line-height:1">
         <span style="text-align: center; font-size: 9px; color: #333;">Registered Address: Flat 403, Fine Aura Co-operative Housing Society, Marol Military Road, Andheri East, Mumbai, Maharashtra - 400059</span></br>
-        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: No.234, 1st Floor, 9th Main, 16th Cross, 6th Sector, HSR Layout, Bangalore, Karnataka, 560102</span></br>
+        <span style="text-align: center; font-size: 9px; color: #333;">Corporate Address: {{ corporate_address }}</span></br>
         <span style="text-align: center; font-size: 9px; font-weight: 700; color: #333;">CIN: U74999MH2021PTC358936</span>
     </div>
 </div>
@@ -1453,7 +1457,6 @@ thead { display: table-header-group; }
 
             {%- set details_section  = (tpl.sections | selectattr("id", "equalto", "details")  | list | first) -%}
             {%- set evidence_section = (tpl.sections | selectattr("id", "equalto", "evidence") | list | first) -%}
-
             <style>
                 /* Leave headroom so a long (3+ line) LOCATION or the multi-zone ZONE
                    row doesn't push the signature onto a 2nd page: shorter photo row
@@ -1565,7 +1568,7 @@ thead { display: table-header-group; }
                         </table>
                     {% endif %}
 
-                    {# Signature inside the content cell (flows after the photos) — a separate
+                 {# Signature inside the content cell (flows after the photos) — a separate
                        cv-bottom-cell row is force-broken onto its own page by wkhtmltopdf. #}
                     {{ render_signatures(tpl.templateId, doc.project, sig_disabled, sig_enabled, sig_nirmaan, margin=SIG_MARGINS.get(target.task_name or '')) }}
                 </td></tr>

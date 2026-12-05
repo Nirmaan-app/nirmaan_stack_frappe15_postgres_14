@@ -47,6 +47,12 @@ interface Props {
     /** Move the zone at `from` to position `to` (drag-and-drop). */
     onReorderZone: (from: number, to: number) => void;
     onDeleteZone: (index: number) => void;
+    /** Hide the "All-Zones Review" tab (a screen with no review step, like the Handover Documents
+     *  dialog). Default false: the commissioning wizard shows it. */
+    hideReviewTab?: boolean;
+    /** What deleting a zone with data throws away, for the confirm box. Default: the commissioning
+     *  report's "header, checklist, and signature selections". */
+    deleteLosesText?: string;
 }
 
 export const ZoneTabBar: React.FC<Props> = ({
@@ -59,6 +65,8 @@ export const ZoneTabBar: React.FC<Props> = ({
     onRenameZone,
     onReorderZone,
     onDeleteZone,
+    hideReviewTab = false,
+    deleteLosesText = 'header, checklist, and signature selections',
 }) => {
     const [editingIndex, setEditingIndex] = useState<number | null>(null);
     const [draftLabel, setDraftLabel] = useState('');
@@ -89,7 +97,7 @@ export const ZoneTabBar: React.FC<Props> = ({
         setDraftLabel('');
     };
 
-    const showReviewTab = zones.length > 1;
+    const showReviewTab = !hideReviewTab && zones.length > 1;
 
     const requestDelete = (index: number) => {
         if (zones.length <= 1) return;
@@ -268,8 +276,8 @@ export const ZoneTabBar: React.FC<Props> = ({
                             {pendingDelete !== null && (
                                 <>
                                     <span className="font-medium">{zones[pendingDelete]?.label}</span> has
-                                    data entered. Deleting it permanently discards that zone's header,
-                                    checklist, and signature selections. This cannot be undone.
+                                    data entered. Deleting it permanently discards that zone's{' '}
+                                    {deleteLosesText}. This cannot be undone.
                                 </>
                             )}
                         </AlertDialogDescription>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { format } from "date-fns";
 import { Loader2, Pencil } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -32,6 +33,20 @@ export interface BoqListRow {
   merged_from?: string | null;
 }
 
+/** The latest commit of one BoQ: who made it (full name, or the user id when unknown) and when. */
+export interface BoqLastCommit {
+  by: string;
+  at: string;
+}
+
+/** "19-Oct-2026, 04:12 PM". Frappe sends "YYYY-MM-DD HH:MM:SS.ffffff"; trimmed to seconds with a
+ *  "T" so every browser parses it as local time (Safari rejects the space form). */
+function formatCommitTime(at: string): string {
+  const date = new Date(at.slice(0, 19).replace(" ", "T"));
+  if (Number.isNaN(date.getTime())) return at;
+  return `${formatDate(date)}, ${format(date, "hh:mm a")}`;
+}
+
 const WIZARD_STATE_LABELS: Record<string, string> = {
   "": "Not started",
   "In progress": "In progress",
@@ -58,6 +73,9 @@ interface BoqListTableProps {
   tinted?: boolean;
   /** Project names by docname, for the "from …" note under a merged BoQ (ADR-0038 D7). */
   mergedFromNames?: Record<string, string>;
+  /** Latest commit per BoQ docname, for the Committed By column. A missing key = never committed;
+   *  the whole prop undefined = still loading (the cell shows a dash). */
+  lastCommits?: Record<string, BoqLastCommit>;
 }
 
 /**
@@ -77,10 +95,11 @@ export function BoqListTable({
   emptyMessage,
   tinted = false,
   mergedFromNames,
+  lastCommits,
 }: BoqListTableProps) {
   const checkedCount = rows.filter((row) => checked.has(row.name)).length;
   const allChecked = rows.length > 0 && checkedCount === rows.length;
-  const columnCount = 5 + (canEdit ? 1 : 0) + (checkable ? 1 : 0);
+  const columnCount = 6 + (canEdit ? 1 : 0) + (checkable ? 1 : 0);
 
   const toggleRow = (name: string, on: boolean) => {
     const next = new Set(checked);
@@ -111,6 +130,7 @@ export function BoqListTable({
               </TableHead>
             )}
             <TableHead>BoQ Name</TableHead>
+            <TableHead>Committed By</TableHead>
             <TableHead>Type</TableHead>
             <TableHead>Version</TableHead>
             <TableHead>Status</TableHead>
@@ -128,6 +148,7 @@ export function BoqListTable({
           )}
           {rows.map((row) => {
             const origin = originBadge(row.origin);
+            const lastCommit = lastCommits?.[row.name];
             return (
               /* The row IS the primary action (open the read-only viewer), so it needs its own
                  keyboard path -- the pencil beside it is a <Button> and therefore focusable, and a
@@ -178,6 +199,21 @@ export function BoqListTable({
                         {mergedFromNames?.[row.merged_from] || row.merged_from}
                       </Link>
                     </span>
+                  )}
+                </TableCell>
+                <TableCell className="py-2 px-3 whitespace-nowrap">
+                  {lastCommits === undefined ? (
+                    // Still loading: a dash, never "Not committed" -- that would be a false claim.
+                    <span className="text-sm text-muted-foreground">—</span>
+                  ) : lastCommit ? (
+                    <>
+                      <span className="block text-sm">{lastCommit.by}</span>
+                      <span className="block text-xs text-muted-foreground">
+                        {formatCommitTime(lastCommit.at)}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-sm italic text-muted-foreground">Not committed</span>
                   )}
                 </TableCell>
                 <TableCell className="py-2 px-3">

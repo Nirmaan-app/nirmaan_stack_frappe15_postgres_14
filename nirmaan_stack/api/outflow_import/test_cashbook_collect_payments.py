@@ -113,7 +113,6 @@ class TestTheJobCreatesEachCollectPayment(CollectPaymentCase):
         self.assertTrue(expense.invoice_attachment)
         stored = frappe.get_doc("File", {"file_url": expense.invoice_attachment})
         self.assertEqual(stored.get_content(), PORTRAIT_JPEG)
-        self.assertFalse(self._line(COLLECT_WITH_LINK).stored_bill)
 
     def test_one_without_a_bill_waits_in_the_cashbook_tab(self):
         self._run()

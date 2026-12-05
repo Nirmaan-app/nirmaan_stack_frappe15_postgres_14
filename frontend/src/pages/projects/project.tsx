@@ -1290,18 +1290,9 @@ const ProjectView = ({ projectId, data, project_mutate, projectCustomer, po_item
               return d.toISOString().split("T")[0];
             })();
 
-            const configuredProjectZones = (
-              data?.enable_project_milestone_tracking &&
-              Array.isArray(data?.project_zones)
-            )
-              ? data.project_zones
-                .map((z) => z?.zone_name?.trim())
-                .filter((z): z is string => Boolean(z))
-              : [];
-
-            const zoneNames = configuredProjectZones.length > 0 ? configuredProjectZones : ["Default"];
-            const zoneChildRows = zoneNames.map((zone) => ({ tracker_zone: zone }));
-
+            // One commission report per project, ONE task row per master task.
+            // Zones are NOT seeded from the project's work zones: zone-wise
+            // reports keep their zones inside each task's response_data.
             const masterCategories = Array.isArray(commissionMasterDataResponse.data?.message?.categories)
               ? commissionMasterDataResponse.data.message.categories
               : [];
@@ -1373,28 +1364,25 @@ const ProjectView = ({ projectId, data, project_mutate, projectCustomer, po_item
               const categoryTasks = Array.isArray(category?.tasks) ? category.tasks : [];
               if (!categoryName || categoryTasks.length === 0) return;
 
-              zoneNames.forEach((zoneName) => {
-                categoryTasks.forEach((taskTemplate: any) => {
-                  const taskName = taskTemplate?.task_name?.trim?.();
-                  if (!taskName) return;
+              categoryTasks.forEach((taskTemplate: any) => {
+                const taskName = taskTemplate?.task_name?.trim?.();
+                if (!taskName) return;
 
-                  let deadline = fallbackHandoverDeadline;
-                  const offset = Number(taskTemplate?.deadline_offset);
-                  if (Number.isFinite(offset)) {
-                    const d = new Date(handoverBaseDate);
-                    d.setDate(d.getDate() + offset);
-                    deadline = d.toISOString().split("T")[0];
-                  }
+                let deadline = fallbackHandoverDeadline;
+                const offset = Number(taskTemplate?.deadline_offset);
+                if (Number.isFinite(offset)) {
+                  const d = new Date(handoverBaseDate);
+                  d.setDate(d.getDate() + offset);
+                  deadline = d.toISOString().split("T")[0];
+                }
 
-                  commissionTasks.push({
-                    task_name: taskName,
-                    commission_category: categoryName,
-                    report_type: taskTemplate?.report_type || "Field",
-                    task_status: "Pending",
-                    deadline,
-                    task_zone: zoneName,
-                    task_phase: "Handover",
-                  });
+                commissionTasks.push({
+                  task_name: taskName,
+                  commission_category: categoryName,
+                  report_type: taskTemplate?.report_type || "Field",
+                  task_status: "Pending",
+                  deadline,
+                  task_phase: "Handover",
                 });
               });
             });
@@ -1405,7 +1393,6 @@ const ProjectView = ({ projectId, data, project_mutate, projectCustomer, po_item
               start_date: handoverBaseDate,
               status: "Assign Pending",
               handover_generated: 1,
-              zone: zoneChildRows,
               commission_report_task: commissionTasks,
               hide_commission_report: options?.isCommissionReportDisabled ? 1 : 0,
             });

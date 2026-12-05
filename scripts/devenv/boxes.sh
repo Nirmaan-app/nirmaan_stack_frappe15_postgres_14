@@ -75,6 +75,10 @@ box_load() {
   [ -n "$BOX_SSH" ] || die "no box '$name' in $DEVBOX_REGISTRY (boxes: $(box_names | tr '\n' ' '))"
   [ -n "$BOX_CO" ] || die "box $name has no checkout: git config -f $DEVBOX_REGISTRY box.$name.checkout <path under its home>"
   case "$BOX_CO" in /*|"~"*) die "box.$name.checkout is relative to the box user's home (got $BOX_CO)" ;; esac
+  # Callers put it unquoted in commands the box's shell runs (~/$BOX_CO/...): only characters that shell leaves alone,
+  # so the folder a check looked at is the folder that runs (#1806).
+  [[ "$BOX_CO" =~ ^[A-Za-z0-9._/-]+$ ]] \
+    || die "box.$name.checkout may hold only letters, digits, '.', '_', '-' and '/' (got $BOX_CO)"
   case "$BOX_ORCA" in ""|env:?*) ;; *) die "box.$name.orca: env:<paired Orca server name> (got $BOX_ORCA)" ;; esac
   case "$BOX_AGENTS" in *[!0-9]*) die "box.$name.agents: a number (got $BOX_AGENTS)" ;; esac
   case "$BOX_LAUNCH" in ""|laptop|box) ;; *) die "box.$name.launch: laptop or box (got $BOX_LAUNCH)" ;; esac
@@ -174,6 +178,9 @@ agent_alive() {
   "$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -q "^term_"
 }
 
+# orca_terminals <worktree on the box>: the handles of its terminals on the laptop's Orca route, one per line.
+orca_terminals() { "$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' || true; }
+
 # agent_tail <worktree on the box>: the last 15 rows of its terminal's screen (the rendered screen, not the
 # stream: a TUI repaints lines, and the stream shows each repaint as a fragment). Nothing on a box with no Orca server.
 agent_tail() {
@@ -185,9 +192,21 @@ agent_tail() {
     return 0
   fi
   [ -x "$ORCA" ] || return 0
-  t="$("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+' | head -1)"
+  t="$(orca_terminals "$1" | head -1)"
   [ -n "$t" ] || return 0
   "$ORCA" terminal read "${AGENT_ROUTE[@]}" --terminal "$t" --screen --limit 15 2>/dev/null | tail -n 15 | sed 's/^/      | /'
+}
+
+# agent_nudge <worktree on the box> <one line>: type the line into its terminal and press Enter, the way start's
+# launch reached it (an idle agent misses `orca orchestration send`, #1807). Returns 1 when it has no terminal.
+agent_nudge() {
+  local t
+  agent_route || return 1
+  if [ "$AGENT_VIA" = box ]; then box_agent nudge "$1" "$(printf '%s' "$2" | base64 | tr -d '\n')"; return; fi
+  [ -x "$ORCA" ] || return 1
+  t="$(orca_terminals "$1" | head -1)"
+  [ -n "$t" ] || return 1
+  "$ORCA" terminal send "${AGENT_ROUTE[@]}" --terminal "$t" --text "$2" --enter >/dev/null
 }
 
 # agent_stop <worktree on the box>: close its terminals. A box with no Orca server has none.
@@ -196,7 +215,7 @@ agent_stop() {
   agent_route || return 0
   if [ "$AGENT_VIA" = box ]; then box_agent stop "$1" 2>&1 || true; return 0; fi
   [ -x "$ORCA" ] || return 0
-  for t in $("$ORCA" terminal list "${AGENT_ROUTE[@]}" --worktree "path:$1" 2>/dev/null | grep -oE '^term_[a-z0-9-]+'); do
+  for t in $(orca_terminals "$1"); do
     "$ORCA" terminal close "${AGENT_ROUTE[@]}" --terminal "$t" >/dev/null 2>&1 && echo "closed Orca terminal $t"
   done
 }

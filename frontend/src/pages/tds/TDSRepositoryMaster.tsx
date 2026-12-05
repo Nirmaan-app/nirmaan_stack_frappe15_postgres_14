@@ -35,6 +35,7 @@ import {
     RepositoryEntriesPeekDialog,
 } from "./components/TDSItemPeekDialogs";
 import { ItemsSKUTab } from "./components/ItemsSKUTab";
+import { TdsStakeholdersManager } from "./stakeholders/TdsStakeholdersManager";
 import { DerivedFacetFilter, useDerivedFacetParam } from "./components/DerivedFacetFilter";
 import { isAdminProfile, isDeveloperProfile } from "@/constants/roles";
 
@@ -58,7 +59,7 @@ import { isAdminProfile, isDeveloperProfile } from "@/constants/roles";
 const ITEM_DOCTYPE = "TDS Items";
 const ENTRY_DOCTYPE = "TDS Repository";
 
-type TabKey = "items" | "entries" | "skus";
+type TabKey = "items" | "entries" | "skus" | "stakeholders";
 
 // ── DERIVED column filters on the TDS Items tab ─────────────────────────────
 // Neither of these is a field on `TDS Items`, so neither can be a normal
@@ -797,6 +798,9 @@ const TAB_OPTIONS: { key: TabKey; label: string }[] = [
     // ADR-0026: membership is authored from the Item side, so the curation hub
     // needs the catalog itself — including SKUs no group has claimed yet.
     { key: "skus", label: "Items SKUs" },
+    // The shared list TDS setup picks companies from (owner, 2026-12-04). A self-contained component, placed here
+    // for now; where it finally lives is decided later.
+    { key: "stakeholders", label: "TDS Stakeholders" },
 ];
 
 export const TDSRepositoryMaster: React.FC = () => {
@@ -807,7 +811,7 @@ export const TDSRepositoryMaster: React.FC = () => {
 
     const [tab, setTab] = useStateSyncedWithParams<TabKey>("tab", "items");
     const activeTab: TabKey =
-        tab === "entries" ? "entries" : tab === "skus" ? "skus" : "items";
+        tab === "entries" ? "entries" : tab === "skus" ? "skus" : tab === "stakeholders" ? "stakeholders" : "items";
 
     return (
         <div className="flex-1 space-y-6 p-4 md:p-6">
@@ -816,14 +820,15 @@ export const TDSRepositoryMaster: React.FC = () => {
             </div>
 
             {/* Tab toggle (red-active segmented control, matching project tab styling) */}
-            <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50">
+            {/* On a phone the four tabs don't fit: the strip scrolls sideways instead of cutting the last label. */}
+            <div className="inline-flex max-w-full overflow-x-auto rounded-lg border border-gray-200 p-0.5 bg-gray-50">
                 {TAB_OPTIONS.map((t) => (
                     <button
                         key={t.key}
                         type="button"
                         onClick={() => setTab(t.key)}
                         className={cn(
-                            "px-5 py-1.5 text-sm font-medium rounded-md transition-colors",
+                            "shrink-0 whitespace-nowrap px-3 py-1.5 text-sm font-medium rounded-md transition-colors sm:px-5",
                             activeTab === t.key
                                 ? "bg-[#dc2626] text-white shadow-sm"
                                 : "text-gray-600 hover:text-gray-900"
@@ -840,8 +845,10 @@ export const TDSRepositoryMaster: React.FC = () => {
                 <TDSItemsTab isAdmin={isAdmin} />
             ) : activeTab === "entries" ? (
                 <TDSEntriesTab isAdmin={isAdmin} />
-            ) : (
+            ) : activeTab === "skus" ? (
                 <ItemsSKUTab isAdmin={isAdmin} />
+            ) : (
+                <TdsStakeholdersManager canManage={isAdmin} />
             )}
         </div>
     );

@@ -17,6 +17,11 @@
   "invoice_no",
   "invoice_date",
   "invoice_amount",
+  "supplier_name",
+  "supplier_gstin",
+  "vendor",
+  "invoice_base_amount",
+  "invoice_gst_amount",
   "sb_check",
   "bill_check",
   "bill_check_reason",
@@ -27,6 +32,10 @@
   "read_total",
   "read_invoice_no",
   "read_invoice_date",
+  "read_supplier_name",
+  "read_supplier_gstin",
+  "read_base_amount",
+  "read_gst_amount",
   "reader_output",
   "sb_approval",
   "status",
@@ -222,12 +231,71 @@
    "fieldtype": "Datetime",
    "label": "Rejected On",
    "read_only": 1
+  },
+  {
+   "description": "The supplier's name on the bill: a person's entry, or the reader's on a Matched bill nobody typed (spec #1812).",
+   "fieldname": "supplier_name",
+   "fieldtype": "Data",
+   "label": "Supplier Name"
+  },
+  {
+   "description": "The supplier's GSTIN on the bill; optional (an unregistered shop has none). Filled as Supplier Name is.",
+   "fieldname": "supplier_gstin",
+   "fieldtype": "Data",
+   "label": "Supplier GSTIN"
+  },
+  {
+   "description": "Taxable value of the bill, before GST. Given together with Invoice GST Amount; both 0 means the split was not given (as on a Vendor Invoice, ADR-0030). Required to approve.",
+   "fieldname": "invoice_base_amount",
+   "fieldtype": "Currency",
+   "label": "Invoice Base Amount"
+  },
+  {
+   "description": "All GST on the bill; 0 is a real value when the base is given (a shop with no GST). Required to approve.",
+   "fieldname": "invoice_gst_amount",
+   "fieldtype": "Currency",
+   "label": "Invoice GST Amount"
+  },
+  {
+   "fieldname": "read_supplier_name",
+   "fieldtype": "Data",
+   "label": "Read Supplier Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "read_supplier_gstin",
+   "fieldtype": "Data",
+   "label": "Read Supplier GSTIN",
+   "read_only": 1
+  },
+  {
+   "description": "The base the reader read; kept only with a read GST (both 0: the split was not read).",
+   "fieldname": "read_base_amount",
+   "fieldtype": "Currency",
+   "label": "Read Base Amount",
+   "read_only": 1
+  },
+  {
+   "description": "The GST the reader derived from the total tax or the IGST / CGST / SGST lines, as the PO invoice autofill does; kept only with a read base.",
+   "fieldname": "read_gst_amount",
+   "fieldtype": "Currency",
+   "label": "Read GST Amount",
+   "read_only": 1
+  },
+  {
+   "description": "The Vendor that holds the supplier GSTIN (spec #1812).",
+   "fieldname": "vendor",
+   "fieldtype": "Link",
+   "label": "Vendor",
+   "options": "Vendors",
+   "read_only": 1,
+   "search_index": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-18 23:04:27.990924",
+ "modified": "2026-12-04 00:57:08.462270",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Expense Bill",

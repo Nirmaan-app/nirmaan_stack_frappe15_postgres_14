@@ -8,7 +8,9 @@
 #                                       *-files.tar, *-private-files.tar, *-site_config_backup.json.
 #   data.sh send <box> <backup>         on the laptop: copy the backup to the box over SSH, run restore there, and
 #                                       delete the copy. <box> is a box name from the registry
-#                                       (scripts/devenv/boxes.sh), which holds its SSH target and checkout
+#                                       (scripts/devenv/boxes.sh), which holds its SSH target and checkout.
+#                                       It first stops, copying nothing, unless the box checkout's scripts/devenv is
+#                                       the same as this laptop's (same_tools): the restore runs the box's copy.
 #
 # restore, in order (it stops at the first failure):
 #   1. prove the backup is whole (gzip -t, tar listing)
@@ -36,11 +38,35 @@ CONTAINER=frappe_docker_devcontainer-frappe-1; PG=frappe_docker_devcontainer-pos
 inside() { docker exec -i -w /workspace/development/frappe-bench "$CONTAINER" bash -lc "$1"; }
 P() { docker exec -i "$PG" psql -U postgres -v ON_ERROR_STOP=1 -qAt "$@"; }
 
+# The restore runs the box's own scripts/devenv (data.sh, and devenv.sh template-build, which strips the AI keys). A box
+# whose copy differs from this laptop's in any entry is refused before anything is copied (devenv_tree.py says what
+# counts). The listing of the box runs this laptop's devenv_tree.py, piped over SSH.
+same_tools() {
+  local here box rc=0
+  here="$(mktemp -d)"
+  python3 -I "$SELF_DIR/devenv_tree.py" list "$SELF_DIR" > "$here/laptop" || { rm -rf "$here"; die "could not list $SELF_DIR"; }
+  # ~/: the copy listed is the one the restore below runs, wherever the box's login shell starts.
+  box_ssh "python3 -I - list ~/$(printf '%q' "$BOX_CO/scripts/devenv")" <"$SELF_DIR/devenv_tree.py" > "$here/box" || rc=$?
+  if [ "$rc" = 0 ]; then
+    python3 -I "$SELF_DIR/devenv_tree.py" diff "$here/laptop" "$here/box" > "$here/diff" || rc=$?
+  else
+    echo "no listing of ~/$BOX_CO/scripts/devenv from the box (exit $rc)" > "$here/diff"
+  fi
+  if [ "$rc" != 0 ]; then
+    sed 's/^/      /' "$here/diff" >&2; rm -rf "$here"
+    die "box $BOX_NAME: ~/$BOX_CO/scripts/devenv differs from this laptop's ($SELF_DIR), above. Bring the box's checkout
+      level with this one (same commit, no local edits on either side), then run send again. Nothing was copied."
+  fi
+  rm -rf "$here"
+  ok "box $BOX_NAME runs the same scripts/devenv as this laptop"
+}
+
 send() {
   local src="$2" name
   [ -e "$src" ] || die "no backup at $src"
   . "$SELF_DIR/boxes.sh"
   box_load "$1"; box_show "named"; box_reach
+  same_tools
   name="$(basename "$src")"
   export BOX_STARTED=1
   box_ssh 'mkdir -p ~/incoming && chmod 700 ~/incoming'
@@ -73,7 +99,7 @@ restore() {
 
   # The site config: db name and password (the dump's objects belong to that role) and the encryption key.
   local keys
-  keys="$(python3 - "${conf:-}" "$SITE/site_config.json" <<'PY'
+  keys="$(python3 -I - "${conf:-}" "$SITE/site_config.json" <<'PY'
 import json, os, sys
 backup, current = sys.argv[1:]
 src = json.load(open(backup)) if backup else (json.load(open(current)) if os.path.exists(current) else {})
@@ -116,7 +142,7 @@ PY
   ok "DB $dbname loaded"
 
   mkdir -p "$SITE"/{locks,logs,private/backups}
-  python3 - "${conf:-}" "$SITE/site_config.json" <<'PY'
+  python3 -I - "${conf:-}" "$SITE/site_config.json" <<'PY'
 import json, os, sys
 backup, path = sys.argv[1:]
 cur = json.load(open(path)) if os.path.exists(path) else {}
@@ -155,7 +181,7 @@ PY
   step "4. stamp"
   local fp; fp="$(docker exec -w /workspace/development/frappe-bench "$CONTAINER" env/bin/python -I \
     apps/nirmaan_stack/scripts/devenv/db_fingerprint.py 2>/dev/null | grep '^fp_' | tr '\n' ' ' || true)"
-  python3 - "$SITE/data_stamp.json" "$(basename "$db")" "$(basename "$src")" "$fp" <<'PY'
+  python3 -I - "$SITE/data_stamp.json" "$(basename "$db")" "$(basename "$src")" "$fp" <<'PY'
 import json, re, sys, datetime
 path, dump, source, fp = sys.argv[1:]
 m = re.match(r"(\d{8})_(\d{6})", dump)
@@ -166,7 +192,7 @@ json.dump({"source": source, "dump": dump,
            "restored_at": datetime.datetime.now().isoformat(timespec="minutes"),
            "fingerprint": fp.strip()}, open(path, "w"), indent=1)
 PY
-  ok "data_stamp.json: $(python3 -c 'import json,sys;s=json.load(open(sys.argv[1]));print(s["backup_time"], s["source"])' "$SITE/data_stamp.json")"
+  ok "data_stamp.json: $(python3 -I -c 'import json,sys;s=json.load(open(sys.argv[1]));print(s["backup_time"], s["source"])' "$SITE/data_stamp.json")"
 
   step "5. template"
   "$SELF_DIR/devenv.sh" template-drop >/dev/null 2>&1 || true
@@ -180,7 +206,7 @@ for a in "$@"; do [ "$a" = --yes ] && YES=1 || ARGS+=("$a"); done
 case "$CMD" in
   restore) [ ${#ARGS[@]} = 1 ] || die "usage: data.sh restore <backup> --yes"; restore "${ARGS[0]}" ;;
   send) [ ${#ARGS[@]} = 2 ] || die "usage: data.sh send <box> <backup>"; send "${ARGS[0]}" "${ARGS[1]}" ;;
-  *) sed -n '2,23p' "$0"; exit 1 ;;
+  *) sed -n '2,25p' "$0"; exit 1 ;;
 esac
 exit
 }

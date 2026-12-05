@@ -14,6 +14,7 @@ picks a default remote; if it resolves to the fork, pass
 - **Read an issue**: `gh issue view <number> --json title,body,labels,comments`. Plain `--comments` prints only the comments, never the body.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
+- **Record an owner decision**: `scripts/issue_decision.sh <number> <file>` prints the body diff; add `--yes` to post the decision as a comment and put a dated line linking it on top of the body's `## Decisions (latest wins)` section.
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 

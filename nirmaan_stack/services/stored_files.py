@@ -19,8 +19,14 @@ the Porter import's Discard (`api/outflow_import/porter_discard`) and every expe
 (`integrations/controllers/expense_files`).
 """
 
+import urllib.parse
+
 import frappe
 from frappe.utils.file_manager import check_max_file_size
+
+
+class StoredFileMissing(frappe.ValidationError):
+    """A File's bytes could not be read: the row is gone, or its bytes are gone from disk or the bucket."""
 
 
 def store_file(fname: str, content: bytes | str, dt: str | None = None, dn: str | None = None, *,
@@ -49,6 +55,41 @@ def store_file(fname: str, content: bytes | str, dt: str | None = None, dn: str 
     )
     doc.insert(ignore_permissions=True)
     return doc
+
+
+def copy_file(file_name: str, dt: str | None = None, dn: str | None = None, *, df: str | None = None,
+              is_private: int = 1):
+    """A new File holding a copy of the bytes File `file_name` stores, owned by the session user, attached to
+    `dt` / `dn` (its field `df`) when given, else to nothing, and return it. Raises `StoredFileMissing` when the
+    File or its bytes are gone.
+
+    A copy, never a second File row on the same stored object: deleting either File through the document layer
+    removes the object it points at (see `delete_files`), so a shared one would vanish from under the other
+    owner. Used by Import TDS from Other Project (`api/tds/import_rows`) and the TDS Stakeholder logo pick.
+
+    ⚠️ NOT ROLLBACK-ABLE, as `store_file`.
+    """
+    source = frappe.db.get_value("File", file_name, ["file_name", "file_url"], as_dict=True)
+    if not source:
+        raise StoredFileMissing(f"File {file_name} not found.")
+    return store_file(source.file_name, read_stored_bytes(file_name), dt, dn, df=df, is_private=is_private)
+
+
+def read_stored_bytes(file_name: str) -> bytes:
+    """The bytes File `file_name` stores: from the bucket when its URL names a storage key, else from local disk
+    (a dev env keeps uploads there). Raises `StoredFileMissing` when they cannot be read."""
+    file_url = frappe.db.get_value("File", file_name, "file_url") or ""
+    key = urllib.parse.parse_qs(urllib.parse.urlparse(file_url).query).get("key")
+    try:
+        if key:
+            from frappe_gcp_attachment.controller import S3Operations  # noqa: PLC0415
+
+            return S3Operations().read_file_from_s3(key[0])["Body"].read()
+        content = frappe.get_doc("File", file_name).get_content()
+        # `get_content` hands back text when the bytes decode as UTF-8; the copy keeps the bytes.
+        return content.encode() if isinstance(content, str) else content
+    except Exception as exc:
+        raise StoredFileMissing(f"The bytes of File {file_name} could not be read: {exc}") from exc
 
 
 def delete_files(filters: dict) -> int:

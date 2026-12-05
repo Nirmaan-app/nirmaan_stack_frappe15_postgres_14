@@ -105,13 +105,7 @@ def extract_invoice_fields(file_url, docname=None, work_order=None):
     net_amount, net_amount_conf = pick_entity(entities, NET_AMOUNT_KEYS, prefer_normalized=True)
     supplier_gstin, _ = pick_entity(entities, ("supplier_gstin",))
     receiver_gstin, _ = pick_entity(entities, ("receiver_gstin",))
-    gst = derive_gst(
-        total_tax=pick_entity(entities, (TOTAL_TAX_KEY,), prefer_normalized=True)[0],
-        **{
-            part: pick_entity(entities, (key,), prefer_normalized=True)[0]
-            for part, key in GST_COMPONENT_KEYS.items()
-        },
-    )
+    gst = gst_from_entities(entities)
     if gst["confident"]:
         gst_conf = 1.0
         entities = _with_total_tax(entities, gst["gst"])
@@ -209,6 +203,19 @@ def extract_invoice_fields(file_url, docname=None, work_order=None):
         "processor_id": settings.get("gemini_model"),
         "validation": validation,
     }
+
+
+def gst_from_entities(entities) -> dict:
+    """The invoice's GST from the reader's entities: the printed total tax and the IGST / CGST / SGST / Tax lines,
+    summed by `validation.derive_gst` (its {gst, confident, shape, reason}). THE ONE DERIVATION the PO invoice autofill
+    and the Expense bill reader (`services/expense_bills/reading.read_bill`) share; only a confident GST is a read."""
+    return derive_gst(
+        total_tax=pick_entity(entities, (TOTAL_TAX_KEY,), prefer_normalized=True)[0],
+        **{
+            part: pick_entity(entities, (key,), prefer_normalized=True)[0]
+            for part, key in GST_COMPONENT_KEYS.items()
+        },
+    )
 
 
 def _with_total_tax(entities, gst):

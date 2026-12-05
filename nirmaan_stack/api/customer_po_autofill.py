@@ -76,7 +76,7 @@ def extract_customer_po_fields(file_url, project_name=None):
     if not content:
         frappe.throw("Could not read file content.")
 
-    _, entities = extract(content, file_ext, settings, doc_kind="customer_po")
+    _, entities, _ = extract(content, file_ext, settings, doc_kind="customer_po")
 
     po_number, po_number_conf = pick_entity(entities, PO_NUMBER_KEYS)
     po_date, po_date_conf = pick_entity(entities, PO_DATE_KEYS)

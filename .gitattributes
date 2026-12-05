@@ -11,3 +11,6 @@
 # Both sides of a merge append patch lines here; union keeps both instead of conflicting.
 # Patches run top to bottom, so check the order after a merge.
 nirmaan_stack/patches.txt merge=union
+
+# Each task appends its own GLOSSARY.md section; union keeps both sides of a clash (owner, 2026-12-03)
+GLOSSARY.md merge=union

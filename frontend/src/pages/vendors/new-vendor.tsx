@@ -8,7 +8,7 @@ import { Separator } from "@/components/ui/separator"
 import { SheetClose } from "@/components/ui/sheet"
 import { useToast } from "@/components/ui/use-toast"
 import { NAME_REGEX } from "@/constants/vendorFormRegex"
-import { findVendorsByPan, vendorNamesLabel } from "./utils/vendorDuplicates"
+import { findVendorsByPan, promotableVendor, vendorNamesLabel } from "./utils/vendorDuplicates"
 import {
   DEFAULT_TDS_RATE,
   isIndividualHufPan,
@@ -29,6 +29,7 @@ import { usePincodeData, useExistingVendors } from './data/useVendorQueries'
 import { useCreateVendorAndAddress } from './data/useVendorMutations'
 import { ListChecks, ListRestart } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
+import { flushSync } from "react-dom"
 import { useForm } from "react-hook-form"
 import { useNavigate } from "react-router-dom"
 import * as z from "zod"
@@ -43,7 +44,12 @@ type CreateVendorReply =
 // Bank details are MANDATORY at creation, and they are the vendor's Payee (spec #1420, ADR-0033): a
 // Payee already on record or new details, held by `useVendorPayeeChoice`, outside this schema.
 // Duplicates are the server's call (`services/payees/`), not a rule on this form.
-const getVendorFormSchema = (service: boolean, existingVendors: Vendors[] | undefined, pincode_data: any) => {
+const getVendorFormSchema = (
+  service: boolean,
+  existingVendors: Vendors[] | undefined,
+  pincode_data: any,
+  promotion: { accepted: string | null },
+) => {
   return z.object({
       vendor_contact_person_name: z
           .string({
@@ -126,7 +132,8 @@ const getVendorFormSchema = (service: boolean, existingVendors: Vendors[] | unde
       //         message: "Invalid GST format. Example: 22AAAAA0000A1Z5"
       //     }),
       // GST required unless Service; PAN required for every vendor.
-      ...vendorTaxIdSchemas(existingVendors, service),
+      // An Expense Vendor's GST passes once its promotion is accepted (#1821).
+      ...vendorTaxIdSchemas(existingVendors, service, promotion),
       // MSME (Udyam) details: optional, but ID and certificate come together (refineMsmePair).
       ...vendorMsmeSchemas,
       // `coerce` because an <Input type="number"> hands back a string. Without it
@@ -164,7 +171,10 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
     const { data: existingVendors } = useExistingVendors();
     const payeeChoice = useVendorPayeeChoice()
 
-    const VendorFormSchema = getVendorFormSchema(vendorType === "Service", existingVendors, pincode_data)
+    // The Expense Vendor whose promotion the user accepted (#1821): Submit saves onto it, keeping its ID.
+    const [promotion, setPromotion] = useState<string | null>(null)
+
+    const VendorFormSchema = getVendorFormSchema(vendorType === "Service", existingVendors, pincode_data, { accepted: promotion })
     const form = useForm<VendorFormValues>({
         resolver: zodResolver(VendorFormSchema),
         // Every other field starts blank; this one is the sole seeded default. It holds
@@ -173,6 +183,26 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
         mode: 'all',
         reValidateMode: 'onChange',
     })
+
+    // An Expense Vendor holding the typed GST is offered for promotion; an accepted one is promoted
+    // only while the GST is still its own.
+    const watchedGst = form.watch("vendor_gst")
+    const offeredVendor = promotableVendor(existingVendors, watchedGst)
+    const promotingVendor = offeredVendor && offeredVendor.name === promotion ? offeredVendor : undefined
+
+    // The GST's message depends on the accepted promotion: render with the new schema at once (`flushSync`, so the
+    // form's resolver has it), then check the GST again.
+    const changePromotion = (next: string | null) => {
+        flushSync(() => setPromotion(next))
+        if (form.getValues("vendor_gst")) form.trigger("vendor_gst")
+    }
+
+    const acceptPromotion = (vendor: Vendors) => {
+        changePromotion(vendor.name)
+        // The bill's supplier name and the GSTIN's PAN start the form; the user may change them.
+        if (!form.getValues("vendor_name") && vendor.vendor_name) form.setValue("vendor_name", vendor.vendor_name, { shouldValidate: true })
+        if (!form.getValues("vendor_pan") && vendor.vendor_pan) form.setValue("vendor_pan", vendor.vendor_pan, { shouldValidate: true })
+    }
 
     useEffect(() => {
         if (service) {
@@ -215,6 +245,7 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
         });
         form.clearErrors();
         payeeChoice.reset();
+        setPromotion(null);
         document.getElementById("vendorShopName")?.focus()
     }
 
@@ -275,6 +306,8 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
                 vendorType: vendorType,
                 service: service,
                 ...payeeChoice.answer(),
+                // Only while the typed GST is still the accepted Expense Vendor's.
+                ...(promotingVendor ? { promote: promotingVendor.name } : {}),
               });
 
                 if (response.message.status === 409) {
@@ -334,7 +367,7 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
 
             console.error("Submit Error", error);
         }
-    }, [createVendorAndAddress, navigation, mutate, vendorType, service, payeeChoice ]);
+    }, [createVendorAndAddress, navigation, mutate, vendorType, service, payeeChoice, promotingVendor ]);
 
     const watchedPan = form.watch("vendor_pan");
     const tdsLocked = isIndividualHufPan(watchedPan);
@@ -437,6 +470,34 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
                                         </FormItem>
                                     )}
                                 />
+                                {offeredVendor && (
+                                    <div
+                                        data-testid="promote-expense-vendor"
+                                        className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 space-y-2"
+                                    >
+                                        {promotingVendor ? (
+                                            <>
+                                                <p>
+                                                    Promoting the Expense Vendor <span className="font-semibold">{offeredVendor.vendor_name}</span> ({offeredVendor.name}).
+                                                    Submit makes it a {vendorType} Vendor with this form's details. It keeps its ID, and its bills stay linked.
+                                                </p>
+                                                <Button type="button" variant="outline" size="sm" onClick={() => changePromotion(null)}>
+                                                    Don't promote
+                                                </Button>
+                                            </>
+                                        ) : (
+                                            <>
+                                                <p>
+                                                    This GST belongs to the Expense Vendor <span className="font-semibold">{offeredVendor.vendor_name}</span> ({offeredVendor.name}),
+                                                    made from its bills. Promote it to add it as a Vendor: the same record and ID, with the type, address, contact and bank you enter here.
+                                                </p>
+                                                <Button type="button" size="sm" onClick={() => acceptPromotion(offeredVendor)}>
+                                                    Promote this Expense Vendor
+                                                </Button>
+                                            </>
+                                        )}
+                                    </div>
+                                )}
                                 <FormField
                                     control={form.control}
                                     name="vendor_pan"
@@ -648,7 +709,7 @@ export const NewVendor : React.FC<NewVendorProps> = ({ navigation = true, servic
                                                 Reset</Button>
                                             <Button type="submit" className="flex items-center gap-1">
                                                 <ListChecks className="h-4 w-4" />
-                                                Submit</Button>
+                                                {promotingVendor ? "Promote" : "Submit"}</Button>
                                         </>
                                     )}
                                 </div>

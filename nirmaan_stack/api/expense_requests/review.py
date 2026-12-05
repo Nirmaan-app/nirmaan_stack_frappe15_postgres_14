@@ -32,8 +32,23 @@ def _load_pending(name: str):
 
 
 @frappe.whitelist(methods=["POST"])
-def approve_expense_request(name: str):
+def approve_expense_request(
+	name: str,
+	invoice_amount: float | str | None = None,
+	invoice_base_amount: float | str | None = None,
+	invoice_gst_amount: float | str | None = None,
+	supplier_name: str | None = None,
+	supplier_gstin: str | None = None,
+) -> dict:
 	"""Approve a request and create its ledger row.
+
+	When the caller approves Expense bills and the request carries an invoice, its bill is approved at once in their
+	name (#1818; the list's `approves_bill_at_once` says when): `invoice_amount` (the total), `invoice_base_amount` and
+	`invoice_gst_amount` are then required (GST may be 0), `supplier_name` and `supplier_gstin` kept. Otherwise they
+	are not used.
+
+	Example: `{"name": "EXR-0042", "invoice_amount": 1180, "invoice_base_amount": 1000, "invoice_gst_amount": 180}`
+	-> `{"name": "EXR-0042", "status": "Approved", "created_expense": "NPE-0099", ...}`.
 
 	Atomic: the row and the request's own state land together or not at all. Without the
 	savepoint, a failure between the two writes leaves an approved expense with nothing
@@ -51,7 +66,13 @@ def approve_expense_request(name: str):
 	frappe.db.savepoint(savepoint)
 	try:
 		# The one approve path (`convert.approve_request`), shared with approval on submit.
-		row = approve_request(req, reviewer=frappe.session.user)
+		row = approve_request(req, reviewer=frappe.session.user, figures={
+			"invoice_amount": invoice_amount,
+			"invoice_base_amount": invoice_base_amount,
+			"invoice_gst_amount": invoice_gst_amount,
+			"supplier_name": supplier_name,
+			"supplier_gstin": supplier_gstin,
+		})
 	except Exception:
 		frappe.db.rollback(save_point=savepoint)
 		raise

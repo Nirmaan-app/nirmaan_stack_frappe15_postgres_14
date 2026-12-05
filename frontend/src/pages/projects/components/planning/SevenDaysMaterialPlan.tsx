@@ -2,7 +2,7 @@ import React, { useState, useMemo } from "react";
 import { useProjectDocForMaterialPlan, useMaterialDeliveryPlans } from "@/pages/projects/data/material-plan/useMaterialPlanQueries";
 import { useDeleteMaterialDeliveryPlan } from "@/pages/projects/data/material-plan/useMaterialPlanMutations";
 import { format, addDays, startOfDay, parseISO } from "date-fns";
-import { safeFormatDateDD_MMM_YYYY } from "@/lib/utils";
+import { cn, safeFormatDateDD_MMM_YYYY } from "@/lib/utils";
 import { Loader2, ChevronDown, Trash2, Download, Edit2, PlusCircle, Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { filterPlansBySearch, matchedItemIndexes } from "@/utils/materialPlan/planSearch";
@@ -238,13 +238,13 @@ export const SevenDaysMaterialPlan = ({ projectId, isOverview, projectName }: Se
     // The input's own state is the source of truth, seeded once from the URL and written back to it
     // (`materialSearch`) so a searched link can be shared. It is not read back through useUrlParam, whose
     // on-mount re-read would restore a stale value after a remount.
-    const [searchText, setSearchText] = useState(() => urlStateManager.getParam("materialSearch") ?? "");
+    // Overview keeps its own search, off the URL: it neither picks up the Planning tab's search nor leaves one there.
+    const [searchText, setSearchText] = useState(() => (isOverview ? "" : urlStateManager.getParam("materialSearch") ?? ""));
     const handleSearchChange = (value: string) => {
         setSearchText(value);
-        urlStateManager.updateParam("materialSearch", value.trim() ? value : null);
+        if (!isOverview) urlStateManager.updateParam("materialSearch", value.trim() ? value : null);
     };
-    // Overview shows no search box, so it must not filter by a search left in the URL.
-    const words = useMemo(() => (isOverview ? [] : searchWords(searchText)), [isOverview, searchText]);
+    const words = useMemo(() => searchWords(searchText), [searchText]);
     const searchActive = words.length > 0;
 
     // The fetched plans (newest first) narrowed by the status filter. "Plan N" is the position in this list, as on
@@ -274,8 +274,31 @@ export const SevenDaysMaterialPlan = ({ projectId, isOverview, projectName }: Se
         return Array.from(pkgs).sort();
     }, [projectDoc]);
 
-    // The date + status filters: on the "Saved Material Plans" row (the list they narrow); Overview has no such
-    // row, so there they sit in its title row.
+    // The search box + date + status filters: on the "Saved Material Plans" row (the list they narrow); Overview has
+    // no such row, so there they sit in its title row (the search beside the title on a phone, so it adds no line).
+    const searchBox = (className: string) => (
+            <div className={cn("relative", className)}>
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
+                <Input
+                    value={searchText}
+                    onChange={(e) => handleSearchChange(e.target.value)}
+                    placeholder="Search item, PO, task, category…"
+                    aria-label="Search material plans"
+                    className="h-8 pl-8 pr-8 text-xs"
+                />
+                {searchText && (
+                    <button
+                        type="button"
+                        onClick={() => handleSearchChange("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-700 rounded"
+                        title="Clear search"
+                        aria-label="Clear search"
+                    >
+                        <X className="h-3.5 w-3.5" />
+                    </button>
+                )}
+            </div>
+    );
     const planFilters = (
         <>
             <PlanningDurationFilter
@@ -352,6 +375,7 @@ export const SevenDaysMaterialPlan = ({ projectId, isOverview, projectName }: Se
                                 </Badge>
                             )}
                         </div>
+                        {searchBox("flex-1 min-w-[8rem] sm:flex-none sm:w-64 sm:ml-auto")}
                         <div className="flex flex-wrap items-center justify-end gap-2">
                         {planFilters}
                         <Button
@@ -416,27 +440,7 @@ export const SevenDaysMaterialPlan = ({ projectId, isOverview, projectName }: Se
                     </div>
                     <div className="hidden sm:block flex-1 h-px bg-gray-200" />
                     <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative w-full sm:w-64">
-                            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
-                            <Input
-                                value={searchText}
-                                onChange={(e) => handleSearchChange(e.target.value)}
-                                placeholder="Search item, PO, task, category…"
-                                aria-label="Search material plans"
-                                className="h-8 pl-8 pr-8 text-xs"
-                            />
-                            {searchText && (
-                                <button
-                                    type="button"
-                                    onClick={() => handleSearchChange("")}
-                                    className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-gray-400 hover:text-gray-700 rounded"
-                                    title="Clear search"
-                                    aria-label="Clear search"
-                                >
-                                    <X className="h-3.5 w-3.5" />
-                                </button>
-                            )}
-                        </div>
+                        {searchBox("w-full sm:w-64")}
                         {planFilters}
                     </div>
                     <span className="text-[10px] text-gray-400 uppercase tracking-wider shrink-0">

@@ -23,7 +23,7 @@ Rules:
   it, so it is given again when no later record holds a higher one (a gap below the highest is never
   filled; owner, 2026-10-30, ADR-0040 Amdt B). A FINAL takes the next one too, so one sequence covers
   every record and the record name `WGI-<WO>-<n>` keeps a pair unique. An older Work Order starts after
-  the highest "RA-n" already used on its saved invoice number or its Pending / Approved Vendor Invoices
+  the highest "RA-n" already used on its legacy print invoice number or its Pending / Approved Vendor Invoices
   (`next_ra_number`).
 * A record is **deleted** only in the app: a Voided one by Admin (`generated_invoices.delete_generated_invoice`),
   or any one together with the Vendor Invoice its signed upload created. Desk and REST are refused.
@@ -89,7 +89,7 @@ _RA_IN_TEXT = re.compile(r"\bRA\s*[-–]?\s*(\d+)", re.IGNORECASE)
 def next_ra_number(used_ra_numbers, invoice_numbers) -> int:
     """The RA number the next generated invoice gets: one above the highest of `used_ra_numbers`
     (every record the Work Order still has, Voided included; a deleted one is not there) and every
-    "RA-n" written in `invoice_numbers` (the Work Order's saved invoice number and its Pending / Approved
+    "RA-n" written in `invoice_numbers` (the Work Order's legacy print invoice number and its Pending / Approved
     Vendor Invoices' numbers; a Rejected one bills nothing and holds no number)."""
     highest = max((cint(n) for n in used_ra_numbers), default=0)
     for text in invoice_numbers:

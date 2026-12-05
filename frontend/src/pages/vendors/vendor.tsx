@@ -13,7 +13,7 @@ import { getUrlStringParam } from "@/hooks/useServerDataTable";
 import { urlStateManager } from "@/utils/urlStateManager";
 import LoadingFallback from "@/components/layout/loaders/LoadingFallback";
 import { useUserData } from "@/hooks/useUserData";
-import { canBulkDownloadVendor, CHEQUE_VIEW_PROFILES } from "@/constants/roles";
+import { canBulkDownloadVendor, canListVendorExpenseBills, CHEQUE_VIEW_PROFILES } from "@/constants/roles";
 import { vendorHandlesMaterial, vendorHandlesService } from "@/utils/bulkDownload/bulkDownloadTypes";
 import { VendorHoldBanner } from "@/components/ui/vendor-hold-banner";
 import { VendorCreditManagementCard } from "./components/VendorCreditManagementCard";
@@ -21,6 +21,8 @@ import { VendorGstHoldCard } from "./components/VendorGstHoldCard";
 import { VendorRenameFlow, type VendorRename } from "./components/VendorRenameFlow";
 import { useVendorAccount } from "@/components/payees/vendorPayeeAccount";
 import { renameNeedsPrompt } from "@/utils/payees/vendorAccount";
+import { useVendorExpenseBillCount } from "./data/useVendorExpenseBills";
+import { showsExpenseBillsTab } from "./utils/vendorExpenseBills";
 
 const VendorOverviewCard = React.lazy(() => import("./components/VendorOverviewCard"));
 const VendorAccountCard = React.lazy(() => import("./components/VendorAccountCard"));
@@ -37,6 +39,7 @@ const VendorQuotesTable = React.lazy(() => import("./components/VendorQuotesTabl
 const VendorRefundsTab = React.lazy(() => import("./components/VendorRefundsTab"));
 const PoInvoices = React.lazy(() => import("../tasks/invoices/components/PoInvoices").then(m => ({ default: m.PoInvoices })));
 const SrInvoices = React.lazy(() => import("../tasks/invoices/components/SrInvoices").then(m => ({ default: m.SrInvoices })));
+const VendorExpenseBillsTable = React.lazy(() => import("./components/VendorExpenseBillsTable"));
 const BulkDownloadPage = React.lazy(() => import("@/pages/BulkDownload/BulkDownloadPage"));
 
 const ChequeTrackerTabs = React.lazy(() =>
@@ -45,6 +48,7 @@ const ChequeTrackerTabs = React.lazy(() =>
 
 const BULK_DOWNLOAD_TAB = "bulkDownload";
 const VENDOR_CHEQUES_TAB = "vendorCheques";
+const EXPENSE_BILLS_TAB = "expenseBills";
 
 type MenuItem = { label: string; key: string };
 
@@ -91,6 +95,11 @@ export const VendorView: React.FC<{ vendorId: string }> = ({ vendorId }) => {
     // The Cheques tab: everyone with a Vendors link (the cheque users and PMO, read-only), as the server's cheque
     // read endpoints allow (`CHEQUE_VIEW_PROFILES`).
     const canSeeCheques = user_id === "Administrator" || CHEQUE_VIEW_PROFILES.includes(role);
+    // The Expense Bills tab (#1824): for a Vendor that Expense bills link, shown to the profiles the server's gate on
+    // its list admits (Admin, Accountants, the HR Executive and Procurement).
+    const canListExpenseBills = role !== "Loading" && canListVendorExpenseBills(role, user_id);
+    const expenseBillCount = useVendorExpenseBillCount(vendorId, canListExpenseBills);
+    const hasExpenseBillsTab = showsExpenseBillsTab(canListExpenseBills, expenseBillCount);
     useEffect(() => {
         if (currentTab === BULK_DOWNLOAD_TAB && role !== "Loading" && !canBulkDownloadVendor(role, user_id)) {
             setCurrentTab("overview");
@@ -142,9 +151,11 @@ export const VendorView: React.FC<{ vendorId: string }> = ({ vendorId }) => {
         { label: "SR Invoices", key: "srInvoices" },
         { label: "Vendor Quotes", key: "vendorQuotes" },
         { label: "Vendor Refunds", key: "vendorRefunds" },
+        hasExpenseBillsTab &&
+        { label: "Expense Bills", key: EXPENSE_BILLS_TAB },
         canBulkDownload &&
         { label: "Bulk Download", key: BULK_DOWNLOAD_TAB },
-    ].filter(Boolean) as MenuItem[], [vendor?.vendor_type, canBulkDownload, canSeeCheques]);
+    ].filter(Boolean) as MenuItem[], [vendor?.vendor_type, canBulkDownload, canSeeCheques, hasExpenseBillsTab]);
 
     // --- SR Counts Data ---
     const { approvedSRs, finalizedSRs } = useVendorServiceRequestCounts(vendorId);
@@ -264,6 +275,12 @@ export const VendorView: React.FC<{ vendorId: string }> = ({ vendorId }) => {
                 />;
             case "vendorRefunds":
                 return <VendorRefundsTab
+                    vendorId={vendorId}
+                    vendorName={vendor?.vendor_name || vendorId}
+                />;
+            case EXPENSE_BILLS_TAB:
+                if (!hasExpenseBillsTab) return null;
+                return <VendorExpenseBillsTable
                     vendorId={vendorId}
                     vendorName={vendor?.vendor_name || vendorId}
                 />;

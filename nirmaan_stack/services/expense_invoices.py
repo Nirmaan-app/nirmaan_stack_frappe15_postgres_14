@@ -32,14 +32,16 @@ def require_upload_access() -> str:
 
 
 def save_invoice(
-    doc, facts, invoice_attachment: str, invoice_ref: str | None, invoice_date: str | None, user: str
+    doc, facts, invoice_attachment: str, invoice_ref: str | None, invoice_date: str | None, user: str,
+    bill_count: int = 1,
 ) -> dict:
     """File the invoice on `doc` (read `FOR UPDATE`, `facts` read from it), refused by `attach_problem`, as an
-    Expense bill attached by `user` (`expense_bills.receive_bill`: Checking, its reading queued); commits."""
+    Expense bill attached by `user` (`expense_bills.receive_bill`: Checking, its reading queued; Not checked and never
+    read when the file joins `bill_count` of two or more); commits."""
     problem = attach_problem(facts, invoice_attachment, invoice_date or None, today=nowdate())
     if problem:
         frappe.throw(problem)
-    receive_bill(doc, invoice_attachment, invoice_ref, invoice_date, user)
+    receive_bill(doc, invoice_attachment, invoice_ref, invoice_date, user, bill_count)
     frappe.db.commit()
     return {"name": doc.name}
 

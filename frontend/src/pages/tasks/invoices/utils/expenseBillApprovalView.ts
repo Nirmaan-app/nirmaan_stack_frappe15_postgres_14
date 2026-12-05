@@ -11,8 +11,11 @@ import { z } from "zod";
 import { NOT_SET_FACET_VALUE } from "@/components/data-table/facetConfig";
 import type { BillCheck } from "@/types/NirmaanStack/ExpenseBill";
 
-/** The two pills of expense bills; the value the list endpoint takes as `kind`. */
-export type ExpenseBillKind = "cashbook" | "card";
+import { type BillFigureField, billFiguresDefaults, billFiguresFields, refineBillFigures } from "./billFigures";
+
+/** The three pills of expense bills (Other expenses: an ordinary expense's bill, #1818); the value the list endpoint
+ *  takes as `kind`. */
+export type ExpenseBillKind = "cashbook" | "card" | "other";
 
 /** One Expense bill waiting for a person, as `get_pending_expense_bills` returns it. */
 export interface PendingExpenseBillRow {
@@ -21,7 +24,8 @@ export interface PendingExpenseBillRow {
     expense: string;
     expense_doctype: "Project Expenses" | "Non Project Expenses";
     /** The spend date. */
-    payment_date: string;
+    /** None on an Other expenses bill whose Expense is not paid yet (#1818). */
+    payment_date: string | null;
     /** The amount of the statement line the bill was compared against. */
     line_amount: number;
     /** The bill's total (incl. GST) the reader found; null unless the bill was compared (Matched / Mismatched). */
@@ -40,6 +44,15 @@ export interface PendingExpenseBillRow {
     uploaded_by: string | null;
     uploaded_by_name: string | null;
     bill_file: string;
+    /**
+     * The total, base, GST, supplier name and GSTIN to approve with (spec #1812): the bill's own, else what the reader
+     * read; null where neither has one.
+     */
+    invoice_amount: number | null;
+    invoice_base_amount: number | null;
+    invoice_gst_amount: number | null;
+    supplier_name: string | null;
+    supplier_gstin: string | null;
 }
 
 /** The Bill check as one sentence: the result, then its reason when it has one. */
@@ -47,20 +60,24 @@ export const billCheckText = (row: { bill_check: BillCheckResult; bill_check_rea
     row.bill_check_reason ? `${row.bill_check}: ${row.bill_check_reason}` : row.bill_check;
 
 /** What the approve form starts from; a person corrects it before approving. */
-export const approveFormDefaults = (row: Pick<PendingExpenseBillRow, "invoice_no" | "invoice_date">) => ({
+export const approveFormDefaults = (row: Pick<PendingExpenseBillRow, "invoice_no" | "invoice_date" | BillFigureField>) => ({
     invoice_no: row.invoice_no ?? "",
     invoice_date: row.invoice_date ?? "",
+    ...billFiguresDefaults(row),
 });
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** The approve form: the number and date are optional; a date is a calendar date no later than `today` (yyyy-mm-dd). */
-export const approveBillSchema = (today: string) => z.object({
+/**
+ * The approve form: the number and date are optional; a date is a calendar date no later than `today` (yyyy-mm-dd).
+ * The total, base and GST are required, the supplier name and GSTIN optional (`billFigures`).
+ */
+export const approveBillSchema = (today: string) => billFiguresFields.extend({
     invoice_no: z.string().trim(),
     invoice_date: z.string()
         .refine((v) => v === "" || (ISO_DATE.test(v) && !Number.isNaN(Date.parse(v))), "Give the date as a calendar date.")
         .refine((v) => !ISO_DATE.test(v) || v <= today, "The invoice date cannot be after today."),
-});
+}).superRefine(refineBillFigures);
 export type ApproveBillValues = z.infer<ReturnType<typeof approveBillSchema>>;
 
 /** The reject form: a reason is required. */

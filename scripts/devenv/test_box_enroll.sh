@@ -15,11 +15,20 @@ pass() { N=$((N + 1)); echo "ok    $1"; }
 keep() { printf '%s\n' "$OUT" >> "$T/transcript"; }
 run() { RC=0; OUT="$("$@" 2>&1 < /dev/null)" || RC=$?; keep; }
 run_fed() { local in="$1"; shift; RC=0; OUT="$(printf '%s\n' "$in" | "$@" 2>&1)" || RC=$?; keep; }
-run_tty() { RC=0; OUT="$(script -q /dev/null "$@" < /dev/null 2>&1 | tr -d '\r\004\010')" || RC=$?; keep; }
+# Runs the command at a terminal: macOS script takes the command after the file; Linux's (util-linux) takes it as -c
+# text, and -e passes its exit status on.
+tty_run() {
+  if script -V 2>/dev/null | grep -q util-linux; then script -q -e -c "$(printf '%q ' "$@")" /dev/null
+  else script -q /dev/null "$@"; fi
+}
+run_tty() { RC=0; OUT="$(tty_run "$@" < /dev/null 2>&1 | tr -d '\r\004\010')" || RC=$?; keep; }
 rc_is() { [ "$RC" = "$1" ] || fail "$2 (exit $RC, want $1)"; pass "$2"; }
 has() { case "$OUT" in *"$1"*) pass "$2" ;; *) fail "$2 (output lacks: $1)" ;; esac; }
 lacks() { case "$OUT" in *"$1"*) fail "$2 (output has: $1)" ;; *) pass "$2" ;; esac; }
 same() { [ "$1" = "$2" ] || fail "$3 (got '$1', want '$2')"; pass "$3"; }
+# A file's mode in octal. GNU's form first: on Linux `stat -f` reads the file system and still prints, while macOS
+# stat refuses -c and prints nothing to stdout.
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 log_has() { grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log lacks: $1)"; pass "$2"; }
 log_lacks() { ! grep -qF -- "$1" "$STUB_LOG" || fail "$2 (stub log has: $1)"; pass "$2"; }
 fresh_log() { STUB_LOG="$W/stub-$((N + 1)).log"; : > "$STUB_LOG"; export STUB_LOG; }
@@ -71,7 +80,7 @@ echo "launchctl $*" >> "$STUB_LOG"
 d="$HOME/.stub/launchd"; mkdir -p "$d"
 case "$1" in
   print) [ -f "$d/${2##*/}" ] ;;
-  bootstrap) touch "$d/$(plutil -extract Label raw "$3")" ;;
+  bootstrap) touch "$d/$(python3 -I -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["Label"])' "$3")" ;;
   bootout) [ -f "$d/${2##*/}" ] || exit 3; rm -f "$d/${2##*/}" ;;
   submit) while [ "$1" != -- ]; do shift; done; shift; nohup "$@" >/dev/null 2>&1 & ;;
   remove) ;;
@@ -135,6 +144,13 @@ EOF
 printf '#!/bin/bash\n[ -f "$HOME/.stub/keychain" ]\n' > "$T/bin/security"
 printf '#!/bin/bash\necho Test-Air\n' > "$T/bin/scutil"
 printf '#!/bin/bash\nif [ -f "$HOME/.stub/uname" ]; then cat "$HOME/.stub/uname"; else exec /usr/bin/uname "$@"; fi\n' > "$T/bin/uname"
+# The box side of box.sh is macOS code (stat -f %Lp for a file's mode). Where this test runs on Linux, answer that
+# form as macOS would; every other call goes to the real stat.
+cat > "$T/bin/stat" <<'EOF'
+#!/bin/bash
+[ "$1 $2" = "-f %Lp" ] && [ "$(/usr/bin/uname)" = Linux ] && exec /usr/bin/stat -c %a "${@:3}"
+exec /usr/bin/stat "$@"
+EOF
 # One orca: the laptop's CLI, and on a box (HOME under $STUB_BOXES) the copy of it in the box's Orca.app.
 cat > "$T/apps/Orca.app/Contents/Resources/bin/orca" <<'EOF'
 #!/bin/bash
@@ -212,6 +228,7 @@ world() {
   for d in LaunchAgents "Application Support" Logs Caches Preferences HTTPStorages; do mkdir -p "$A/Library/$d"; done   # every macOS home has these
   printf 'ssh-rsa AAAAB3OTHERKEY next@user\nssh-ed25519 AAAAC3TESTLAPTOPKEY me@laptop\n' > "$A/.ssh/authorized_keys"
   echo owner-tailnet > "$A/.stub/tailscale"; echo on > "$A/.stub/remote-login"
+  echo Darwin > "$A/.stub/uname"   # air is a macOS box, whatever this machine runs
   echo owner-gh > "$A/.stub/gh-account"; touch "$A/.stub/keychain"
   HOME="$A" git config --global user.name "Owner Name"; HOME="$A" git config --global user.email owner@example.com
   git clone -q "$LAP" "$A/work/y/variants/master"
@@ -258,7 +275,7 @@ same "$(layer claude-md) $(layer laptop-row) $(layer registry-orca)" "absent abs
 [ "$(layer proved)" != none ] || fail "the probe is recorded"; pass "the probe is recorded"
 same "$(git config -f "$R" box.air.orca)" env:air-dev "box.air.orca is written"
 log_lacks "sudo" "enroll never runs sudo"
-same "$(stat -f %Lp "$A/.config/devbox/agent.env")" 600 "agent.env is 0600"
+same "$(mode "$A/.config/devbox/agent.env")" 600 "agent.env is 0600"
 grep -qxF "export GH_TOKEN=$GH_SECRET" "$A/.config/devbox/agent.env" || fail "agent.env holds contabo's token"; pass "agent.env holds contabo's token"
 same "$(cat "$A/.stub/launchd/com.stablyai.orca.serve")" "$A/Applications/Orca.app/Contents/Resources/bin/orca" "the service runs the copied app's orca"
 [ -f "$A/.stub/launchd/app.devbox.keep-awake" ] || fail "the keep-awake LaunchAgent is loaded"; pass "the keep-awake LaunchAgent is loaded"
@@ -489,7 +506,7 @@ same "$(git -C "$BOXCO" rev-parse master)" "$(git -C "$LAP" rev-parse master)" "
 same "$(git -C "$BOXCO" status --porcelain)" "" "the box checkout moved with it, clean"
 has "code   master fast-forwarded to $(git -C "$LAP" rev-parse --short master)" "the summary gives the code line"
 cmp -s "$W/dev/devenv.sh" "$BROOT/devenv.sh" || fail "devenv.sh is the laptop's, verbatim"; pass "devenv.sh is the laptop's, verbatim"
-same "$(stat -f %Lp "$BROOT/devenv.sh")" 755 "devenv.sh is 755"
+same "$(mode "$BROOT/devenv.sh")" 755 "devenv.sh is 755"
 same "$(block < "$BMD")" "$(printf '%s\n' "$PRE_MD" | block)" "the box's CLAUDE.md opens with enroll's block, word for word"
 same "$(sed '1,/^<!-- \/box-layer air -->$/d' "$BMD")" "$(lap_md "$BROOT" | sed '/^<!-- box-layer contabo -->$/,/^<!-- \/box-layer contabo -->$/d')" \
   "below it, the laptop's CLAUDE.md with the box's paths and no other block"

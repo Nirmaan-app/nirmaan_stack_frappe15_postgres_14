@@ -28,7 +28,7 @@ class BoQCellColor(Document):
 	record with is_current=1 per (boq, sheet_name, excel_row, col_letter, committed_version).
 
 	This controller is intentionally a bare stub (no compute, no cross-doc writes) per
-	the project convention; autoname is the JSON series BCLR-.YY.-.#####.
+	the project convention; autoname is `hash` (#1652; rows made before it keep BCLR- names).
 	"""
 
 	pass

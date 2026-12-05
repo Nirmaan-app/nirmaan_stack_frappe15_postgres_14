@@ -83,8 +83,14 @@ export const AssetCategoriesList: React.FC = () => {
 
     const { updateDoc } = useFrappeUpdateDoc();
 
-    // Asset counts per category; Unassigned = Assets - Assigned (shared with the summary card).
-    const { totalByCategory: assetCountMap, assignedByCategory: assignedCountMap } = useCategoryAssetCounts();
+    // Asset counts per category, shared with the summary card. Unassigned = Assets - Assigned - Lost/Damaged
+    // (owner, 2026-12-02: Lost/Damaged has its own column and no longer counts as Unassigned).
+    const {
+        totalByCategory: assetCountMap,
+        assignedByCategory: assignedCountMap,
+        lostDamagedByCategory: lostDamagedCountMap,
+        unassignedOf,
+    } = useCategoryAssetCounts();
 
     // Fetch category counts per type for facet filter labels (e.g., "Project (21)")
     const { data: categoryCountByType } = useFrappeGetDocList(
@@ -253,10 +259,7 @@ export const AssetCategoriesList: React.FC = () => {
             id: 'unassigned_count',
             header: ({ column }) => <DataTableColumnHeader column={column} title="Unassigned" />,
             cell: ({ row }) => {
-                const count = Math.max(
-                    (assetCountMap[row.original.name] || 0) - (assignedCountMap[row.original.name] || 0),
-                    0
-                );
+                const count = unassignedOf(row.original.name);
                 return (
                     <Badge
                         variant="outline"
@@ -269,8 +272,27 @@ export const AssetCategoriesList: React.FC = () => {
             size: 110,
             meta: {
                 exportHeaderName: 'Unassigned',
-                exportValue: (row: AssetCategory) =>
-                    Math.max((assetCountMap[row.name] || 0) - (assignedCountMap[row.name] || 0), 0),
+                exportValue: (row: AssetCategory) => unassignedOf(row.name),
+            },
+        },
+        {
+            id: 'lost_damaged_count',
+            header: ({ column }) => <DataTableColumnHeader column={column} title="Lost/Damaged" />,
+            cell: ({ row }) => {
+                const count = lostDamagedCountMap[row.original.name] || 0;
+                return (
+                    <Badge
+                        variant="outline"
+                        className={`tabular-nums ${count > 0 ? 'bg-red-50 text-red-700 border-red-200' : 'text-gray-400'}`}
+                    >
+                        {count}
+                    </Badge>
+                );
+            },
+            size: 120,
+            meta: {
+                exportHeaderName: 'Lost/Damaged',
+                exportValue: (row: AssetCategory) => lostDamagedCountMap[row.name] || 0,
             },
         },
         {
@@ -323,7 +345,7 @@ export const AssetCategoriesList: React.FC = () => {
             },
             size: 80,
         }] : []),
-    ], [assetCountMap, assignedCountMap, canManageCategories, canSwitchCategoryAudit, handleEditClick]);
+    ], [assetCountMap, assignedCountMap, lostDamagedCountMap, unassignedOf, canManageCategories, canSwitchCategoryAudit, handleEditClick]);
 
     const searchableFields = [
         { value: 'asset_category', label: 'Category Name', placeholder: 'Search categories...', default: true },

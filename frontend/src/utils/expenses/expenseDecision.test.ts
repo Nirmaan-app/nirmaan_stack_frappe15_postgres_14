@@ -16,6 +16,7 @@ import {
 // The Python modules are the authority; these read them so the mirrors cannot drift (rule F1).
 const read = (path: string) => readFileSync(resolve(__dirname, "../../../../nirmaan_stack", path), "utf-8");
 const DECISION_PY = read("services/expense_decision.py");
+const RECEIVE_PY = read("services/expense_bills/receive.py");
 const ROLE_PROFILES_PY = read("services/role_profiles.py");
 
 /** The profile constants role_profiles exports, pinned to roles.ts by test_role_mirrors. */
@@ -44,9 +45,9 @@ describe("parity with the server", () => {
     expect([...MARK_PAID_PROFILES].sort()).toEqual(pyTuple(ROLE_PROFILES_PY, "PAYMENT_SETTLE_PROFILES").sort());
   });
 
-  it("the invoice fields Mark as Paid saves are expense_decision.INVOICE_FIELDS", () => {
+  it("the invoice fields Mark as Paid saves are expense_bills.receive.INVOICE_FIELDS", () => {
     const { invoice } = splitMarkPaid({ invoice_date: "d", invoice_ref: "r", invoice_attachment: "a" });
-    expect(Object.keys(invoice).sort()).toEqual(pyTuple(DECISION_PY, "INVOICE_FIELDS").sort());
+    expect(Object.keys(invoice).sort()).toEqual(pyTuple(RECEIVE_PY, "INVOICE_FIELDS").sort());
   });
 });
 

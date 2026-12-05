@@ -97,7 +97,7 @@ has "updated abhishek" "add says it updated the record"
 has "git-name: (none) -> Abhishek Kumar" "add names the change"
 same "$(conf person.abhishek.git-name)" "Abhishek Kumar" "people.conf holds the git name"
 same "$(conf person.abhishek.account)" system "add keeps the values it was not given"
-same "$(stat -f %Lp "$P" 2>/dev/null || stat -c %a "$P")" 600 "people.conf stays mode 600"
+same "$(stat -c %a "$P" 2>/dev/null || stat -f %Lp "$P")" 600 "people.conf stays mode 600"
 has "ready: abhishek" "add ends with the person's check"
 
 before="$(sums)"

@@ -2,8 +2,12 @@
 // library-backed templates (part picks + blanks), or the read-only records of a from-app document.
 // "Mark as Done" (owner 2026-10-06, was Save) writes the row's `form_data` and makes it Done in the same
 // write (update_row).
+//
+// ZONES (hodZones.ts): the five ZONE_DOCUMENTS can be filled once per zone of the site. The dialog edits
+// a list of zones; the form shows the active one. A document that never adds a zone is one zone, edited
+// and saved exactly as before.
 
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2, Plus } from "lucide-react";
 import * as React from "react";
 
 import { Button } from "@/components/ui/button";
@@ -19,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/components/ui/use-toast";
 import { getFrappeError } from "@/utils/frappeErrors";
+import { AddZoneDialog } from "@/pages/CommissionReport/report-wizard/AddZoneDialog";
+import { ZoneTabBar } from "@/pages/CommissionReport/report-wizard/ZoneTabBar";
 
 import {
   AtticForm,
@@ -43,6 +49,17 @@ import {
   compactRows,
   compactTextMap,
 } from "./hodRules";
+import {
+  matchingZone,
+  readZones,
+  withNewZones,
+  withZoneForm,
+  withZoneMoved,
+  writeZones,
+  zoneHasEntries,
+  ZONE_DOCUMENTS,
+  type HodZone,
+} from "./hodZones";
 import type { HodDocumentMeta, HodRow } from "./types";
 
 /** Documents whose header block prints a DATE the user may set (empty prints blank -- owner 2026-10-06; it
@@ -147,16 +164,29 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
   onDownloadSelected,
   onSaveSelected,
 }) => {
-  const [draft, setDraft] = React.useState<Record<string, unknown>>(
-    row.form_data || {},
+  const [zones, setZones] = React.useState<HodZone[]>(() =>
+    readZones(row.form_data),
   );
+  const [active, setActive] = React.useState(0);
+  const [addZoneOpen, setAddZoneOpen] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
 
   // Fresh draft every time the dialog opens (never carry an abandoned edit over).
   React.useEffect(() => {
-    if (open) setDraft(row.form_data || {});
+    if (open) {
+      setZones(readZones(row.form_data));
+      setActive(0);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const zoned = ZONE_DOCUMENTS.has(meta.key);
+  const activeIndex = Math.min(active, zones.length - 1);
+  const zone = zones[activeIndex];
+  // What the form edits: the active zone (the whole document when it has one zone).
+  const draft = zone.form;
+  const setDraft = (next: Record<string, unknown>) =>
+    setZones((current) => withZoneForm(current, activeIndex, next));
 
   const needsLibrary = meta.kind === "template";
   const { library, isLoading: libraryLoading } = useSystemLibrary(
@@ -164,10 +194,14 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
     hodSystem,
     open && needsLibrary,
   );
-  const warrantyDate = asString(
-    siblings.find((r) => r.document === "equipment_warranty")?.form_data
-      ?.commissioning_date,
+  // A Completion Certificate zone borrows the commissioning date of the Warranty zone with the same name,
+  // else of the Warranty's first zone (a Warranty without zones is one zone).
+  const warrantyZones = readZones(
+    siblings.find((r) => r.document === "equipment_warranty")?.form_data,
   );
+  const warrantyDateFor = (label: string) =>
+    asString(matchingZone(warrantyZones, label)?.form.commissioning_date);
+  const warrantyDate = warrantyDateFor(zone.label);
 
   // What the library screen is SHOWING as included: the row's own picks, else the library's default,
   // else the single block this document has. Undefined for anything that is not a library document.
@@ -187,7 +221,15 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
     setSaving(true);
     try {
       await onSave(
-        finalize(meta.key, draft, { warrantyDate, included: effectiveIncluded }),
+        writeZones(
+          zones.map((z) => ({
+            ...z,
+            form: finalize(meta.key, z.form, {
+              warrantyDate: warrantyDateFor(z.label),
+              included: effectiveIncluded,
+            }),
+          })),
+        ),
       );
       onOpenChange(false);
     } catch (error: any) {
@@ -202,6 +244,77 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
   };
 
   const formProps = { value: draft, onChange: setDraft, readOnly: !editable };
+
+  const renameZone = (index: number, label: string) =>
+    setZones(zones.map((z, i) => (i === index ? { ...z, label } : z)));
+  const moveZone = (from: number, to: number) => {
+    const next = withZoneMoved(zones, from, to);
+    setZones(next);
+    setActive(Math.max(0, next.findIndex((z) => z.id === zone.id)));
+  };
+  const deleteZone = (index: number) => {
+    if (zones.length <= 1) return;
+    setZones(zones.filter((_, i) => i !== index));
+    setActive(index < activeIndex ? activeIndex - 1 : Math.min(activeIndex, zones.length - 2));
+  };
+  const addZones = ({
+    renameCurrentTo,
+    newNames,
+  }: {
+    renameCurrentTo?: string;
+    newNames: string[];
+  }) => {
+    const renamed = renameCurrentTo
+      ? zones.map((z, i) => (i === activeIndex ? { ...z, label: renameCurrentTo } : z))
+      : zones;
+    setZones(withNewZones(renamed, newNames));
+    // Open the first new zone, as the commissioning wizard does.
+    setActive(zones.length);
+    setAddZoneOpen(false);
+  };
+
+  // The zone strip: tabs once there are two or more zones, and "Add Zone" for anyone who can edit.
+  const zoneStrip =
+    zoned && (editable || zones.length > 1) ? (
+      <div className="space-y-2">
+        {zones.length > 1 && (
+          <ZoneTabBar
+            zones={zones.map((z) => ({
+              id: z.id,
+              label: z.label,
+              hasData: zoneHasEntries(z),
+            }))}
+            activeZoneIndex={activeIndex}
+            reviewActive={false}
+            readonly={!editable}
+            hideReviewTab
+            deleteLosesText="entries"
+            onSelectZone={setActive}
+            onSelectReview={() => undefined}
+            onRenameZone={renameZone}
+            onReorderZone={moveZone}
+            onDeleteZone={deleteZone}
+          />
+        )}
+        {editable && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-gray-500">
+              {zones.length > 1
+                ? `${zones.length} zones. Each zone prints as its own sheet.`
+                : "Fill this document once per zone (floor, block or area) when the site needs it."}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              onClick={() => setAddZoneOpen(true)}
+            >
+              <Plus className="mr-1 h-3.5 w-3.5" /> Add Zone
+            </Button>
+          </div>
+        )}
+      </div>
+    ) : null;
 
   let body: React.ReactNode;
   if (isFromApp) {
@@ -296,6 +409,8 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
           </DialogDescription>
         </DialogHeader>
 
+        {zoneStrip}
+
         {DATED.has(meta.key) && (
           <div className="max-w-xs space-y-1">
             <Label className="text-xs text-gray-600">
@@ -314,7 +429,20 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
           </div>
         )}
 
-        {body}
+        {/* Keyed by zone: switching zones remounts the form, so no input shows the previous zone's text. */}
+        <div key={zone.id}>{body}</div>
+
+        {zoned && (
+          <AddZoneDialog
+            open={addZoneOpen}
+            onOpenChange={setAddZoneOpen}
+            currentLabel={zone.label}
+            existingLabels={zones.map((z) => z.label)}
+            onConfirm={addZones}
+            description={`Name the new zone(s). Each new zone opens as an empty ${meta.title} form.`}
+            confirmLabel="Add zone"
+          />
+        )}
 
         <DialogFooter>
           <Button

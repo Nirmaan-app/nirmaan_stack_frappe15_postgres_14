@@ -18,7 +18,11 @@ import frappe
 from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice, get_card_invoice_queue
 from nirmaan_stack.api.expenses.cashbook_invoices import attach_cashbook_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import approve_expense_bill
-from nirmaan_stack.api.expenses.expense_bill_fixture import purge_expense_bills
+from nirmaan_stack.api.expenses.expense_bill_fixture import (  # noqa: F401
+    APPROVER_FIGURES,
+    OTHER_SUPPLIER_GSTIN,
+    purge_expense_bills,
+)
 from nirmaan_stack.cloud_file_fixture import cloud_url
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
 from nirmaan_stack.api.expenses.test_card_invoices import CardInvoiceCase
@@ -28,10 +32,14 @@ from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, ACCOUNTAN
 from nirmaan_stack.services.expense_bills import BILL_DOCTYPE as BILL
 from nirmaan_stack.services.expense_bills import reading
 from nirmaan_stack.services.expense_bills.bill_check import BillRead, ReadFailed
+from nirmaan_stack.services.expense_bills.bill_details import require_details
 from nirmaan_stack.services.expense_bills.receive import receive_bill
 
 READING_JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
 SETTINGS = "Document AI Settings"
+
+#: A reading's base and GST: only with both is a Matched bill a person uploaded auto-approved (spec #1812, #1814).
+READ_SPLIT = {"base": Decimal("1000.00"), "gst": Decimal("180.00")}
 
 
 def bills_of(doctype: str, expense: str) -> list[dict]:
@@ -165,7 +173,8 @@ class TestAttachingInTheCreditCardTab(CardBillCase):
         _, name = self._attach()
 
         with patch.object(reading, "_fill_expense", side_effect=frappe.ValidationError("expense refused the save")):
-            run_reading(name, FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9))))
+            # Its base and GST read: the system approves it, so it fills the Expense (whose save fails here).
+            run_reading(name, FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9), **READ_SPLIT)))
 
         self.assertEqual(
             frappe.db.get_value(BILL, name, ["bill_check", "bill_check_reason", "status"]),
@@ -230,12 +239,22 @@ class TestAttachingInTheCashbookTab(CashbookInvoiceCase):
         self.assertEqual(readings_queued(self.jobs), [("long", name)])
         self.assertNotIn(self.pe, self._queue())
 
+    def test_two_files_joined_in_the_dialog_make_a_not_checked_bill_that_is_never_read(self):
+        """The dialog sends how many picked files it joined (owner, 2026-12-05), as the other one-door saves do."""
+        self._as(self.users.make(ACCOUNTANT), attach_cashbook_invoice, self.pe, PE, cloud_url("joined-wallet.pdf"),
+                 bill_count=2)
+
+        [bill] = bills_of(PE, self.pe)
+        self.assertEqual((bill.bill_check, bill.status), ("Not checked", "Pending"))
+        self.assertEqual(readings_queued(self.jobs), [])
+
     def test_a_matched_bill_fills_number_and_date_and_is_auto_approved(self):
         name = self._attach()
         line_amount = Decimal(str(frappe.db.get_value(BILL, name, "line_amount")))
         output = {"entities": [{"type": "total_amount", "mention_text": "x", "normalized_text": "x", "confidence": 1.0}]}
+        read = BillRead(line_amount + Decimal("1"), "WB-501", date(2026, 9, 20), **READ_SPLIT)
 
-        run_reading(name, FakeReader(BillRead(line_amount + Decimal("1"), "WB-501", date(2026, 9, 20)), output))
+        run_reading(name, FakeReader(read, output))
 
         bill = frappe.get_doc(BILL, name)
         self.assertEqual((bill.bill_check, bill.status, bill.auto_approved), ("Matched", "Approved", 1))
@@ -260,7 +279,7 @@ class TestAttachingInTheCashbookTab(CashbookInvoiceCase):
         name = self._attach(invoice_ref="TYPED-1")
         line_amount = Decimal(str(frappe.db.get_value(BILL, name, "line_amount")))
 
-        run_reading(name, FakeReader(BillRead(line_amount, "WB-501", date(2026, 9, 20))))
+        run_reading(name, FakeReader(BillRead(line_amount, "WB-501", date(2026, 9, 20), **READ_SPLIT)))
 
         # The typed number stands; the read date fills the empty one, on the bill and on the Expense alike.
         self.assertEqual(
@@ -328,7 +347,8 @@ class TestABillUrlOfRealLength(CardBillCase):
         self.assertEqual(self._kept_whole().bill_check, "Checking")
 
     def test_approved_at_once_from_payment_done(self):
-        receive_bill(self._spend(), self.url, "TYPED-5", "2026-09-20", self.user, approve=True)
+        receive_bill(self._spend(), self.url, "TYPED-5", "2026-09-20", self.user, approve=True,
+                     details=require_details(**APPROVER_FIGURES))
 
         bill = self._kept_whole()
         self.assertEqual((bill.status, bill.approved_by, bill.invoice_no), ("Approved", self.user, "TYPED-5"))
@@ -366,7 +386,7 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
 
     def test_a_matched_reading_filling_the_expense(self):
         _, name = self._attach()
-        reader = FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9)))
+        reader = FakeReader(BillRead(Decimal("1180.00"), "INV-1", date(2026, 9, 9), **READ_SPLIT))
 
         taken = self._locks_taken(lambda: run_reading(name, reader))
 
@@ -378,7 +398,7 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
         run_reading(name, FakeReader(BillRead(Decimal("1250.00"), "INV-9", date(2026, 9, 9))))
         lead = self.users.make(ACCOUNTANT_LEAD)
 
-        taken = self._locks_taken(lambda: self._as(lead, approve_expense_bill, name))
+        taken = self._locks_taken(lambda: self._as(lead, approve_expense_bill, name, **APPROVER_FIGURES))
 
         self.assertEqual(taken, [NPE, BILL])
 
@@ -392,3 +412,16 @@ class TestEveryWriterLocksTheExpenseBeforeItsBill(CardBillCase):
         )
 
         self.assertEqual(taken, [NPE, BILL])
+
+    def test_a_vendor_that_comes_to_hold_a_waiting_bills_gstin(self):
+        _, name = self._attach()
+        run_reading(name, FakeReader(BillRead(Decimal("1250.00"), "INV-9", date(2026, 9, 9),
+                                              supplier_name="Test Varuna Stores", supplier_gstin=OTHER_SUPPLIER_GSTIN)))
+        vendor = frappe.get_doc({"doctype": "Vendors", "vendor_name": "Test Varuna Stores",
+                                 "vendor_type": "Expense Vendor", "vendor_gst": OTHER_SUPPLIER_GSTIN})
+
+        taken = self._locks_taken(lambda: vendor.insert(ignore_permissions=True))
+        frappe.db.commit()
+
+        self.assertEqual(taken, [NPE, BILL])
+        self.assertEqual(frappe.db.get_value(BILL, name, "vendor"), vendor.name)

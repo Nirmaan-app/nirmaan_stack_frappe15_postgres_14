@@ -281,6 +281,10 @@ const ExpenseRequestsList: React.FC<{ isReviewer: boolean; userId: string }> = (
                 onExportAll={exportAllRows}
                 isExporting={isExporting}
                 exportFileName="Expense_Requests"
+                // Rows here are 57-100 px (two-line comments, the Office Rent Bill/Rent/GST/TDS
+                // lines), not the virtualizer's fixed 45 px guess, so a virtualized list jumped
+                // by the difference each time a row left the top while scrolling.
+                enableVirtualization={false}
             />
 
             <NewExpenseRequestDialog

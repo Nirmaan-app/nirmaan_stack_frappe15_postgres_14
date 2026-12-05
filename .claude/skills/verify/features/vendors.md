@@ -14,6 +14,8 @@ Last walked (walk_vendor_work_orders.py): 2026-11-23 UTC at 4fb4ccdea, passed.
 
 Last walked (walk_vendor_msme.py): 2026-11-24 UTC at eb86b4b67, passed.
 
+Last walked (walk_vendor_gstin.py): 2026-12-03 UTC at 30bbff8d1, passed.
+
 ## Sub-features
 
 - `wo_pdf` Vendor › Work Orders: sub-tabs All WO / Approved WO / Finalized WO with counts (Approved Service
@@ -39,6 +41,10 @@ Last walked (walk_vendor_msme.py): 2026-11-24 UTC at eb86b4b67, passed.
   Approval Pending cheque) Cancel; Procurement gets Edit only on its own open cheque; PMO gets View only.
 - `pmo` PMO opens the Cheques tab and a cheque's details (the read endpoints let it in), with no Edit or Cancel and
   no Cheque Tracker in its sidebar.
+- `gstin_held` New Vendor and Edit Vendor: a GST number another Vendor holds shows "This GST is already registered
+  to <its name>." under the field, and Submit / Update saves nothing (#1815). The server refuses it too, whatever its
+  case or spacing, and a database unique rule (`vendors_one_per_gstin_key`) holds when two saves race; those two are
+  proven by `doctype/vendors/test_vendors.py` and `test_vendor_gstin_unique.py`, not by the walk.
 - `cheque_header` Cheque Tracker and a vendor's Cheques tab: the `Cheque/Payment Date` header is 185 px wide on two
   lines (#1747; 160 before), its words and its sort arrow inside its cell, clear of Issue Date's filter.
 
@@ -59,6 +65,7 @@ python3 -I BIN/walk_vendor_work_orders.py <env> <out>   # wo_pdf, wo_links (Admi
 python3 -I BIN/walk_vendor_msme.py <env> <out>          # msme, msme_read, msme_cancel (Admin; writes two vendors)
 python3 -I BIN/walk_vendor_payments.py <env> <out>      # payments (Admin, Accountant, Procurement Lead, PMO)
 python3 -I BIN/walk_vendor_cheques.py <env> <out>       # cheques, pmo, cheque_header (Admin, Accountants, Proc. Lead, PMO)
+python3 -I BIN/walk_vendor_gstin.py <env> <out>         # gstin_held (Procurement Lead; writes nothing)
 ```
 
 Name functions after `<out>` to run only those (`wo_pdf wo_links`, `msme msme_cancel`, `payments_admin

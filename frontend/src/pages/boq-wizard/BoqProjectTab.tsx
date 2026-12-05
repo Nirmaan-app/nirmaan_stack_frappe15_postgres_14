@@ -18,7 +18,12 @@ import {
   canOpenBoqHub,
   canOpenBoqWizard,
 } from "./boqAccess";
-import { BoqListTable, BoqSelectionBar, type BoqListRow } from "./BoqListTable";
+import {
+  BoqListTable,
+  BoqSelectionBar,
+  type BoqLastCommit,
+  type BoqListRow,
+} from "./BoqListTable";
 import { BoqSelectionConfirmDialog } from "./BoqSelectionConfirmDialog";
 import { leavesNoSelectedBoq, splitWonProjectBoqs, type BoqSelectionTarget } from "./boqSelection";
 import type { CommittedSheetState, GetCommittedStateResponse } from "./boqTypes";
@@ -196,6 +201,61 @@ const BoqProjectTab = ({ projectId, surface }: BoqProjectTabProps) => {
     (mergedFromProjects ?? []).map((p) => [p.name, p.project_name || p.name])
   );
 
+  // Committed By column: each commit inserts a NEW current BoQ Sheet row, so that row's owner is
+  // the committer and committed_at the time. A BoQ's latest commit = its newest current sheet.
+  // No row at all = never committed.
+  const boqNames = (data ?? []).map((row) => row.name).sort();
+  const { data: currentSheets } = useFrappeGetDocList<{
+    boq: string;
+    owner: string;
+    committed_at: string | null;
+    creation: string;
+  }>(
+    "BoQ Sheet",
+    {
+      fields: ["boq", "owner", "committed_at", "creation"],
+      filters: [
+        ["boq", "in", boqNames],
+        ["is_current", "=", 1],
+      ],
+      limit: 0,
+    },
+    boqNames.length > 0 ? `boq-last-commit-${boqNames.join(",")}` : null
+  );
+  const latestByBoq: Record<string, { owner: string; at: string }> = {};
+  for (const sheet of currentSheets ?? []) {
+    const at = sheet.committed_at || sheet.creation;
+    const prev = latestByBoq[sheet.boq];
+    if (!prev || at > prev.at) latestByBoq[sheet.boq] = { owner: sheet.owner, at };
+  }
+  const committerIds = [...new Set(Object.values(latestByBoq).map((c) => c.owner))].sort();
+  const { data: committers, isLoading: committersLoading } = useFrappeGetDocList<{
+    name: string;
+    full_name: string;
+  }>(
+    "Nirmaan Users",
+    {
+      fields: ["name", "full_name"],
+      filters: [["name", "in", committerIds]],
+      limit: committerIds.length || 1,
+    },
+    committerIds.length > 0 ? `boq-committers-${committerIds.join(",")}` : null
+  );
+  const committerNames = Object.fromEntries(
+    (committers ?? []).map((u) => [u.name, u.full_name || u.name])
+  );
+  // undefined until both reads land, so the table shows a dash instead of a false "Not committed".
+  // A user missing from Nirmaan Users (e.g. Administrator) falls back to the raw user id.
+  const lastCommits: Record<string, BoqLastCommit> | undefined =
+    data && (boqNames.length === 0 || currentSheets) && !committersLoading
+      ? Object.fromEntries(
+          Object.entries(latestByBoq).map(([boq, c]) => [
+            boq,
+            { by: committerNames[c.owner] || c.owner, at: c.at },
+          ])
+        )
+      : undefined;
+
   if (isLoading) {
     return (
       <div className="rounded-md border">
@@ -254,6 +314,7 @@ const BoqProjectTab = ({ projectId, surface }: BoqProjectTabProps) => {
       <div className="space-y-3">
         {uploadButton && <div className="flex justify-end">{uploadButton}</div>}
         <BoqListTable
+          lastCommits={lastCommits}
           rows={allRows}
           canEdit={showAction}
           checkable={false}
@@ -311,6 +372,7 @@ const BoqProjectTab = ({ projectId, surface }: BoqProjectTabProps) => {
           {uploadButton}
         </div>
         <BoqListTable
+          lastCommits={lastCommits}
           rows={selected}
           canEdit={showAction}
           checkable={canManage}
@@ -341,6 +403,7 @@ const BoqProjectTab = ({ projectId, surface }: BoqProjectTabProps) => {
         <section className="space-y-2">
           <h3 className="text-sm font-semibold text-foreground">Other BoQs ({other.length})</h3>
           <BoqListTable
+            lastCommits={lastCommits}
             rows={other}
             canEdit={canManage}
             checkable={canManage}

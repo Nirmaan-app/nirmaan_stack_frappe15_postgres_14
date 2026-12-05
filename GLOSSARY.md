@@ -322,18 +322,27 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 
 ## Expense bills
 
-- **Expense bill** — the bill attached to a wallet spend or a card spend, kept as its own record with its own approval. A replaced or rejected bill stays as history; only the latest one counts. Expense bills are kept apart from *Vendor Invoices* for now and are meant to join them in one place later (ADR-0045). (Owner, 2026-11-07.)
+- **Expense bill** — the bill attached to an Expense (a wallet spend, a card spend or any other Project or Non Project Expense), kept as its own record with its own approval. A replaced or rejected bill stays as history, as does one whose file is removed from its Expense; only the latest one counts. Expense bills are kept apart from *Vendor Invoices* for now and are meant to join them in one place later (ADR-0045). (Owner, 2026-11-07.) It holds the supplier's name and GSTIN, and the bill's base amount and GST beside its total, as a Vendor Invoice does; what the reader read is kept apart from what a person gave, so a later read never overwrites a person's correction. A shop with no GST has a GST of 0; one with no GSTIN has none. (Spec #1812, 2026-12-03.) Every invoice put on a Project or Non Project Expense becomes one, however it arrives (the edit dialogs, Expense Request approval, Mark as Paid, the Payment Done upload, the raiser adding it later). A card or wallet refund still needs no bill, and a Porter expense's invoice is its Porter Invoice. An Expense Request's invoice becomes an Approved bill in its approver's name when that person also approves Expense bills (they give its figures then); otherwise, an HR reviewer's approval or a request recorded without review, it waits Pending like any other. (Spec #1812, #1818, 2026-12-03.)
   *Avoid*: expense invoice, wallet invoice, card invoice.
 
-- **Bill check** — the reading of an expense bill to see whether its total (incl. GST) equals the amount on the statement line that recorded the spend. Its result is **Matched** (within ₹1), **Mismatched**, **Not read** (the bill could not be read; the reason is kept), or **Not checked** (the spend carries several bills, so its total is taken as the line amount). While the reading runs, the bill is **Checking**. A Bill check never stops a bill from being attached. The bill's number and date are taken from the bill only when it is Matched, and never over what a person typed. (Owner, 2026-11-07.)
+- **Bill check** — the reading of an expense bill to see whether its total (incl. GST) equals the amount on the statement line that recorded the spend. Its result is **Matched** (within ₹1), **Mismatched**, **Not read** (the bill could not be read; the reason is kept), or **Not checked** (the spend carries several bills, or the bill is one PDF a person's dialog joined from 2 or more picked files; such a bill is not read, and its total is taken as the line amount). While the reading runs, the bill is **Checking**. A Bill check never stops a bill from being attached. The bill's number and date are taken from the bill only when it is Matched, and never over what a person typed. (Owner, 2026-11-07.) A bill on an Expense with no statement line (an ordinary expense, paid by bank) is compared with the Expense's own amount, even when bank lines settle it. (Spec #1812, #1818, 2026-12-03; joined files, owner 2026-12-05.)
   *Avoid*: invoice validation, autofill (that is the Vendor Invoice upload's form filling), AI check.
 
-- **Expense bill approval** — an expense bill is *Pending*, *Approved* or *Rejected*, as a Vendor Invoice is. A bill the Cashbook import copies in is **approved on arrival** by the system (**auto-approved**), whatever its Bill check then says: the check is still made and its verdict and remark kept, so a mismatch stays visible, and a Matched one still fills the number and date. A wrong one is fixed by replacing it on the Expense. (Owner, 2026-11-25, #1755.) A bill a person uploads that reads Matched is approved by the system when its Bill check ends (**auto-approved**); any other result waits in Pending Approval for Admin or an Accountant. A bill an Admin or Accountant Lead puts on a paid Expense from Payment Done is approved in that person's name. A rejected bill keeps its reason, and its Expense waits for a new bill again. (Owner, 2026-11-07.) Only an Expense's latest bill, once its Bill check has a result, waits for a decision; whoever approves it may first correct its number and date, which the Expense then carries too. (#1644.) A bill put on a paid Expense from Payment Done by anyone else waits like any other. The one an Admin or Accountant Lead puts there is still read, and its Bill check is kept beside the approval; it never replaces the number and date they typed. Changing only the number or date there is not a new bill. (#1643.) Who approved or rejected a bill, and when, is recorded on the bill; the rejecter's fields are the Expense bill's own, since a Vendor Invoice records no rejecter. (Story 35, spec #1637 review.)
+- **Expense bill approval** — an expense bill is *Pending*, *Approved* or *Rejected*, as a Vendor Invoice is. A bill the Cashbook import copies in is **approved on arrival** by the system (**auto-approved**), whatever its Bill check then says: the check is still made and its verdict and remark kept, so a mismatch stays visible, and a Matched one still fills the number and date. A wrong one is fixed by replacing it on the Expense. (Owner, 2026-11-25, #1755.) A bill a person uploads that reads Matched is approved by the system when its Bill check ends (**auto-approved**), but only when its base and GST were read too; any other bill waits in Pending Approval for Admin or an Accountant. Whoever approves a bill gives its total, base and GST (the GST may be 0), and may give or correct the supplier's name and GSTIN; a bill an Admin or Accountant Lead puts on a paid Expense from Payment Done needs the same. (Spec #1812, 2026-12-03.) A bill an Admin or Accountant Lead puts on a paid Expense from Payment Done is approved in that person's name. A rejected bill keeps its reason, and its Expense waits for a new bill again. (Owner, 2026-11-07.) Only an Expense's latest bill, once its Bill check has a result, waits for a decision; whoever approves it may first correct its number and date, which the Expense then carries too. (#1644.) A bill put on a paid Expense from Payment Done by anyone else waits like any other. The one an Admin or Accountant Lead puts there is still read, and its Bill check is kept beside the approval; it never replaces the number and date they typed. Changing only the number or date there is not a new bill. (#1643.) Who approved or rejected a bill, and when, is recorded on the bill; the rejecter's fields are the Expense bill's own, since a Vendor Invoice records no rejecter. (Story 35, spec #1637 review.)
   An Expense's Bill check and approval are those of its latest Expense bill. An Expense with no Expense bill (its bill came before launch, or it has none) has neither, shown as "—". Where an approval is shown, an auto-approved bill reads **Auto-approved**, apart from one a person approved. (#1640.)
   A PO or WO *payment* has no Bill check and shows no single bill, not even "—": one payment can cover many Vendor Invoices. (#1648.)
 
-- **All Invoices** — Vendor Invoice Recon's list of every bill the company holds, one pill per kind: **PO** and **WO** (Vendor Invoices), **Cashbook** and **Credit Card** (Expense bills of wallet spends and card spends), and **Porter** (Porter Invoices, one row per invoice however many orders it bills). An Expense bill there is **Latest** (its Expense's latest bill, the one that counts) or **Replaced** (history). Porter Invoices show their own Validate result, never a Bill check or an approval. Admin and the Accountant profiles see every pill; anyone else who sees All Invoices sees PO and WO only. (#1646.)
+- **All Invoices** — Vendor Invoice Recon's list of every bill the company holds, one pill per kind: **PO** and **WO** (Vendor Invoices), **Cashbook** and **Credit Card** (Expense bills of wallet spends and card spends), **Other expenses** (Expense bills of every other Expense, paid by bank; #1818), and **Porter** (Porter Invoices, one row per invoice however many orders it bills). An Expense bill there is **Latest** (its Expense's latest bill, the one that counts) or **Replaced** (history). Porter Invoices show their own Validate result, never a Bill check or an approval. Admin and the Accountant profiles see every pill; anyone else who sees All Invoices sees PO and WO only. (#1646.)
   *Avoid*: invoice history, task history (its old names).
+
+- **Details missing** — a filter on All Invoices' Expense bill pills: an Expense's latest bill that is approved (by a person or the system, as a Cashbook import bill is on arrival) yet lacks its total, or its base and GST (a total of 0 is no total; base and GST both 0 mean the split was not given; GST 0 beside a base is a real value), or whose Vendor is *Vendor not confirmed*. An Admin or Accountant opens one, sees the bill's file beside its Vendor, supplier name, GSTIN, total, base and GST (prefilled from the bill's own values, else the read ones) and clicks **Confirm**: the values become the bill's own, the Vendor is linked or created by the GSTIN given, and it leaves the list. Confirm never changes the bill's approval. (#1816, #1820, spec #1812.)
+  *Avoid*: incomplete bills, re-approve.
+
+- **Expense Vendor** — a Vendor the app creates from an expense invoice's supplier GSTIN, for a supplier the company does not order from: a Vendor type of its own, ID `VEN-Expense-####`, its PAN taken from its GSTIN. An Expense bill links the Vendor of any type that holds its supplier GSTIN; only when none does is an Expense Vendor created, and only from a **trusted** GSTIN: the bill read Matched, a person approved or confirmed it, or a Porter Invoice from its statement. The GSTIN must be 15 characters with a correct check digit and none of the company's own, and the trusted supplier name not blank; otherwise nothing is created and the bill keeps its supplier name and GSTIN. One GSTIN names one Vendor, so a marketplace bill (Amazon, Flipkart) gets one Expense Vendor per seller GSTIN. Never offered for an order; the credit job and bank-line suggestions skip it. An ordinary Vendor is any other type. A person's GSTIN on Approve or Confirm re-matches the bill: it moves to the Vendor that GSTIN names, and a bill they leave with no GSTIN has no Vendor. Whenever any Vendor comes to hold a GSTIN (created, or its GSTIN edited), every bill waiting with that GSTIN and no Vendor links to it. A promoted Expense Vendor keeps its GSTIN, so its promotion links nothing new. (Spec #1812, #1817, #1819, #1820, [ADR-0056](docs/adr/0056-one-vendor-per-gstin.md).)
+  *Avoid*: expense supplier, shop vendor, one-time vendor.
+
+- **Vendor not confirmed** — an approved Expense bill (its Expense's latest) with a supplier GSTIN, no Vendor, and no Matched read: its GSTIN is not trusted, so no Expense Vendor is made from it until a person confirms it. It shows in *Details missing* with that reason. Its GSTIN is its own, or, while no person gave its base and GST (only the system approved it, as a Cashbook import bill, or a person approved it before spec #1812 asked Approve for them), the one read. **Confirm** links the Vendor holding the GSTIN given, or creates an Expense Vendor named with the supplier name, and takes it off the list; a GSTIN no Vendor can be found or made by is refused there with the reason. A bill with no GSTIN is never Vendor not confirmed. It also stops being Vendor not confirmed by itself once any Vendor comes to hold its GSTIN. (#1820, spec #1812.)
+  *Avoid*: unverified vendor, pending vendor.
 
 - **Read again** — an Admin or Accountant Lead sends a Not read expense bill back to its Bill check: the bill is Checking again until the new result, which is treated as any first result (on a bill a person uploaded, Matched is auto-approved and anything else waits in Pending Approval; a bill approved on arrival stays approved). A Bill check whose reading **stopped** part-way (it never came back) counts as Not read, with that as its reason, so it can be read again or decided. (#1645.)
   *Avoid*: retry, re-validate, re-run.
@@ -364,12 +373,16 @@ A shared glossary of domain terms. Definitions only — no implementation detail
 - **Invoice approver** — a person who may approve or reject a Vendor Invoice, on a Purchase Order or a Work Order: *Admin*, an Accountant or an Accountant Lead, the people who work Pending Invoice Approvals. Anyone else is refused, on the screen, in Desk and through the API. **Auto-approval** (an invoice that clears every check at upload or on a re-check is approved by the system, recorded as approved by "System") is the system's decision, not a person's, so it does not need one, whoever uploaded the invoice or pressed Re-check (#1638). On a **Work Order** the System approves by three rules instead of the PO checks (ADR-0050, ADR-0014 Amendment C): the signed copy of a *Generated invoice*, always; Approved Work Order invoices plus this one equal to the Work Order's total, ± ₹1; or equal to its *Amount Paid* (incl. TDS; base against base on a GST-on Work Order), ± ₹1. It checks them at upload, in the 05:00 daily re-check and when Re-check is pressed on the Work Order tab; when none matches, the *Not Auto-Approved Reason* column says why, with the figures, and the invoice waits for an Invoice approver. *Avoid*: approver role, invoice admin.
 - **Not Auto-Approved Reason** — why the System did not approve a Pending Vendor Invoice, shown in Pending Invoice Approvals. On a Purchase Order, the checks the invoice failed; on a Work Order, which of ADR-0050's rules missed and the two figures each compared (the Work Order total or *Amount Paid* against the Approved invoices plus this one), or that a *Signed copy* is not signed. A Work Order invoice's reasons are judged again every morning, as payments move. *Avoid*: skip reason, rejection reason (that is a person's).
 
-- **Credit Note** — a **Purchase-Order-only** Vendor Invoice variant recording a vendor credit: its amount is stored negative and it is excluded from the PO's invoiced quantity. Work Orders (Service Requests) have no credit notes.
+- **Credit Note** — a **Purchase-Order-only** Vendor Invoice variant recording a vendor credit: its amount is stored negative. It is one of two kinds, chosen by *Goods returned?*: a *Price credit* leaves the PO's invoiced quantity alone, and a *Returned-goods credit* lowers it. Work Orders (Service Requests) have no credit notes.
+  - **Price credit** — a Credit Note for a lower price or a discount, with no goods coming back: it lowers the invoiced money and leaves the PO's invoiced quantity unchanged. The answer "No, only price / discount" to *Goods returned?*.
+  - **Returned-goods credit** — a Credit Note for goods sent back: it also lowers the PO's invoiced quantity of the items it names. It can be recorded only when the credit note's lines are matched to the PO's items; when none is (the file could not be read, or its lines match no PO item), the credit note is a *Price credit* (owner, 2026-12-03). *Avoid*: return note (for this).
 
 - **Generated invoice** — on a *GST-off Work Order*, the invoice the company drafts for the vendor to sign, because a vendor without a GST number cannot issue a tax invoice. It is saved as its own record (a **WO Generated Invoice**: *RA number*, type **RA** or **FINAL**, amount, invoice date, invoice number, status) and printed from that record, titled "Invoice". Its life: *Generated* → *Signed* (the vendor's **signed copy** is uploaded, which creates its Vendor Invoice) → *Approved* (that Vendor Invoice is approved). The signed copy comes in through Upload signed copy, trusted as signed and approved by the System at once, or through Add Invoice when the AI reads the generated invoice's number off the file, with its amount ± ₹1: approved by the System when the AI finds the "Authorized Signature" box signed or stamped, else left *Signed* and *Pending* for an *Invoice approver*; a number already *Signed* or *Approved* is refused as a duplicate (ADR-0050); it is *Voided* by hand before upload, with a reason, or when its Vendor Invoice is rejected. It is never edited: a wrong one is voided and a new one generated. It is deleted only on the Work Order page: an Admin may delete a *Voided* one, and deleting the Vendor Invoice its signed copy created deletes it too, whatever its status; Desk refuses both. Its amount lies between two figures, each less what is already billed or waiting (Approved and Pending Vendor Invoices, and generated invoices not yet uploaded): **at least** the Work Order's *Amount Paid* (incl. TDS, counted up to the Work Order's amount), so every paid rupee gets an invoice; **at most** the Work Order's amount, so an invoice may run ahead of payment. Once the invoices have caught up with or passed what is paid, the least is ₹0 (owner, 2026-11-06). The type is not chosen: the user enters only the amount, and the invoice that brings what is billed (counted as above) to the Work Order's amount, to within ₹10, is the **FINAL**; any other is an **RA**. A Work Order not yet fully paid may take its FINAL. At most one per Work Order; nothing is generated after it. Generate is offered only on a Work Order whose GST flag is off, and only to Admin, PMO, Procurement and Project Leads. (#1546, spec #1528, ADR-0040.) *Avoid*: tax invoice (for this), SR invoice.
 - **Signed copy** — the vendor's signed or stamped print of a *Generated invoice*, booked as that invoice's one Vendor Invoice. It comes in through Upload signed copy, or through Add Invoice when the AI reads the generated invoice's number off the file. The System approves it whatever the payments (ADR-0050 rule 1), unless the AI finds its signature box empty: then only rule 2 or 3 can approve it. *Avoid*: signed upload, signed invoice.
 
-- **RA number** — the running number of a Work Order's *generated invoices*: 1, 2, 3, … per Work Order, assigned by the system, never typed, one above the highest number the Work Order still holds (a voided invoice keeps its number; a deleted one frees it, so the next invoice takes it again when no later one holds a higher number; a gap below the highest is never filled), and not restarted by a new financial year. A FINAL takes the next number too, but prints no "RA-n" (and no "FINAL"): its invoice number is the bare one, -2 or -3 after a voided FINAL still kept (a deleted FINAL frees its place). On an older Work Order the first one starts after the highest "RA-n" already written on its saved invoice number or its Pending / Approved Vendor Invoices. "RA" is a running-account bill. *Avoid*: RA No. (typed), bill number.
+- **RA number** — the running number of a Work Order's *generated invoices*: 1, 2, 3, … per Work Order, assigned by the system, never typed, one above the highest number the Work Order still holds (a voided invoice keeps its number; a deleted one frees it, so the next invoice takes it again when no later one holds a higher number; a gap below the highest is never filled), and not restarted by a new financial year. A FINAL takes the next number too, but prints no "RA-n" (and no "FINAL"): its invoice number is the bare one, -2 or -3 after a voided FINAL still kept (a deleted FINAL frees its place). On an older Work Order the first one starts after the highest "RA-n" already written on its *legacy print invoice number* or its Pending / Approved Vendor Invoices. "RA" is a running-account bill. *Avoid*: RA No. (typed), bill number.
+
+- **Legacy print invoice number** — the invoice number (and date) an older Work Order kept from the retired "Generate Tax Invoice" print, from before *generated invoices* were records of their own. Nothing writes it now and no print in use shows it; an "RA-n" in it only moves the Work Order's next *RA number* past n. It is not the Work Order's invoice: a Work Order's invoices are its Vendor Invoices and its generated invoices. (#1811.) *Avoid*: saved invoice number, WO invoice number.
 
 - **Admin (Nirmaan)** — the elevated actor these financial-mutation rules gate on: the *Administrator* user, an *Admin* or a *Software Developer* (see Users and logins). Deliberately narrower than the broader "privileged" role sets (e.g. PMO Executive, Accountant Lead) used on read/visibility surfaces.
 
@@ -457,6 +470,10 @@ Two separate holds sit on a Vendor. They share the word "hold" and nothing else 
 - **Live (downstream)** — an orphanable sheet is *Live* when **another** user holds a fresh single-editor pricing lock on its current committed version. A *Live* directional warning names that user. Contrast *Vacated*. A lock held by the *same* user performing the upstream action does not count as Live (you are never warned about yourself).
 
 - **Vacated (downstream)** — orphanable work exists but no other user is currently *Live* on it (nobody holds a fresh pricing lock). A *Vacated* directional warning states only the count — no name.
+
+- **Pricing lock** — one user's hold on one sheet's committed version in the pricing editor (the *draft lock* is the same hold on the Config and Review screens). The first edit takes it; while it is *fresh* (an edit or **heartbeat** in the last 2 minutes) every other user is refused, and once *stale* another user may take it over. Once the lock is held, the holder's heartbeat and save never fail each other, even when they arrive at once, and a release or takeover waits for a holder's save already in flight; a save that overlaps the release of the lock still fails and writes nothing (#1652). *Avoid*: sheet lock (that is the deliberate *Lock sheet* action), editing lock. [[0011-boq-concurrency-locking]]
+
+- **Heartbeat** — the open pricing screen's request, about every 30 seconds, that keeps its holder's *pricing lock* fresh while they read without editing. *Avoid*: ping, keep-alive.
 
 - **Presence-escalated warning** — the directional guard's response: an unmissable warning that always fires when *orphanable work* exists (*Vacated* → count only) and escalates with the editor's name when the downstream stage is *Live*. It never blocks — the user may proceed after acknowledging. Surfaced at two touchpoints: on entering a pre-phase screen (a banner) and on saving within it (an interrupting confirm). [[0011-boq-concurrency-locking]]
 
@@ -581,6 +598,23 @@ The catalogue is three levels deep: an **Items SKU** belongs to a **TDS Item** (
 
 - **Project TDS Setting** — a project's report branding: client, architect, consultant and contractor
   names and logos, used on the report cover.
+
+- **TDS Stakeholder** — a company in the shared list a Project TDS Setting's six boxes (Client, Project
+  Manager, Architect, Consultant, GC Contractor, MEP Contractor) pick from: a name, a Type and an optional
+  logo. The Type only helps find it; any box may pick any company. Two names equal apart from capitals and
+  extra spaces are the same company. A project keeps **its own copy** of the name and logo it picked, so a
+  change to the list never reaches a project already set up. A new setup's MEP Contractor starts as
+  Nirmaan. Anyone who can edit a setup can add one; only an Admin changes or removes one. (Owner, 2026-12-03.)
+  *Avoid*: stakeholder master, company master, vendor (for this).
+
+- **Import TDS from Other Project** — copying rows of another project's TDS list into this project's
+  request cart as **new requests**: a pick takes its Repository Entry's datasheet today; a New Make or
+  Project Custom Item brings a **copy** of its own datasheet. The source's status, Client Status and
+  request id are never carried over, and nothing is saved until the cart is sent, with the send's usual
+  checks. Only those who may request new (Admin, Software Developer, PMO Executive) may import a New Make or
+  Project Custom row; others see it greyed. Rows from before August 2026 are not listed (the
+  dialog only says how many). (Owner, 2026-12-03; 2026-12-04.)
+  *Avoid*: copy project TDS, clone TDS, TDS transfer.
 
 - **Unlinked TDS Item** — a TDS Item in the shared catalogue with **no member SKUs**. It is inferred from
   having zero members, not from a flag. Legacy `CUS-` catalogue rows became Unlinked TDS Items.
@@ -716,9 +750,9 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   IT, Tech, Software. (Owner, 2026-11-27.)
 
 - **User admin** — a person who may create users and give or change role profiles: an Admin, a Software Developer, a
-  PMO Executive or an HR Executive (the same people who see the Users page). A User admin may give any role profile, Admin
-  included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
-  (Owner, 2026-11-05.)
+  PMO Executive, an HR Executive or an HR Lead (the same people who see the Users page). A User admin may give any role
+  profile, Admin included. Nobody else may, on the screen, in Desk or through the API. *Avoid*: user manager, HR access.
+  (Owner, 2026-11-05; HR Lead added 2026-12-03.)
 
 - **Nirmaan user** — a person who works in the app: one who has a Nirmaan Users record. Only Nirmaan users appear
   in the user list, hold a role profile in the app, and may log in (Administrator excepted). *Avoid*: employee,
@@ -841,6 +875,16 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
 - **Graduation ledger** — `.claude/skills/verify/features/graduated.json`: for each merged walked PR, each claimed
   change mapped to its graduated walk or to `skip: <reason>`. (Owner, 2026-11-23.)
 
+## Issue decisions
+
+- **Owner decision** — a choice the owner makes on an issue after it was written, posted on it as a comment headed
+  *Decision* and its date. A later owner decision on the same point overrides an earlier one. *Avoid*: ruling,
+  answer, resolution. (#1809, 2026-12-02.)
+
+- **Decisions section** — the `## Decisions (latest wins)` section of an issue's body: one dated line per owner
+  decision, newest first, each linking its comment. Where it and the rest of the body disagree, it wins. *Avoid*:
+  Decisions-so-far (that is a wayfinder map's own list of context pointers). (#1809, 2026-12-02.)
+
 ## Historical matching
 
 - **Match pool** — the priced rows (never a *merged row*) of earlier BoQs that historical matching may offer a row, with the index that finds
@@ -867,3 +911,82 @@ Approval is checked only inside the approve endpoint. Closing either gap needs a
   migrate finishes or a new one starts; the next build lands), so it is said again only when it becomes true again. It notifies no
   one and builds nothing. Never on a dev site, whose match pool is built by hand if at all. *Avoid*: pool notification, stale-pool
   error. (#1794, owner 2026-11-28.)
+
+## Releases
+
+- **Release check** — the read-only verdict, PASS or FAIL, on whether a site has taken the code it runs: every patch
+  in the app's patch list has run there, and every data field has its column. It lists each gap it finds and changes
+  nothing. Run on production after a merge, by hand; not a step of the deploy. *Avoid*: migrate check, health check
+  (that one asks whether the site is up). (#1808, owner 2026-12-02.)
+
+- **Unrun patch** — a patch-list entry with no run recorded for it on the site, so the next migrate would run it. An
+  entry is matched exactly as written, its trailing `#v2`-style tag included: changing the tag makes a new entry, which
+  is unrun until a migrate runs it. A run recorded as skipped (it failed and was passed over) does not count as run.
+  *Avoid*: missing patch, pending migration.
+
+- **Data field** — a doctype field that holds a value in its doctype's own table, so it has a column there. Layout
+  fields (section, column and tab breaks, headings, HTML), child-table fields and every field of a Single doctype are
+  not data fields. *Avoid*: column field, real field.
+
+## Rate Master catalogue versions
+
+- **Catalogue asset** — one numbered, committed file holding a whole discipline's rate-master catalogue (its items and
+  its category configs) as minted at that number (v1, v2, …, the newest last). Loading one makes it a site's **live
+  catalogue**. *Avoid*: asset alone (an *Asset* is company equipment, see Assets), data file, backup.
+
+- **Catalogue version held** — the number of the newest catalogue asset a site's live catalogue equals: every config
+  whole, and every item on each field that asset states. Nothing records which file was loaded, so it is read from the
+  content. A live catalogue equal to no catalogue asset holds no version. *Avoid*: loaded version, data version,
+  backup date. (#1785.)
+
+- **Live-catalogue version test** — a test that asserts what the live catalogue holds after a given load; that load's
+  number is the version it **needs**. On a site holding an older version it skips and names both numbers; on one
+  holding that version or newer, or no version at all, it runs, so a wrong catalogue still fails it. *Avoid*:
+  live test (many tests read live data), known-failing test. (#1785.)
+
+## Box tasks
+
+- **Box task** — an agent task the laptop hands to a dev box: the agent works there in its own env, from a brief, and
+  writes a report there. *Avoid*: remote task, box job. (#1807, 2026-12-02.)
+
+- **Final report** — a box task's report whose Status is *DONE*, or *BLOCKED* with a reason, and that does not say
+  "provisional" or "in progress" anywhere in its Status section, in any case (the workflow state "In Progress" and the BoQ's "provisional
+  sum" included). Only a final report makes the task *finished*; a DONE one also needs its Definition of Done to
+  pass. A report that is not final is a *draft*, whatever its first word. A report written before the task's latest
+  **note from the laptop** is a draft too, until the agent writes it again. *Avoid*: finished report, done report.
+  (#1807, 2026-12-02; #1837, 2026-12-03.)
+
+- **Blocker** — a box task that builds a check refusing something: a lint ratchet, a CI gate, a privacy wrapper, a
+  hook. Its brief says so, and names its **threat**. *Avoid*: gate task, guard task. (#1834, 2026-12-03.)
+
+- **Threat** — what a **blocker**'s check stands against: an *accident* (a mistake, such as stale tools, a wrong path
+  or a forgotten step) or an *attacker* (someone trying to get past it, as a privacy wrapper or a permission rule
+  must hold). *Avoid*: risk, threat model. (#1834, 2026-12-03.)
+
+- **Bypass hunt** — fresh agents, who wrote none of the code, trying to get past an *attacker* **blocker**'s check,
+  pass after pass, until a pass finds nothing; at most 3 passes, after which a bypass still found makes the task
+  BLOCKED for the owner. An *accident* blocker has none. *Avoid*: red team, pen test. (#1834, 2026-12-03.)
+
+- **Note from the laptop** — text added to a running box task's brief after it started, under its own dated heading,
+  so the brief stays the one place the agent takes instructions from. *Avoid*: message, ping. (#1807, 2026-12-02.)
+
+- **Nudge** — the one line typed into a box agent's terminal that tells it to read the newest note from the laptop. It
+  carries no instruction of its own. *Avoid*: message, orchestration send. (#1807, 2026-12-02.)
+
+## Dev boxes & test envs
+
+- **Box** — a machine the owner's laptop hands agent tasks to (r7, contabo, air). It holds its own copy of the repo
+  and its own copy of the dev data. *Avoid*: server, VM (contabo is one, r7 is not), desktop. (#1806, 2026-12-02.)
+
+- **Task env** — the isolated place one task's code is tested in on a box: its own checkout of a branch and its own
+  database, cloned from the **env template**. It never shares a database with another task or with the box's main
+  site. *Avoid*: sandbox, test site, bench (a task env has one, but is more than it). (#1806, 2026-12-02.)
+
+- **Env template** — the copy of a box's dev data that every **task env** database is cloned from. It is rebuilt each
+  time new data is loaded on the box, and holds no **AI provider key**. *Avoid*: base DB, seed, snapshot. (#1806,
+  2026-12-02.)
+
+- **AI provider key** — a secret that lets the app call a paid AI service (Anthropic's for BoQ review, Google's for
+  Document AI). The box's main site keeps its keys for manual work; no **task env** or **env template** may hold one,
+  since a test could spend money or print it. *Avoid*: API key (also names Map and push keys, which are not this),
+  AI token. (#1806, 2026-12-02.)

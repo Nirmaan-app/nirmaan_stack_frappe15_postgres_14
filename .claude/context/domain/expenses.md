@@ -175,6 +175,23 @@ Both share one approval lifecycle and are entered/managed together in a single u
   (Paid / Rejected / un-Paid), once **Rejected it can't move to any other status**, and **deleting it (any status) deletes the claim too**, as a request's expense does
   (`integrations/controllers/reimbursement_expense.py`). Everything else on it may be edited. Detail:
   `.claude/context/domain/reimbursements.md`.
+- **A paid Project Expense with no vendor takes its Expense bill's Vendor** (spec #1812 stories 54-57, #1823),
+  recorded in `vendor_from_bill`. One module, `services/expense_bills/expense_vendor`: the take runs inside
+  `vendor_by_gstin.put_vendor` (every path that sets a bill's Vendor), only for the Expense's latest, not Rejected
+  bill and a paid (`PAID_STATUSES`) Project Expense with an empty vendor; rejecting the bill or a new bill replacing it
+  clears a bill-set vendor only. A person's vendor is never touched, and a save that changes a bill-set vendor makes
+  it the person's (flag cleared). An unpaid expense never gets one, so the pay-to fill never fires from a bill.
+  The other way round (owner ruling 2026-12-04): a Project Expense that a save makes paid, by any path, with no vendor
+  takes its latest, not Rejected bill's Vendor the same way (`take_vendor_on_paid`, from the Project Expenses
+  `on_update`); only on the move into paid, so a person who clears it later keeps it cleared.
+  ⚠️ Every write is raw with `modified` untouched, so a caller holding the Expense can still save it; the Project
+  Expense `validate` keeps a bill-set vendor a stale copy never saw (`keep_bill_vendor`). A caller that sets a bill's
+  Vendor locks the Expense before the bill. Non Project Expenses hold no vendor.
+- **An invoice a person's dialog joined from 2 or more picked files is Not checked** (owner, 2026-12-05), on any
+  expense. Every dialog that takes an invoice takes up to 20 PDFs and photos (`components/common/InvoiceFilesPicker`);
+  two or more are joined into one PDF on the server (`api/expenses/invoice_files.join_invoice_files`), and the save
+  sends how many as `bill_count`. `expense_bills.receive.receive_bill` makes such a bill Not checked at once and never
+  reads it, as a Cashbook bill merged from several bill links is; it still goes through Expense bill approval.
 
 ---
 
@@ -718,13 +735,18 @@ PM raises  ->  Pending Approval  ->  routed reviewer
   too, so **no form may name a section `invoice`**; it never reaches the ledger description
   (`flatten_source_data(skip_sections=)`, `undeclared_pairs`). Approval copies it onto the Expense's
   invoice columns (`convert.create_ledger_row`; a form slot with `maps_to: invoice_attachment` is read
-  only for requests raised before, and the dialog no longer shows such a slot). **A missing invoice
+  only for requests raised before, and the dialog no longer shows such a slot). **Its file becomes the
+  Expense's Expense bill** through `expense_bills.receive.receive_bill` (#1818): Approved in the reviewer's name,
+  with the total, base and GST the approve dialog then asks for, when the reviewer approves Expense bills
+  (`convert.approves_bill_at_once`, the list's `approves_bill_at_once`); Pending otherwise (HR review, Records
+  without review). **A missing invoice
   date or number is a warning, never a refusal**: `flatten.invoice_warnings`, returned as `warnings`
   by create, update and Add invoice. **Added later** from the request's page
   (`/expense/requests/<name>`, `read.get_expense_request`) by the raiser or an Admin, until the Expense
   is Paid (`invoice.invoice_refusal`, the one rule; refused on a Rejected request).
   `invoice.add_request_invoice` REPLACES the request's invoice and writes the same three columns on
-  its Expense (`doc.save`, hooks fire). The file is uploaded when picked, so Gemini
+  its Expense (`expense_decision.save_raiser_invoice` -> `expense_bills.receive.put_invoice`: a new file is a
+  Pending Expense bill, #1818). The file is uploaded when picked, so Gemini
   (`invoice_autofill.extract_invoice_fields`) can fill the date and number; the amount is never
   filled, a differing total only warns (`utils/newExpenseForm.invoiceNotes`).
 - **A request reads against the form it was filled with (#1503, ADR-0016 decision 1).** Create and

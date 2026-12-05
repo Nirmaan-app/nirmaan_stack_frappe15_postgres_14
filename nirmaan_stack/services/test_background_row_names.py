@@ -153,6 +153,37 @@ class TestBackgroundRowNamesDoNotClash(FrappeTestCase):
             on_boq=False,
         )
 
+    # The pricing screen's four annotation layers (#1652): written beside the pricing lock, by requests that can
+    # overlap one another (a holder's save and heartbeat, two users on two sheets of one BoQ).
+
+    def test_two_overlapping_cell_color_inserts_both_commit(self):
+        self.assert_overlapping_inserts_both_commit(
+            "BoQ Cell Color",
+            lambda n: {"excel_row": n, "col_letter": "F", "committed_version": 1, "color": "yellow",
+                       "color_version": 1, "is_current": 1},
+        )
+
+    def test_two_overlapping_cell_remark_inserts_both_commit(self):
+        self.assert_overlapping_inserts_both_commit(
+            "BoQ Cell Remark",
+            lambda n: {"excel_row": n, "committed_version": 1, "remark": "Check site height",
+                       "remark_version": 1, "is_current": 1},
+        )
+
+    def test_two_overlapping_cell_dismissal_inserts_both_commit(self):
+        self.assert_overlapping_inserts_both_commit(
+            "BoQ Cell Dismissal",
+            lambda n: {"excel_row": n, "flag_kind": "needs_rate", "committed_version": 1,
+                       "dismissal_version": 1, "is_current": 1},
+        )
+
+    def test_two_overlapping_cell_reconciliation_choice_inserts_both_commit(self):
+        self.assert_overlapping_inserts_both_commit(
+            "BoQ Cell Reconciliation Choice",
+            lambda n: {"excel_row": n, "col_letter": "F", "committed_version": 1, "choice": "keep_document",
+                       "choice_version": 1, "is_current": 1},
+        )
+
 
 class TestBoqNumbersStayCounted(FrappeTestCase):
     """BoQ numbers keep their counter (`BOQ-.YY.-.#####`, users see them), so two operations that create BoQs

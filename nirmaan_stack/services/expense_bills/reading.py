@@ -13,12 +13,20 @@ Copies the Porter import's Validate step (`api/outflow_import/porter_validation.
 under its row lock and committed before the reader is called. A second job for the same bill (queued twice, or
 started while the first still reads) finds it claimed and does nothing, so one bill is read once.
 
-A Matched bill is auto-approved (`approved_by` "System", as an auto-approved Vendor Invoice) and fills the bill's and
-the Expense's number and date where they are empty (a typed one stands) -- the Expense's only while it is still its
-latest bill. Every other result stays Pending and writes nothing to the Expense. A bill the Cashbook import copied
-in was approved by the system on arrival (#1755): its result is recorded, and a Matched one fills as above. A bill a
+A Matched bill is auto-approved (`approved_by` "System", as an auto-approved Vendor Invoice) when its base and GST
+were read (spec #1812), and fills the bill's number and date, total, supplier name, GSTIN, base and GST, where they
+are empty (a typed one stands). Only an approved one (by the system, now or on arrival) fills the Expense's number
+and date too, and only while it is still its latest bill. Every other bill stays Pending and writes nothing to the
+Expense: a person's Approve does. A bill
+the Cashbook import copied in was approved by the system on arrival (#1755): its result is recorded, and a Matched
+one fills as above. A bill a
 person approved before it was read (an approver's replace on Payment Done, #1643) keeps its approval and the number
-and date they typed; the result is recorded beside them.
+and date, total, base, GST and supplier they gave; the result is recorded beside them.
+
+Every read bill with no Vendor links the Vendor that holds its supplier GSTIN, of any type; when none does and the
+bill read Matched (and nobody decided it), an Expense Vendor is created with its supplier name (`link_vendor`, the
+one rule in `services/vendor_by_gstin`, spec #1812 #1819). A bill left with none looks again once its result is
+committed (`waiting_bills.link_if_held`): a Vendor another bill's reading created meanwhile could not link it.
 """
 
 from __future__ import annotations
@@ -30,16 +38,22 @@ from decimal import Decimal, InvalidOperation
 import frappe
 from frappe.utils import add_to_date, get_datetime, getdate, now_datetime
 
+from nirmaan_stack.services.data_field import fit_data_field
 from nirmaan_stack.services.expense_bills import APPROVED, BILL_DOCTYPE, PENDING, REJECTED, SYSTEM_APPROVER
 from nirmaan_stack.services.expense_bills.bill_check import (
     CHECKING,
     NOT_READ,
+    STATEMENT_LINE,
+    THE_EXPENSE,
     BillRead,
     BillVerdict,
     ReadFailed,
     check_bill,
     money,
 )
+from nirmaan_stack.services.expense_bills.bill_details import fill_from_reading, read_split_fields, vendor_gstin_of
+from nirmaan_stack.services.expense_bills.waiting_bills import link_if_held
+from nirmaan_stack.services.vendor_by_gstin import put_vendor, resolve_vendor
 
 _JOB = "nirmaan_stack.services.expense_bills.reading.check_expense_bill"
 
@@ -103,8 +117,7 @@ def _enqueue(job: str, job_id: str, doctype: str, name: str, kwargs: dict) -> No
         # Runs inside the caller's commit, after its data landed: nothing here may raise into it.
         try:
             frappe.log_error(title=f"{doctype} {name}: its reading could not be queued", message=frappe.get_traceback())
-            # Raw: neither `Expense Bill` nor `Outflow Import Row` has doc_events; a bill no job will read must not
-            # stay Checking.
+            # Raw: `Expense Bill` has no doc_events; a bill no job will read must not stay Checking.
             frappe.db.set_value(
                 doctype, name, {"bill_check": NOT_READ, "bill_check_reason": NOT_QUEUED}, update_modified=False
             )
@@ -153,11 +166,13 @@ def read_again(bill: str) -> None:
 def check_expense_bill(bill: str) -> None:
     """THE JOB: read one Checking Expense bill and record its Bill check. Does nothing for a bill another job
     claimed or one already decided."""
-    claimed = claim(BILL_DOCTYPE, bill, "bill_file, line_amount")
+    claimed = claim(BILL_DOCTYPE, bill, "bill_file, line_amount, statement_line")
     if claimed is None:
         return
     reading = read_or_fail(claimed.bill_file, f"Expense bill {bill}")
-    verdict = check_bill(reading.read, money(claimed.line_amount))
+    # A bill with no statement line (an ordinary expense's, #1818) was compared with the expense's own amount.
+    against = STATEMENT_LINE if claimed.statement_line else THE_EXPENSE
+    verdict = check_bill(reading.read, money(claimed.line_amount), against=against)
     try:
         record_check(bill, reading, verdict)
         frappe.db.commit()
@@ -173,6 +188,14 @@ def check_expense_bill(bill: str) -> None:
             update_modified=False,
         )
         frappe.db.commit()
+        return
+    # The result is committed: a bill still with no Vendor looks again (`waiting_bills.link_if_held`).
+    try:
+        link_if_held(bill)
+    except Exception:
+        frappe.db.rollback()
+        frappe.local.message_log = []
+        frappe.log_error(title=f"Expense bill {bill}: its Vendor could not be linked", message=frappe.get_traceback())
 
 
 def read_or_fail(file_url: str, what: str) -> Reading:
@@ -199,32 +222,30 @@ def claim(doctype: str, name: str, columns: str, still_open=None) -> frappe._dic
     if row is None or row.bill_check != CHECKING or row.read_claimed_at or (still_open and not still_open(row)):
         frappe.db.rollback()
         return None
-    # Raw: neither `Expense Bill` nor `Outflow Import Row` has doc_events, and the claim is a marker nothing is
-    # derived from.
+    # Raw: `Expense Bill` has no doc_events, and the claim is a marker nothing is derived from.
     frappe.db.set_value(doctype, name, "read_claimed_at", now_datetime(), update_modified=False)
     frappe.db.commit()
     return row
 
 
 def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
-    """The verdict on the bill (through the document layer, so a Version is kept), and a Matched one's number and
-    date on the bill and on its Expense, each only where empty (what a person typed wins, as on the Expense).
+    """The verdict on the bill (through the document layer, so a Version is kept), what was read in the bill's
+    `read_*` fields, and a Matched one's number and date, total, supplier name, GSTIN, base and GST on the bill, each
+    only where empty (what a person typed wins, as on the Expense; `bill_details.fill_from_reading`). A Matched bill
+    is auto-approved only when its base and GST were read (`BillVerdict.auto_approves`, spec #1812 story 19), and
+    only a bill the system approved puts its number and date on its Expense.
 
     Approval moves only a Pending bill: one a person approved or rejected while it was read keeps that decision, its
-    number and date, and its Expense is left alone. A bill the system approved on arrival (the Cashbook import's
-    copy, `receive_bill(system_approve=True)`, #1755) keeps its approval and is filled as a Pending one."""
+    number, date, total, base, GST and supplier, and its Expense is left alone. A bill the system approved on arrival
+    (the Cashbook import's copy, `receive_bill(system_approve=True)`, #1755) keeps its approval and is filled as a
+    Pending one."""
     head = frappe.db.get_value(BILL_DOCTYPE, bill, ["expense_doctype", "expense", "is_latest"], as_dict=True)
-    # The Expense before the bill: THE ONE LOCK ORDER (the package docstring). Taken only when a Matched result
-    # may fill the Expense; a retired bill's Expense may be gone (`receive.retire_bills`).
-    expense = (
-        frappe.get_doc(head.expense_doctype, head.expense, for_update=True)
-        if verdict.auto_approves and head.is_latest
-        else None
-    )
+    # The Expense before the bill: THE ONE LOCK ORDER (the package docstring). Taken for a latest bill, whatever its
+    # result: a Matched one may fill the Expense, and any may link a Vendor a paid Project Expense takes
+    # (`put_vendor`, #1823). A retired bill's Expense may be gone (`receive.retire_bills`).
+    expense = frappe.get_doc(head.expense_doctype, head.expense, for_update=True) if head.is_latest else None
     doc = frappe.get_doc(BILL_DOCTYPE, bill, for_update=True)
-    # A bill the system approved on arrival (the Cashbook import's copy, #1755) is filled as a Pending one is: no
-    # person has decided it.
-    undecided = doc.status == PENDING or (doc.status == APPROVED and doc.approved_by == SYSTEM_APPROVER)
+    undecided = nobody_decided(doc)
     auto_approve = verdict.auto_approves and doc.status == PENDING
     doc.update(read_fields(reading))
     doc.bill_check = verdict.result
@@ -232,12 +253,39 @@ def record_check(bill: str, reading: Reading, verdict: BillVerdict) -> None:
     if undecided:
         doc.invoice_no = doc.invoice_no or verdict.invoice_no or None
         doc.invoice_date = doc.invoice_date or verdict.invoice_date
-    doc.invoice_amount = verdict.total
+        fill_from_reading(doc, verdict)
     if auto_approve:
         doc.update(system_approval())
+    link_vendor(doc, trusted=verdict.matched and undecided)
     doc.save(ignore_permissions=True)
-    if undecided and verdict.auto_approves and doc.is_latest and expense is not None:
+    # Only a bill the system approves (now, or on arrival) fills its Expense, as before spec #1812: one left Pending
+    # waits for a person, whose Approve writes the number and date (`approval.approve_bill`).
+    if undecided and verdict.matched and doc.status == APPROVED and doc.is_latest and expense is not None:
         _fill_expense(expense, doc, verdict)
+
+
+def nobody_decided(bill) -> bool:
+    """Has no person decided bill `bill`? Pending, or approved on arrival by the system (the Cashbook import's copy,
+    #1755): such a bill is filled from its reading as a Pending one is (`bill_details.fill_from_reading`)."""
+    return bill.status == PENDING or (bill.status == APPROVED and bill.approved_by == SYSTEM_APPROVER)
+
+
+def link_vendor(bill, trusted: bool) -> None:
+    """The Vendor of bill `bill`'s supplier GSTIN onto it (unsaved), when it has none (spec #1812, #1819): the GSTIN
+    its Vendor follows (`bill_details.vendor_gstin_of`: its own, else the one read while no person gave its details;
+    once one did, a bill they left with no GSTIN has no Vendor, #1820). A Vendor of any type that holds it is
+    linked; when none does, an Expense Vendor is created only when `trusted` (a Matched read of a bill nobody
+    decided, `nobody_decided`), named with the bill's supplier name. Otherwise the bill keeps its supplier name and
+    GSTIN and waits (`vendor_by_gstin`). The reading and the backfill of old bills
+    (`patches/v3_0/backfill_expense_bill_suppliers`, #1825) both link through here."""
+    if bill.vendor:
+        return
+    vendor = resolve_vendor(
+        vendor_gstin_of(bill),
+        bill.supplier_name or bill.read_supplier_name,
+        trusted=trusted,
+    )
+    put_vendor(bill, vendor)
 
 
 def system_approval() -> dict:
@@ -248,13 +296,18 @@ def system_approval() -> dict:
 
 def read_fields(reading: Reading) -> dict:
     """What the reader found, as the fields an Expense bill keeps it in (`read_total`, `read_invoice_no`,
-    `read_invoice_date`, `reader_output`). A failed reading gives only its (empty) output."""
+    `read_invoice_date`, `read_supplier_name`, `read_supplier_gstin`, `read_base_amount` and `read_gst_amount` (the
+    two together, `bill_details.read_split_fields`), `reader_output`). A failed reading gives only its (empty)
+    output."""
     fields = {"reader_output": frappe.as_json(reading.output) if reading.output else None}
     if isinstance(reading.read, BillRead):
         fields.update(
             read_total=reading.read.total,
             read_invoice_no=(reading.read.invoice_no or "").strip() or None,
             read_invoice_date=reading.read.invoice_date,
+            read_supplier_name=(reading.read.supplier_name or "").strip() or None,
+            read_supplier_gstin=(reading.read.supplier_gstin or "").strip() or None,
+            **read_split_fields(reading.read.split),
         )
     return fields
 
@@ -282,11 +335,10 @@ def read_bill(file_url: str) -> Reading:
     back as `ReadFailed` with the reason. ⚠️ NO NETWORK UNDER TESTS: a test that does not replace this gets a
     refusal, never a request (the switched-off check comes first, so a test can still see it).
     """
-    from nirmaan_stack.api.invoice_autofill import AMOUNT_KEYS, INVOICE_DATE_KEYS, INVOICE_NO_KEYS
     from nirmaan_stack.services.extraction import extract
     from nirmaan_stack.services.extraction.base import INVOICE
     from nirmaan_stack.services.extraction.files import SUPPORTED_EXTS, fetch_file_content, get_extraction_settings
-    from nirmaan_stack.services.extraction.helpers import get_file_doc_by_url, normalize_date, pick_entity
+    from nirmaan_stack.services.extraction.helpers import get_file_doc_by_url
 
     settings = get_extraction_settings()
     if not settings.get("enabled"):
@@ -307,18 +359,39 @@ def read_bill(file_url: str) -> Reading:
     except Exception as exc:
         frappe.local.message_log = []
         return Reading(ReadFailed(_failure_reason(exc)))
+    return Reading(bill_read_from_entities(entities), {"entities": entities, "line_items": line_items})
+
+
+def bill_read_from_entities(entities: list[dict]) -> BillRead:
+    """What the shared invoice reader's `entities` say about a bill: its total, number, date, supplier name, supplier
+    GSTIN, base (the net amount) and GST, derived as the PO invoice autofill derives it
+    (`invoice_autofill.gst_from_entities`); an unsure GST is no read, as the autofill leaves it blank.
+
+    THE ONE PLACE A READING'S TEXT IS MADE FIT FOR THE BILL'S DATA FIELDS (`data_field.fit_data_field`): a NUL or a
+    value past 140 characters would make the bill's save fail and the bill end Not read. The reader's job and the
+    backfill (`patches/v3_0/backfill_expense_bill_suppliers`) both read through here."""
+    from nirmaan_stack.api.invoice_autofill import (
+        AMOUNT_KEYS,
+        INVOICE_DATE_KEYS,
+        INVOICE_NO_KEYS,
+        NET_AMOUNT_KEYS,
+        gst_from_entities,
+    )
+    from nirmaan_stack.services.extraction.helpers import normalize_date, pick_entity
 
     def _pick(keys, normalized=False):
         return pick_entity(entities, keys, prefer_normalized=normalized)[0]
 
     read_date = normalize_date(_pick(INVOICE_DATE_KEYS, True))
-    return Reading(
-        BillRead(
-            total=_decimal(_pick(AMOUNT_KEYS, True)),
-            invoice_no=(_pick(INVOICE_NO_KEYS) or "").strip(),
-            invoice_date=getdate(read_date) if read_date else None,
-        ),
-        {"entities": entities, "line_items": line_items},
+    gst = gst_from_entities(entities)
+    return BillRead(
+        total=_decimal(_pick(AMOUNT_KEYS, True)),
+        invoice_no=fit_data_field(_pick(INVOICE_NO_KEYS)),
+        invoice_date=getdate(read_date) if read_date else None,
+        supplier_name=fit_data_field(_pick(("supplier_name",))),
+        supplier_gstin=fit_data_field(_pick(("supplier_gstin",))),
+        base=_decimal(_pick(NET_AMOUNT_KEYS, True)),
+        gst=_decimal(gst["gst"]) if gst["confident"] else None,
     )
 
 

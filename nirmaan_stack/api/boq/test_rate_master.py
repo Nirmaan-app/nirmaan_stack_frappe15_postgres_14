@@ -84,6 +84,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from nirmaan_stack.api.boq import rate_master
+from nirmaan_stack.api.boq.test_live_catalogue_version import skip_unless_live_hvac_at_least
 from nirmaan_stack.services.boq_rate_master import (cladding_cost, config_validation, csv_exporter, csv_importer,
                                                       extraction, freeze, loader)
 from nirmaan_stack.services.boq_rate_master.vav2c1_undo_support import as_v81, asset_as_v81
@@ -18451,6 +18452,7 @@ class TestServedRatesAreStored(FrappeTestCase):
         per kind are asserted so the sweep can never pass on an empty axis.
         #1608: the Electrical half reads the current asset SEEDED through the loader (a scratch discipline), so its
         counts are the asset's whatever Electrical version the live rows hold; it is counted under "Electrical"."""
+        skip_unless_live_hvac_at_least(self, 79)   # #1785: the newest load this assertion reads is v79 (the 853 active HVAC items)
         seeded = _current_eall_discipline()
         served_by = {"HVAC": self.served["HVAC"], "Electrical": rate_master.get_rate_master_items(seeded)}
         stored_by = {"HVAC": self.stored["HVAC"], "Electrical": {

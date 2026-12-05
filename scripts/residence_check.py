@@ -873,6 +873,8 @@ BACKGROUND_WRITTEN_DOCTYPES = [
     "BoQ Rate Suggestion Run", "BoQ Rate Match Run",       # #1657
     "BoQ Cell Pricing", "Project Action Item",             # #1658
     "Outflow Row Match", "Expense Bill", "Nirmaan Attachments",  # #1719
+    "BoQ Cell Color", "BoQ Cell Remark", "BoQ Cell Dismissal",  # #1652
+    "BoQ Cell Reconciliation Choice",                      # #1652
 ]
 # The listed doctypes not switched yet, each with the ticket that switches it. It only shrinks: a doctype that
 # switched fails until it leaves this list, and a new entry is a review question.

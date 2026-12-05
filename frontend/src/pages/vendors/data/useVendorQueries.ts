@@ -33,7 +33,7 @@ export const vendorKeys = {
 
 // ─── Interfaces ──────────────────────────────────────────────
 interface VendorDoc {
-  vendor_type: "Material" | "Service" | "Material & Service";
+  vendor_type: "Material" | "Service" | "Material & Service" | "Expense Vendor";
   sr_amount_balance: number;
   po_amount_balance: number;
   invoice_balance: number;
@@ -243,7 +243,8 @@ export const useExistingVendors = (excludeId?: string) => {
   const response = useFrappeGetDocList<Vendors>("Vendors",
     {
       // vendor_name is needed to NAME the vendor a duplicate GST or PAN already belongs to.
-      fields: ["name", "vendor_name", "vendor_gst", "vendor_pan"],
+      // vendor_type: Add Vendor offers to promote an Expense Vendor holding the typed GST (#1821).
+      fields: ["name", "vendor_name", "vendor_gst", "vendor_pan", "vendor_type"],
       filters: filters.length > 0 ? filters : undefined,
       limit: 10000,
     },

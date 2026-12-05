@@ -30,6 +30,13 @@ describe("findVendorByGst", () => {
         expect(findVendorByGst(ductofab, "33ZZZ0000Z1Z5")).toBeUndefined();
     });
 
+    // One GSTIN, one Vendor (#1815): compared as the server compares it, upper case with spaces removed.
+    it("finds a holder saved in another case or with spaces", () => {
+        const saved = [vendor({ name: "V9", vendor_name: "Made-up Lamps", vendor_gst: " 27zqxcv7319r1zd" })];
+        expect(findVendorByGst(saved, "27ZQXCV7319R1ZD")?.name).toBe("V9");
+        expect(findVendorByGst(saved, "27 ZQXCV7319R1ZD")?.name).toBe("V9");
+    });
+
     it("never matches on a blank value", () => {
         expect(findVendorByGst([...ductofab, vendor({ name: "V4", vendor_gst: "" })], "")).toBeUndefined();
     });

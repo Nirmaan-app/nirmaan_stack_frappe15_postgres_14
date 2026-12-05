@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radiogroup";
 import { toast } from "@/components/ui/use-toast";
 import { useUserData } from "@/hooks/useUserData";
 import { ProcurementOrder } from "@/types/NirmaanStack/ProcurementOrders";
@@ -41,6 +42,18 @@ import {
   splitForEditForm,
   splitMismatch,
 } from "@/utils/invoiceAmounts";
+import {
+  creditNoteSave,
+  kindChoiceNote,
+  offersGoodsReturned,
+  pickCreditReason,
+  settleCreditReason,
+  showsKindChoice,
+  signFigureText,
+  type CreditReason,
+  type CreditReasonPick,
+  type InvoiceKind,
+} from "@/utils/invoiceCreditNote";
 import { formatToIndianRupeeOrZero } from "@/utils/FormatPrice";
 import { isGstExplicitlyOff, isGstOn } from "@/utils/workOrderGst";
 import { unsignedGeneratedCopy } from "@/utils/generatedInvoices";
@@ -148,7 +161,6 @@ export function InvoiceDialog<T extends DocumentType>({
     toggleNewInvoiceDialog, newInvoiceDialog,
     toggleEditInvoiceDialog, editInvoiceDialog,
     selectedInvoice, setSelectedInvoice,
-    newInvoiceIsCredit
   } = useDialogStore();
   const { mutate: globalMutate } = useSWRConfig();
   const userData = useUserData();
@@ -160,11 +172,28 @@ export function InvoiceDialog<T extends DocumentType>({
   const isOpen = newInvoiceDialog || editInvoiceDialog;
   const toggleDialog = isEditMode ? toggleEditInvoiceDialog : toggleNewInvoiceDialog;
 
+  // A new PO invoice decides Invoice or Credit Note in the form (utils/invoiceCreditNote).
+  // Work Orders and Edit keep the saved / plain behaviour.
+  const offersCreditNote = docType === "Procurement Orders" && !isEditMode;
+  const [invoiceKind, setInvoiceKind] = useState<InvoiceKind>("invoice");
+  const [creditReason, setCreditReason] = useState<CreditReason | null>(null);
+  // The AI read a credit note: the form is a Credit Note and the Invoice / Credit Note choice is hidden.
+  const [aiReadCredit, setAiReadCredit] = useState(false);
+  // "Goods returned?" answered from the PDF's lines (null = the lines don't say; the form asks).
+  const [creditPick, setCreditPick] = useState<CreditReasonPick | null>(null);
+  // The AI read failed (Auto-fill Failed or nothing returned): the kind choice says so.
+  const [aiReadFailed, setAiReadFailed] = useState(false);
+
   // Form state
   const [selectedAttachment, setSelectedAttachment] = useState<File | null>(
     null
   );
   const [invoiceData, setInvoiceData] = useState(initialInvoiceState);
+  // A credit entry: the form's Credit Note choice on a new PO invoice, the saved flag otherwise.
+  // Drives the title and the button text.
+  const isCreditEntry = offersCreditNote ? invoiceKind === "credit" : invoiceData.is_credit_note;
+  // Amount, base and GST are stored minus on a credit entry (both "Goods returned?" answers).
+  const negativeAmounts = isCreditEntry;
 
   // Duplicate validation state
   const [duplicateCheckResult, setDuplicateCheckResult] =
@@ -212,6 +241,15 @@ export function InvoiceDialog<T extends DocumentType>({
   const [poItemsForMatch, setPoItemsForMatch] = useState<any[] | null>(null);
   const [lineMatch, setLineMatch] = useState<LineMatch | null>(null);
   const [rawExtraction, setRawExtraction] = useState<any | null>(null);
+
+  // "Goods returned? Yes" is offered only with lines matched to PO items; without them the answer
+  // is price / discount (utils/invoiceCreditNote.settleCreditReason).
+  const goodsReturnedOffered = offersGoodsReturned(lineMatch?.mappings);
+  const effectiveCreditReason =
+    invoiceKind === "credit" ? settleCreditReason(creditReason, lineMatch?.mappings) : creditReason;
+  const creditSave = offersCreditNote ? creditNoteSave(invoiceKind, effectiveCreditReason) : null;
+  // A Credit Note still waiting for its "Goods returned?" answer.
+  const creditReasonMissing = offersCreditNote && invoiceKind === "credit" && !effectiveCreditReason;
 
   // API hooks
   const { call: updateInvoiceApiCall, loading: updateInvoiceApiCallLoading } =
@@ -305,15 +343,16 @@ export function InvoiceDialog<T extends DocumentType>({
         // Edit mode skips the upload-first stage.
         setStage("form");
       } else {
-        // Add mode: the entry button decides credit-note-ness (Add Credit -> true), but ONLY
-        // for POs. Service Requests have no "Add Credit", so they always open as a normal invoice
-        // (guards against a stale store flag from a prior PO "Add Credit").
-        setInvoiceData({
-          ...initialInvoiceState,
-          is_credit_note: docType === "Procurement Orders" ? newInvoiceIsCredit : false,
-        });
+        // Add mode always opens as an Invoice; a PO's form switches to Credit Note when the AI
+        // reads one, or when the user picks it.
+        setInvoiceData(initialInvoiceState);
         setStage("upload");
       }
+      setInvoiceKind("invoice");
+      setCreditReason(null);
+      setAiReadCredit(false);
+      setCreditPick(null);
+      setAiReadFailed(false);
       setSelectedAttachment(null);
       setDuplicateCheckResult(null);
       setIsCheckingDuplicate(false);
@@ -330,7 +369,7 @@ export function InvoiceDialog<T extends DocumentType>({
       setRawExtraction(null);
       setReExtracted(false);
     }
-  }, [isOpen, selectedInvoice, newInvoiceIsCredit]);
+  }, [isOpen, selectedInvoice]);
 
   // Reset autofill state when user picks a different file
   useEffect(() => {
@@ -346,6 +385,12 @@ export function InvoiceDialog<T extends DocumentType>({
     setLineMatch(null);
     setRawExtraction(null);
     setReExtracted(false);
+    // A new file is read afresh: its own AI read decides Invoice or Credit Note again.
+    setInvoiceKind("invoice");
+    setCreditReason(null);
+    setAiReadCredit(false);
+    setCreditPick(null);
+    setAiReadFailed(false);
   }, [selectedAttachment]);
 
   // Edit mode: show the invoice's existing auto-filled mapping + entities inline
@@ -495,6 +540,7 @@ export function InvoiceDialog<T extends DocumentType>({
           description: "AI could not extract any fields. Please fill in manually.",
           variant: "default",
         });
+        setAiReadFailed(true);
         setStage("form");
         return;
       }
@@ -529,11 +575,23 @@ export function InvoiceDialog<T extends DocumentType>({
       }
       setGstNote(typeof extracted.gst_note === "string" ? extracted.gst_note : "");
 
-      // Credit-note handling (driven by the entry button + Gemini):
-      //   Add Credit  (is_credit_note = true)                  -> AMOUNT negative, QTY unchanged.
-      //   Add Invoice (is_credit_note = false) + Gemini credit -> AMOUNT negative AND QTY negative
-      //                                                            (a return note that reduces qty).
+      // Credit-note handling:
+      //   New PO invoice: a credit read makes the form a Credit Note (no Invoice / Credit Note
+      //     choice) with minus amounts; line qty waits for the "Goods returned?" answer.
+      //   Edit (saved is_credit_note) / Work Order: amount minus on a saved credit note or a
+      //     credit read; a credit read on a non-credit invoice also turns line qty minus.
       const creditNote = !!extracted.credit_note_detected;
+      // The PDF's lines may answer "Goods returned?" (same rate as the PO → returned; below it → price).
+      const pick = offersCreditNote
+        ? pickCreditReason(extracted.line_match?.mappings, extracted.po_items)
+        : null;
+      const pickedReason = creditNote ? pick?.reason ?? null : null;
+      if (offersCreditNote) {
+        setAiReadCredit(creditNote);
+        setInvoiceKind(creditNote ? "credit" : "invoice");
+        setCreditPick(pick);
+        setCreditReason(pickedReason);
+      }
       if (invoiceData.is_credit_note || creditNote) {
         if (updates.amount) updates.amount = forceNegativeAmount(updates.amount);
         if (updates.base_amount) updates.base_amount = forceNegativeAmount(updates.base_amount);
@@ -574,10 +632,12 @@ export function InvoiceDialog<T extends DocumentType>({
       // route through a dedicated Review step so the user can verify/correct the
       // mapping before the final form.
       setRawExtraction(extracted);
-      // Return note: Gemini says credit note AND it was added via "Add Invoice"
-      // (is_credit_note = false) → line quantities go negative (reduces invoiced qty).
-      // An "Add Credit" credit note keeps qty positive (excluded from invoice_qty entirely).
-      const qtyNegative = creditNote && !invoiceData.is_credit_note;
+      // Return note: Gemini says credit note on a non-credit invoice → line quantities go negative
+      // (reduces invoiced qty). A new PO invoice keeps qty as read here unless the PDF's lines
+      // answered "Goods returned?" with Yes; a later answer signs it (handleCreditReason).
+      const qtyNegative =
+        (!offersCreditNote && creditNote && !invoiceData.is_credit_note) ||
+        !!creditNoteSave("credit", pickedReason)?.negativeQty;
       const hasLineItems = Array.isArray(extracted.line_items) && extracted.line_items.length > 0;
       if (hasLineItems) setLineItems(applyQtySign(extracted.line_items, qtyNegative));
       if (Array.isArray(extracted.po_items)) setPoItemsForMatch(extracted.po_items);
@@ -613,11 +673,39 @@ export function InvoiceDialog<T extends DocumentType>({
             : "Could not extract fields from invoice. Please fill in manually.",
         variant: "destructive",
       });
+      setAiReadFailed(true);
       setStage("form");
     } finally {
       setIsAutofilling(false);
     }
-  }, [docName, docType, upload, extractInvoiceFieldsApi, isEditMode, invoiceData.is_credit_note]);
+  }, [docName, docType, upload, extractInvoiceFieldsApi, isEditMode, invoiceData.is_credit_note, offersCreditNote]);
+
+  // The user picks Invoice or Credit Note (shown only when the AI did not read a credit note).
+  // The figures take the kind's sign. Line qty goes back to as-read until "Goods returned?" is
+  // answered, unless the PDF's lines answer it (creditPick).
+  const handleInvoiceKind = useCallback((kind: InvoiceKind) => {
+    setInvoiceKind(kind);
+    const reason = kind === "credit" ? creditPick?.reason ?? null : null;
+    setCreditReason(reason);
+    const negativeQty = !!creditNoteSave(kind, reason)?.negativeQty;
+    const negative = kind === "credit";
+    setInvoiceData((prev) => ({
+      ...prev,
+      amount: signFigureText(prev.amount, negative),
+      base_amount: signFigureText(prev.base_amount, negative),
+      gst_amount: signFigureText(prev.gst_amount, negative),
+    }));
+    setLineItems((prev) => applyQtySign(prev, negativeQty));
+    setLineMatch((prev) => applyMatchQtySign(prev, negativeQty));
+  }, [creditPick]);
+
+  // "Goods returned?" on a Credit Note: returned → line qty minus (lowers Invoice Qty); price → qty as read.
+  const handleCreditReason = useCallback((reason: CreditReason) => {
+    setCreditReason(reason);
+    const negativeQty = !!creditNoteSave("credit", reason)?.negativeQty;
+    setLineItems((prev) => applyQtySign(prev, negativeQty));
+    setLineMatch((prev) => applyMatchQtySign(prev, negativeQty));
+  }, []);
 
   const handleAttachmentSelect = useCallback((file: File | null) => {
     setSelectedAttachment(file);
@@ -654,20 +742,25 @@ export function InvoiceDialog<T extends DocumentType>({
         attachmentUrl = await uploadInvoice();
       }
 
-      // Prepare API payload. Credit notes are stored with a NEGATIVE amount so they're
-      // excluded from the PO's invoiced quantity (same rule the backfill/recompute use);
-      // regular invoices stay positive.
+      // Prepare API payload. Credit entries are stored with NEGATIVE amounts; regular invoices
+      // stay as typed. A new PO invoice's flag comes from its Credit Note answer
+      // (utils/invoiceCreditNote: price → 1, goods returned → 0 with minus line qty).
       const parsedAmount = parseNumber(invoiceData.amount);
+      const isCreditNoteFlag = creditSave ? creditSave.isCreditNote : invoiceData.is_credit_note;
       const invoicePayloadForApi = {
         invoice_no: invoiceData.invoice_no.trim(),
-        amount: invoiceData.is_credit_note ? -Math.abs(parsedAmount || 0) : parsedAmount,
+        amount: negativeAmounts ? -Math.abs(parsedAmount || 0) : parsedAmount,
         // Signed like the amount (the server re-signs a credit note too). Blank -> null.
-        base_amount: signedFigure(invoiceData.base_amount, invoiceData.is_credit_note),
-        gst_amount: signedFigure(invoiceData.gst_amount, invoiceData.is_credit_note),
+        base_amount: signedFigure(invoiceData.base_amount, negativeAmounts),
+        gst_amount: signedFigure(invoiceData.gst_amount, negativeAmounts),
         date: invoiceData.date,
-        is_credit_note: invoiceData.is_credit_note ? 1 : 0,
+        is_credit_note: isCreditNoteFlag ? 1 : 0,
         updated_by: userData?.user_id,
       };
+      // A new PO Credit Note's lines carry its answer's sign, even after a qty edit in the review.
+      const signLines = offersCreditNote && invoiceKind === "credit" && !!creditSave;
+      const savedLineItems = signLines ? applyQtySign(lineItems, !!creditSave?.negativeQty) : lineItems;
+      const savedLineMatch = signLines ? applyMatchQtySign(lineMatch, !!creditSave?.negativeQty) : lineMatch;
 
       // Only mark as autofilled if at least one field was AI-extracted
       // and we're creating a new invoice (not editing).
@@ -708,11 +801,11 @@ export function InvoiceDialog<T extends DocumentType>({
             : null,
         // Line items + the PO mapping (fresh on create; re-extracted on edit).
         autofill_line_items_json:
-          (autofillUsed || rebuildMappings) && lineItems && lineItems.length > 0
-            ? JSON.stringify(lineItems)
+          (autofillUsed || rebuildMappings) && savedLineItems && savedLineItems.length > 0
+            ? JSON.stringify(savedLineItems)
             : null,
         autofill_line_match_json:
-          (autofillUsed || rebuildMappings) && lineMatch ? JSON.stringify(lineMatch) : null,
+          (autofillUsed || rebuildMappings) && savedLineMatch ? JSON.stringify(savedLineMatch) : null,
         // Source file_url AI extracted from. Backend's auto-approve gate 13
         // confirms the saved invoice_attachment maps to the same file (no swap
         // between auto-fill and submit).
@@ -793,7 +886,22 @@ export function InvoiceDialog<T extends DocumentType>({
     reExtracted,
     lineMatch,
     lineItems,
+    creditSave,
+    negativeAmounts,
+    offersCreditNote,
+    invoiceKind,
   ]);
+
+  /** Refuses (with a toast) a Credit Note whose "Goods returned?" is not answered yet. */
+  const refuseMissingCreditReason = useCallback((): boolean => {
+    if (!creditReasonMissing) return false;
+    toast({
+      title: "Validation Error",
+      description: "Please answer \"Goods returned?\" for this credit note.",
+      variant: "destructive",
+    });
+    return true;
+  }, [creditReasonMissing]);
 
   const handleSubmit = useCallback(() => {
     // Validate required fields
@@ -812,6 +920,7 @@ export function InvoiceDialog<T extends DocumentType>({
     }
 
     if (refuseMissingSplit(missingSplit)) return;
+    if (refuseMissingCreditReason()) return;
 
     // Hard-block a future invoice date. Mirrors the server's
     // `_check_invoice_date_not_future`; the button is already disabled, this
@@ -855,7 +964,7 @@ export function InvoiceDialog<T extends DocumentType>({
 
     // Proceed with submission
     submitInvoice();
-  }, [invoiceData, duplicateCheckResult, docType, submitInvoice, isEditMode, selectedAttachment, missingSplit]);
+  }, [invoiceData, duplicateCheckResult, docType, submitInvoice, isEditMode, selectedAttachment, missingSplit, refuseMissingCreditReason]);
 
   const handleConfirmDuplicate = useCallback(() => {
     setShowDuplicateConfirmDialog(false);
@@ -877,6 +986,7 @@ export function InvoiceDialog<T extends DocumentType>({
       return;
     }
     if (refuseMissingSplit(missingSplit)) return;
+    if (refuseMissingCreditReason()) return;
     if (isFutureInvoiceDate(invoiceData.date)) {
       toast({
         title: "Invalid Invoice Date",
@@ -904,7 +1014,7 @@ export function InvoiceDialog<T extends DocumentType>({
       return;
     }
     setStage("review");
-  }, [invoiceData, duplicateCheckResult, docType, isEditMode, selectedAttachment, missingSplit]);
+  }, [invoiceData, duplicateCheckResult, docType, isEditMode, selectedAttachment, missingSplit, refuseMissingCreditReason]);
 
   const isLoading = uploadLoading || updateInvoiceApiCallLoading;
 
@@ -968,7 +1078,7 @@ export function InvoiceDialog<T extends DocumentType>({
     invoiceData.amount,
     invoiceData.base_amount,
     invoiceData.gst_amount,
-    invoiceData.is_credit_note
+    negativeAmounts
   );
   const gstShownOnGstOffWorkOrder = gstOnGstOffWorkOrder(invoiceData.gst_amount, workOrderGstOff);
   // ADR-0050 decision 1: the upload is a generated invoice's copy the AI found unsigned. Rule 1 can't approve it;
@@ -1023,13 +1133,21 @@ export function InvoiceDialog<T extends DocumentType>({
             <AlertDialogHeader className="space-y-1">
               <AlertDialogTitle className="flex items-center gap-2 text-lg font-semibold">
                 <FileText className="h-5 w-5 text-primary" />
-                {isEditMode ? "Edit Invoice" : invoiceData.is_credit_note ? "Add Credit Note" : "Add Invoice"}
+                {/* A new PO entry matches its button, "Add Invoice/Credit", until it is a Credit Note.
+                    Work Orders and Edit keep their titles. */}
+                {isEditMode
+                  ? "Edit Invoice"
+                  : isCreditEntry
+                    ? "Add Credit Note"
+                    : offersCreditNote
+                      ? "Add Invoice/Credit"
+                      : "Add Invoice"}
               </AlertDialogTitle>
               <AlertDialogDescription className="text-sm text-muted-foreground">
-                {isEditMode 
-                  ? `Update details for invoice ${selectedInvoice.invoice_no}` 
+                {isEditMode
+                  ? `Update details for invoice ${selectedInvoice.invoice_no}`
                   : docType === "Procurement Orders"
-                    ? "Add vendor invoice for this Purchase Order"
+                    ? "Add a vendor invoice or credit note for this Purchase Order"
                     : "Add invoice for this Service Request"
                 }
               </AlertDialogDescription>
@@ -1100,7 +1218,7 @@ export function InvoiceDialog<T extends DocumentType>({
                   Back
                 </Button>
                 <Button onClick={handleSubmit} disabled={isLoading || isAutofilling}>
-                  {isLoading ? "Processing..." : invoiceData.is_credit_note ? "Add Credit Note" : "Add Invoice"}
+                  {isLoading ? "Processing..." : isCreditEntry ? "Add Credit Note" : "Add Invoice"}
                 </Button>
               </div>
             </>
@@ -1108,8 +1226,108 @@ export function InvoiceDialog<T extends DocumentType>({
             // ───────── Stage 3: Form (prefilled if autofill ran) ─────────
             <>
           <div className="px-6 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
-            {/* Credit-note warning — pinned at the top so it's the first thing seen. */}
-            {invoiceData.is_credit_note && (
+            {/* New PO invoice: Invoice or Credit Note, pinned at the top. The AI read a credit note →
+                a Credit Note note only; otherwise the Invoice / Credit Note choice. A Credit Note
+                then asks "Goods returned?" (utils/invoiceCreditNote). */}
+            {offersCreditNote && (
+              <div className="space-y-3">
+                {showsKindChoice(aiReadCredit) ? (
+                  <div className="space-y-1.5">
+                    <Label className="text-sm font-medium">This document is</Label>
+                    <div
+                      role="radiogroup"
+                      aria-label="Invoice or Credit Note"
+                      className="grid grid-cols-2 overflow-hidden rounded-md border"
+                    >
+                      {(["invoice", "credit"] as const).map((kind) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          role="radio"
+                          aria-checked={invoiceKind === kind}
+                          onClick={() => handleInvoiceKind(kind)}
+                          disabled={isLoading || isAutofilling}
+                          className={cn(
+                            "py-2 text-sm font-semibold transition-colors",
+                            invoiceKind === kind
+                              ? "bg-primary text-primary-foreground"
+                              : "bg-background hover:bg-muted"
+                          )}
+                        >
+                          {kind === "invoice" ? "Invoice" : "Credit Note"}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{kindChoiceNote(aiReadFailed)}</p>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2 rounded-md bg-amber-50 border border-amber-300 px-3 py-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
+                    <div className="text-xs text-amber-900 leading-snug">
+                      <p className="font-medium">Credit Note</p>
+                      <p className="mt-0.5">The AI read this document as a credit note. Its amounts are saved as minus.</p>
+                    </div>
+                  </div>
+                )}
+                {invoiceKind === "credit" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-sm font-medium">
+                      Goods returned? <span className="text-red-500">*</span>
+                    </Label>
+                    <RadioGroup
+                      value={effectiveCreditReason ?? ""}
+                      onValueChange={(value) => {
+                        if (value === "returned" || value === "price") handleCreditReason(value);
+                      }}
+                      disabled={isLoading || isAutofilling}
+                    >
+                      {([
+                        ["returned", "Yes, goods returned", "Invoice Qty of the returned items goes down."],
+                        ["price", "No, only price / discount", "Amount goes down. Invoice Qty does not change."],
+                      ] as const).map(([reason, title, hint]) => {
+                        const notOffered = reason === "returned" && !goodsReturnedOffered;
+                        return (
+                        <label
+                          key={reason}
+                          htmlFor={`credit_reason_${reason}`}
+                          className={cn(
+                            "flex items-start gap-2 rounded-md border px-3 py-2",
+                            notOffered ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+                            effectiveCreditReason === reason && "border-primary bg-primary/5"
+                          )}
+                        >
+                          <RadioGroupItem
+                            value={reason}
+                            id={`credit_reason_${reason}`}
+                            className="mt-0.5"
+                            disabled={notOffered}
+                          />
+                          <span className="text-sm leading-snug">
+                            <span className="font-medium">{title}</span>
+                            <span className="block text-xs text-muted-foreground">{hint}</span>
+                          </span>
+                        </label>
+                        );
+                      })}
+                    </RadioGroup>
+                    {!goodsReturnedOffered && (
+                      <p className="text-xs text-muted-foreground" data-testid="goods-returned-not-offered">
+                        The PDF's items couldn't be read, so returned quantities can't be recorded. It will be
+                        saved as a price credit (Invoice Qty unchanged).
+                      </p>
+                    )}
+                    {goodsReturnedOffered && creditPick && effectiveCreditReason === creditPick.reason && (
+                      <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                        <Sparkles className="h-3.5 w-3.5 flex-shrink-0 mt-px text-amber-700" />
+                        <span>{creditPick.note} Change it if this is wrong.</span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Editing a saved credit note — pinned at the top so it's the first thing seen. */}
+            {isEditMode && invoiceData.is_credit_note && (
               <div className="flex items-start gap-2 rounded-md bg-amber-50 border border-amber-300 px-3 py-2">
                 <AlertTriangle className="h-4 w-4 text-amber-600 flex-shrink-0 mt-0.5" />
                 <div className="text-xs text-amber-900 leading-snug">
@@ -1422,8 +1640,8 @@ export function InvoiceDialog<T extends DocumentType>({
             )}
 
             {/* Credit Note — read-only indicator, shown ONLY when editing an invoice that
-                actually IS a credit note. Hidden for normal invoices (no noise) and in add
-                mode the "Add Invoice" / "Add Credit" entry button already decides it. */}
+                actually IS a credit note. Hidden for normal invoices (no noise); in add
+                mode the Invoice / Credit Note block at the top decides it. */}
             {isEditMode && invoiceData.is_credit_note && (
               <div className="flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2">
                 <Checkbox
@@ -1561,12 +1779,13 @@ export function InvoiceDialog<T extends DocumentType>({
                     !!liveAmountValidation?.wouldExceed ||
                     supplierGstinMismatch ||
                     receiverGstinMismatch ||
-                    invoiceDateIsFuture
+                    invoiceDateIsFuture ||
+                    creditReasonMissing
                   }
                 >
                   {!isEditMode && lineMatch
                     ? "Continue to line items →"
-                    : isEditMode ? "Update Invoice" : invoiceData.is_credit_note ? "Add Credit Note" : "Add Invoice"}
+                    : isEditMode ? "Update Invoice" : isCreditEntry ? "Add Credit Note" : "Add Invoice"}
                 </Button>
               </>
             )}

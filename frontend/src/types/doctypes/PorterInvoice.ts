@@ -48,4 +48,6 @@ export interface PorterInvoiceDocType {
 	read_tax?: number
 	/** Validation Warnings : JSON */
 	validation_warnings?: unknown | null
+	/** Vendor : Link - Vendors */
+	vendor?: string | null
 }

@@ -132,6 +132,26 @@ export const PROJECT_LEAD_PROFILE = "Nirmaan Project Lead Profile";
 export const PROJECT_MANAGER_PROFILE = "Nirmaan Project Manager Profile";
 
 /**
+ * User admins: the Users page, other people's profiles, Add New User, role profile changes, reset password, delete
+ * (owner, 2026-12-03: HR Lead has everything HR Executive has). Server twin: `role_profiles.USER_ADMIN_PROFILES`,
+ * the enforcement boundary for create / role change / reset; change the two together.
+ */
+export const USER_ADMIN_PROFILES: readonly string[] = [
+  ADMIN_PROFILE,
+  DEVELOPER_PROFILE,
+  PMO_EXECUTIVE_PROFILE,
+  HR_EXECUTIVE_PROFILE,
+  HR_LEAD_PROFILE,
+];
+
+/** True when `role` (a role PROFILE) is a user admin. The Administrator user is checked by the caller. */
+export const isUserAdminProfile = (role?: string | null): boolean => !!role && USER_ADMIN_PROFILES.includes(role);
+
+/** HR Executive and HR Lead: HR Lead has everything HR Executive has (owner, 2026-12-03). */
+export const HR_PROFILES: readonly string[] = [HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE];
+export const isHrProfile = (role?: string | null): boolean => !!role && HR_PROFILES.includes(role);
+
+/**
  * Profiles that can't use the app until a project is assigned (owner, 2026-10-22): while
  * `Nirmaan Users.has_project` is "false" the app access gate (`utils/appAccess.ts`) shows them only the
  * dashboard card. HR Lead and Billing Lead follow their Executives and are never locked for it; Service
@@ -297,6 +317,27 @@ export const canActionInvoiceApprovals = (
 ): boolean =>
   userId === "Administrator" ||
   (!!role && INVOICE_APPROVAL_PROFILES.includes(role));
+
+/**
+ * May see a Vendor's Expense bills: the Vendor page's Expense Bills tab (#1824, spec #1812 story 45). The invoice
+ * approvers plus HR Executive, HR Lead and every procurement profile (owner rulings 2026-12-04 and 2026-12-05). Mirrors
+ * `role_profiles.VENDOR_EXPENSE_BILL_PROFILES`, the tab's list endpoint's gate (pinned by `test_role_mirrors`). The
+ * Vendors list's "Expense Vendors to clean up" view stays with `canActionInvoiceApprovals`.
+ */
+export const VENDOR_EXPENSE_BILL_PROFILES: readonly string[] = [
+  ...INVOICE_APPROVAL_PROFILES,
+  HR_EXECUTIVE_PROFILE,
+  HR_LEAD_PROFILE,
+  ...PROCUREMENT_PROFILES,
+];
+
+/** True when `role` (a role PROFILE) may see a Vendor's Expense Bills tab. */
+export const canListVendorExpenseBills = (
+  role?: string | null,
+  userId?: string | null
+): boolean =>
+  userId === "Administrator" ||
+  (!!role && VENDOR_EXPENSE_BILL_PROFILES.includes(role));
 
 /**
  * May generate and void a GST-off Work Order's generated invoice, and upload its signed copy (#1546 /
@@ -668,8 +709,8 @@ export const AMOUNT_PAID_MISMATCH_PROFILES: readonly string[] = [
 ];
 
 /**
- * Reports > Audit View: every order, approved invoice and paid payment in one date range (All Project
- * View and Non Project View). Admin, Accountant and Accountant Lead.
+ * Reports > Audit View: every order, approved invoice and paid payment in one date range (project and
+ * non-project rows in one table). Admin, Accountant and Accountant Lead.
  *
  * UI gate only. Mirrored server-side by `role_profiles.AUDIT_VIEW_PROFILES`, the enforcement boundary:
  * both endpoints in `api/reports/audit_view` refuse anyone outside it. Change the two together.

@@ -13,6 +13,7 @@ import {
     vendorTaxIdSchemas,
 } from "./vendorTaxIds";
 // Shared with the server's suite (`services/test_vendor_tds.py`): one set of cases, two twins.
+import { promotableVendor } from "./vendorDuplicates";
 import TDS_SHARED from "../../../../../nirmaan_stack/services/vendor_tds_cases.json";
 
 const vendor = (over: Partial<Vendors>): Vendors =>
@@ -58,6 +59,43 @@ describe("vendorTaxIdSchemas", () => {
         expect(errorsOf(vendorTaxIdSchemas(existing, false).vendor_gst.safeParse("29APNPR5521H1ZG"))).toContain(
             "This GST is already registered to Maa Santoshi Enterprises."
         );
+    });
+});
+
+// #1821: Add Vendor promotes an Expense Vendor holding the typed GST, never an ordinary Vendor.
+describe("Add Vendor and an Expense Vendor's GST", () => {
+    const shop = vendor({ name: "VEN-Expense-0007", vendor_name: "Lakeview Hardware", vendor_gst: "33AAACZ9876K1ZL",
+                          vendor_type: "Expense Vendor" });
+    const withShop = [...existing, shop];
+
+    it("offers the Expense Vendor holding the GST, whatever its case or spacing", () => {
+        expect(promotableVendor(withShop, " 33aaacz9876k1zl ")?.name).toBe("VEN-Expense-0007");
+    });
+
+    it("offers no ordinary Vendor and nothing for a free GST", () => {
+        expect(promotableVendor(withShop, "29APNPR5521H1ZG")).toBeUndefined();
+        expect(promotableVendor(withShop, "27ZQXCV7319R1ZD")).toBeUndefined();
+    });
+
+    it("Add Vendor blocks the GST until the promotion is accepted, then lets it through", () => {
+        expect(errorsOf(vendorTaxIdSchemas(withShop, false, { accepted: null }).vendor_gst.safeParse("33AAACZ9876K1ZL")))
+            .toEqual([
+                "This GST belongs to the Expense Vendor Lakeview Hardware (VEN-Expense-0007). Promote it below to add it as a Vendor.",
+            ]);
+        const accepted = { accepted: "VEN-Expense-0007" };
+        expect(errorsOf(vendorTaxIdSchemas(withShop, false, accepted).vendor_gst.safeParse("33AAACZ9876K1ZL"))).toEqual([]);
+    });
+
+    it("accepting a promotion never lets an ordinary Vendor's GST through", () => {
+        const accepted = { accepted: "VEN-Expense-0007" };
+        expect(errorsOf(vendorTaxIdSchemas(withShop, false, accepted).vendor_gst.safeParse("29APNPR5521H1ZG")))
+            .toContain("This GST is already registered to Maa Santoshi Enterprises.");
+    });
+
+    it("Edit Vendor offers no promotion: an Expense Vendor's GST is refused as held", () => {
+        expect(errorsOf(vendorTaxIdSchemas(withShop, false).vendor_gst.safeParse("33AAACZ9876K1ZL"))).toEqual([
+            "This GST is already registered to Lakeview Hardware.",
+        ]);
     });
 });
 

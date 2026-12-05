@@ -26,7 +26,7 @@ interface EditBalancingDialogProps {
     payment: number;
   };
   activeTab: "poLedger" | "srLedger" | "invoicesLedger"; // <-- ADD THIS LINE
-  vendor_type: "Material" | "Service" | "Material & Service";
+  vendor_type: "Material" | "Service" | "Material & Service" | "Expense Vendor";
 }
 
 export const EditBalancingDialog: React.FC<EditBalancingDialogProps> = ({

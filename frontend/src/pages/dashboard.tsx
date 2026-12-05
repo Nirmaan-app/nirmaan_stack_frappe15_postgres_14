@@ -10,7 +10,7 @@ import ServiceProcurementDashboard from "@/components/layout/dashboards/service-
 import { DesignDashboard } from "@/components/layout/dashboards/design-dashboard";
 import { SalesDashboard } from "@/components/layout/dashboards/dashboard-sales";
 import { useUserData } from "@/hooks/useUserData";
-import { isProcurementProfile, SERVICE_PROCUREMENT_EXECUTIVE_PROFILE, isAdminProfile, isDeveloperProfile } from "@/constants/roles";
+import { isProcurementProfile, SERVICE_PROCUREMENT_EXECUTIVE_PROFILE, isAdminProfile, isDeveloperProfile, isHrProfile } from "@/constants/roles";
 
 
 export default function Dashboard() {
@@ -33,7 +33,7 @@ export default function Dashboard() {
             {role === 'Nirmaan Billing Executive Profile' && <BillingExecutive />}
             {(role === 'Nirmaan Accountant Profile' || role === 'Nirmaan Accountant Lead Profile') && <Accountant />}
             {(role === "Nirmaan Design Lead Profile" || role === "Nirmaan Design Executive Profile") && <DesignDashboard />}
-            {role === "Nirmaan HR Executive Profile" && <HRDashboard />}
+            {isHrProfile(role) && <HRDashboard />}
             {(role === "Nirmaan Sales Executive Profile" || role === "Nirmaan Sales Lead Profile") && <SalesDashboard />}
         </>
     )

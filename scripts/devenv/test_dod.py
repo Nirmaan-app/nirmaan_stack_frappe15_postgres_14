@@ -145,6 +145,24 @@ class BlockerBypassHunt(TaskRepo):
             out = self.check(brief, None)
             self.assertIn("DoD met", out, brief)
 
+    def test_a_blocker_against_an_accident_owes_no_hunt(self):
+        for brief in ("Blocker: yes\nThreat: accident", "**Blocker:** yes\n**Threat:** Accident: a stale box"):
+            out = self.check(brief, None)
+            self.assertIn("DoD met", out, brief)
+
+    def test_a_blocker_against_an_attacker_still_owes_the_hunt(self):
+        out = self.check("Blocker: yes\nThreat: attacker", None)
+        self.assertIn("Bypass hunt:", out)
+        self.assertNotIn("DoD met", out)
+        out = self.check("Blocker: yes\nThreat: attacker", "Bypass hunt: finished, pass 1 found nothing")
+        self.assertIn("DoD met", out)
+
+    def test_a_blocker_whose_threat_is_unnamed_or_unknown_owes_the_hunt(self):
+        # Briefs from before the Threat line, still running on a box, finish as they did.
+        for brief in ("Blocker: yes", "Blocker: yes\nThreat: mistakes", "Blocker: yes\nThreat:"):
+            out = self.check(brief, None)
+            self.assertNotIn("DoD met", out, brief)
+
     def test_a_blocked_blocker_owes_no_hunt(self):
         out = self.check("Blocker: yes", None, status="BLOCKED. the owner must decide X")
         self.assertIn("DoD met", out)

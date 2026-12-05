@@ -2,7 +2,7 @@ import * as z from "zod";
 import { GST_REGEX, PAN_REGEX } from "@/constants/vendorFormRegex";
 import { cleanPan, isValidPan } from "@/utils/pan";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
-import { findVendorByGst } from "./vendorDuplicates";
+import { findVendorByGst, promotableVendor } from "./vendorDuplicates";
 
 /**
  * GST / PAN rules shared by the new-vendor and edit-vendor forms.
@@ -14,18 +14,32 @@ import { findVendorByGst } from "./vendorDuplicates";
  * A duplicate GST BLOCKS. A duplicate PAN never does (owner call) — one company holds a
  * GSTIN per state under a single PAN — so the forms only warn, via findVendorsByPan.
  * The PAN is not cross-checked against the GST number either (owner call).
+ *
+ * `promotion` is Add Vendor's only (#1821): there an Expense Vendor's GST is refused with a message
+ * pointing at the offer to promote it, and passes once the user accepted (`accepted` is its ID). An
+ * ordinary Vendor's GST is always refused, and Edit Vendor (no `promotion`) refuses every held GST.
  */
-export const vendorTaxIdSchemas = (existingVendors: Vendors[] | undefined, gstOptional: boolean) => {
+export const vendorTaxIdSchemas = (
+    existingVendors: Vendors[] | undefined,
+    gstOptional: boolean,
+    promotion?: { accepted: string | null },
+) => {
     const gstSchema = z
         .string({ required_error: "Vendor GST is required" })
         .regex(GST_REGEX, { message: "Invalid GST format. Example: 22AAAAA0000A1Z5" })
-        .refine((value) => !findVendorByGst(existingVendors, value), (value) => {
+        .superRefine((value, ctx) => {
             const owner = findVendorByGst(existingVendors, value);
-            return {
-                message: owner
-                    ? `This GST is already registered to ${owner.vendor_name || owner.name}.`
-                    : "This GST is already registered to another vendor.",
-            };
+            if (!owner) return;
+            const label = owner.vendor_name || owner.name;
+            if (promotion && promotableVendor(existingVendors, value)) {
+                if (owner.name === promotion.accepted) return;
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    message: `This GST belongs to the Expense Vendor ${label} (${owner.name}). Promote it below to add it as a Vendor.`,
+                });
+                return;
+            }
+            ctx.addIssue({ code: z.ZodIssueCode.custom, message: `This GST is already registered to ${label}.` });
         });
 
     const panSchema = z

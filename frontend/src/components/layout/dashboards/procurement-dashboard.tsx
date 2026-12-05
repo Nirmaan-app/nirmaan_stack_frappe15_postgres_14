@@ -1,5 +1,6 @@
 import { useDocCountStore } from "@/zustand/useDocCountStore";
 import { useCounts } from "@/hooks/useCounts";
+import { VENDOR_COUNT_SPECS, vendorCountSplit, vendorSplitLabel } from "@/utils/vendorTypes";
 import {
   LucideIcon,
   FileText,
@@ -264,6 +265,8 @@ export interface MetricCardProps {
   error?: unknown;
   /** A link-only card: render no number (not even "--"); the description says what it opens. */
   hideCount?: boolean;
+  /** A small line beside the count, e.g. Total Vendors' ordinary / Expense split. */
+  detail?: string;
 }
 
 /** A linked dashboard card with a large count; shared with the Service Procurement dashboard. */
@@ -276,6 +279,7 @@ export const MetricCard: React.FC<MetricCardProps> = ({
   isLoading,
   error,
   hideCount,
+  detail,
 }) => {
   const renderContent = () => {
     if (hideCount) {
@@ -400,6 +404,9 @@ export const MetricCard: React.FC<MetricCardProps> = ({
             >
               {renderContent()}
             </span>
+            {detail && !isLoading && !error && (
+              <span className="mb-1 text-xs text-gray-500 dark:text-gray-400">{detail}</span>
+            )}
 
             {/* Subtle indicator line */}
             <div
@@ -490,7 +497,7 @@ export default function ProcurementDashboard() {
   } = useCounts(
     [
       { key: "projects", doctype: "Projects" },
-      { key: "vendors", doctype: "Vendors" },
+      ...VENDOR_COUNT_SPECS,
       { key: "items", doctype: "Items" },
       { key: "approvedQuotes", doctype: "Approved Quotations" },
     ],
@@ -500,7 +507,7 @@ export default function ProcurementDashboard() {
   // Map doctype to fetched data
   const doctypeData: Record<
     string,
-    { count?: number; isLoading: boolean; error?: unknown }
+    { count?: number; isLoading: boolean; error?: unknown; detail?: string }
   > = {
     projects: {
       count: countsData?.message?.projects as number,
@@ -511,6 +518,7 @@ export default function ProcurementDashboard() {
       count: countsData?.message?.vendors as number,
       isLoading: countsLoading,
       error: countsError,
+      detail: vendorSplitLabel(vendorCountSplit(countsData?.message)),
     },
     Items: {
       count: countsData?.message?.items as number,
@@ -544,10 +552,12 @@ export default function ProcurementDashboard() {
             let count: number | undefined;
             let isLoading = false;
             let error: unknown;
+            let detail: string | undefined;
 
             if (metric.doctype && doctypeData[metric.doctype]) {
               const data = doctypeData[metric.doctype];
               count = data.count;
+              detail = data.detail;
               isLoading = data.isLoading;
               error = data.error;
             } else if (metric.countKey) {
@@ -564,6 +574,7 @@ export default function ProcurementDashboard() {
                 count={count}
                 isLoading={isLoading}
                 error={error}
+                detail={detail}
               />
             );
           })}

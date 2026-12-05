@@ -100,6 +100,7 @@ from nirmaan_stack.services.outflow_import.project_match import ProjectIndex, bu
 from nirmaan_stack.services.outflow_import.status import ROW_SKIPPED
 from nirmaan_stack.services.payees.vendor_account import vendor_accounts
 from nirmaan_stack.services.vendor_refunds import RECEIVED as VENDOR_REFUND_RECEIVED
+from nirmaan_stack.services.vendor_types import NOT_EXPENSE_VENDOR_SQL
 
 __all__ = [
     "load_vendor_index",
@@ -178,8 +179,14 @@ def load_vendor_index() -> VendorIndex:
     of any of them. A payment with a copy is matched on that copy, so a line paid to a vendor's
     previous account still reaches the payment raised to it. Refund suggestions read this index too.
     No vendor bank field is read. A vendor with no Payee is still indexed, by name only.
+
+    Expense Vendors are left out (spec #1812): a wallet or card shop is never suggested for a bank
+    line. A promoted one (its type changed) is indexed again from the next batch.
     """
-    rows = frappe.db.sql('SELECT name, vendor_name FROM "tabVendors"', as_dict=True)
+    rows = frappe.db.sql(
+        f'SELECT name, vendor_name FROM "tabVendors" WHERE {NOT_EXPENSE_VENDOR_SQL}',
+        as_dict=True,
+    )
     accounts = vendor_accounts()
     vendors = []
     for r in rows:
