@@ -545,6 +545,8 @@ HR Exec below means HR Executive and HR Lead (owner, 2026-12-03).
 | Users | Edit Role Profile | Y | Y | Y | - | Self only |
 | Users | Assign Projects to Users | Y | Y | Y | - | - |
 | Items | Add/Edit Products | Y | Y | - | - | - |
+| Vendors | List tabs PO/WO Vendors and Expense Vendors (`VendorsPage.tsx`; no role check of its own) | Y | Y | Y | Y | Everyone who opens Vendors |
+| Vendors | Expense Vendors to clean up tab (`canActionInvoiceApprovals`; a typed `?tab=cleanup` from anyone else opens PO/WO Vendors) | Y | - | - | - | Accountant, Accountant Lead |
 | Vendors | Export Ledger | Y | Y | - | Y (Accountant) | - |
 | Vendors | Bulk Download tab (`canBulkDownloadVendor`; a typed `?tab=bulkDownload` from anyone else is redirected) | Y | Y | - | - | Accountant, Accountant Lead, Procurement profiles only |
 | Vendors | Payments tab (sub-tabs Paid / Cheque Pending / Other Pending Payments; no role check of its own, rows follow Project Payments read) | Y | Y | URL only | URL only | Accountant, Accountant Lead, Procurement (sidebar); other roles only by a link or typed URL |

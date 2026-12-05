@@ -182,7 +182,7 @@ nirmaan_stack/
 
 | Doctype | Type | Key Fields | Purpose |
 |---------|------|------------|---------|
-| **Vendors** | Master | vendor_name, vendor_city, vendor_gst, vendor_category (JSON) | Vendor master |
+| **Vendors** | Master | vendor_name, vendor_city, vendor_gst, vendor_code, vendor_category (JSON) | Vendor master |
 | **Customers** | Master | company_name, company_gst | Customer master |
 | **Items** | Master | item_name, category, unit_name, item_status | Product master |
 | **Category** | Master | category_name, tax, procurement_package | Item categories |

@@ -66,4 +66,6 @@ export interface VendorsDocType {
 	sr_amount_balance?: number
 	/** Payee : Link - Payee */
 	payee?: string | null
+	/** Vendor Code : Data */
+	vendor_code?: string | null
 }

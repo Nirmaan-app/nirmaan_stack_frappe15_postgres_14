@@ -22,6 +22,8 @@ export interface AuditOrderRow {
   project_name: string | null;
   vendor: string | null;
   vendor_name: string | null;
+  /** The vendor record's Vendor Code (read from its GSTIN); null with no vendor or no GSTIN. */
+  vendor_code: string | null;
   date: string | null;
   excl_gst: number | null;
   gst: number | null;
@@ -39,6 +41,8 @@ export interface AuditInvoiceRow {
   project_name: string | null;
   vendor: string | null;
   vendor_name: string | null;
+  /** The vendor record's Vendor Code (read from its GSTIN); null with no vendor or no GSTIN. */
+  vendor_code: string | null;
   /** The vendor record's GST number and PAN; null with no vendor (expenses) or when blank. */
   vendor_gst: string | null;
   vendor_pan: string | null;
@@ -74,6 +78,8 @@ export interface AuditPaymentRow {
   project_name: string | null;
   vendor: string | null;
   vendor_name: string | null;
+  /** The vendor record's Vendor Code (read from its GSTIN); null with no vendor or no GSTIN. */
+  vendor_code: string | null;
   expense_type: string | null;
   /** An expense's description, shown in the Against column; null on a PO / WO payment. */
   description: string | null;
@@ -158,6 +164,7 @@ export type AuditColumnKey =
   | "id"
   | "invoice_no"
   | "project"
+  | "vendor_code"
   | "vendor"
   | "vendor_gst"
   | "vendor_pan"
@@ -194,7 +201,12 @@ export const auditColumnSpecs = (tab: AuditTab): AuditColumnSpec[] => {
   const reportType: AuditColumnSpec = { key: "report_type", label: "Report Type" };
   const against: AuditColumnSpec = { key: "against", label: "Type" };
   const id: AuditColumnSpec = { key: "id", label: "Against" };
-  const who: AuditColumnSpec[] = [{ key: "project", label: "Project" }, { key: "vendor", label: "Vendor" }];
+  // Vendor Code right before Vendor, on every tab (owner 2026-12-05).
+  const who: AuditColumnSpec[] = [
+    { key: "project", label: "Project" },
+    { key: "vendor_code", label: "Vendor Code" },
+    { key: "vendor", label: "Vendor" },
+  ];
 
   if (tab === "orders") {
     return [
@@ -336,14 +348,14 @@ export const summariseAuditPayments = (rows: readonly AuditPaymentRow[]): AuditP
   };
 };
 
-/** The value an empty Vendor GST / Vendor PAN cell filters as (the cell itself shows "—"; an export leaves it empty). */
+/** The value an empty Vendor Code / Vendor GST / Vendor PAN cell filters as (the cell itself shows "—"; an export leaves it empty). */
 export const AUDIT_BLANK = "N/A";
 
 /**
  * The Invoices columns whose filter offers an "N/A" choice for empty cells. Nirmaan Billing GST is not one: it is never
  * empty, since the server falls back to Bengaluru (`audit_view.billing_gstin`).
  */
-export const AUDIT_BLANK_FACETS: ReadonlySet<string> = new Set<AuditColumnKey>(["vendor_gst", "vendor_pan"]);
+export const AUDIT_BLANK_FACETS: ReadonlySet<string> = new Set<AuditColumnKey>(["vendor_code", "vendor_gst", "vendor_pan"]);
 
 /**
  * Faceted-filter options from the loaded rows: "<value> (<count>)", sorted. Blanks are left out, unless `withBlank`:

@@ -72,7 +72,7 @@ export const useCreateVendorAndAddress = () => {
       const result = await call(payload);
       try {
         await Promise.all([
-          mutate(vendorKeys.docCount()),
+          mutate(vendorKeys.listCounts()),
           mutate(vendorKeys.existingVendors()),
         ]);
       } catch (invalidateError) {

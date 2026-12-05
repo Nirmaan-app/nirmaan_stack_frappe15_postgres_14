@@ -1,5 +1,5 @@
 import {
-  useFrappeGetDocList, useFrappeGetDoc, useFrappeGetDocCount, useFrappeGetCall,
+  useFrappeGetDocList, useFrappeGetDoc, useFrappeGetCall,
 } from "frappe-react-sdk";
 import { Projects } from "@/types/NirmaanStack/Projects";
 import { ProcurementRequest } from "@/types/NirmaanStack/ProcurementRequests";
@@ -7,7 +7,6 @@ import { Category } from "@/types/NirmaanStack/Category";
 import { Items } from "@/types/NirmaanStack/Items";
 import { Vendors } from "@/types/NirmaanStack/Vendors";
 import type { Address } from "@/types/NirmaanStack/Address";
-import { VENDOR_DOCTYPE } from "../vendors.constants";
 import { useApiErrorLogger } from "@/utils/sentry/useApiErrorLogger";
 
 
@@ -18,7 +17,8 @@ export const vendorKeys = {
   procurementRequests: () => ["vendor", "procurementRequests"] as const,
   categories: () => ["vendor", "categories"] as const,
   items: () => ["vendor", "items"] as const,
-  docCount: () => ["vendor", "docCount"] as const,
+  /** The Vendors page's tab counts (`useCounts(VENDOR_COUNT_SPECS)`): a string, as `useCounts` takes one. */
+  listCounts: () => "vendor-list-counts" as const,
   ledgerDoc: (vendorId: string) => ["vendor", "ledgerDoc", vendorId] as const,
   ledgerData: (vendorId: string) => ["vendor", "ledgerData", vendorId] as const,
   serviceRequestsApproved: (vendorId: string) => ["vendor", "serviceRequestsApproved", vendorId] as const,
@@ -158,21 +158,6 @@ export const useVendorItems = () => {
   useApiErrorLogger(response.error, {
     hook: "useVendorItems",
     api: "Items",
-    feature: "vendor",
-  });
-  return response;
-};
-
-export const useVendorDocCount = () => {
-  const response = useFrappeGetDocCount(
-    VENDOR_DOCTYPE,
-    undefined,
-    false,
-    vendorKeys.docCount()
-  );
-  useApiErrorLogger(response.error, {
-    hook: "useVendorDocCount",
-    api: "Vendor Doc Count",
     feature: "vendor",
   });
   return response;

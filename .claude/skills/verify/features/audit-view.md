@@ -32,7 +32,8 @@ after = the branch; second run 2026-12-02 on develop 64e696ddb: 96 of 96 checks,
   Payments) and splits its amount by type (Invoices and Payments: PO, WO, Project Expense, Non-Project Expense).
   The counts and totals cover project and non-project rows together. No %.
 - `columns` Type is the pill with the expense type under it; Against is the PO / WO number or an expense's
-  description (first line). Invoices: Report Type · Type · Against · Invoice No. · Project · Vendor · Vendor GST ·
+  description (first line). Every tab has Vendor Code right before Vendor (owner 2026-12-05; `—` with no vendor or no GSTIN, an `N/A` filter
+  choice). Invoices: Report Type · Type · Against · Invoice No. · Project · Vendor Code · Vendor · Vendor GST ·
   Vendor PAN · Nirmaan Billing GST · Invoice date · Created On · Invoiced excl GST · GST Amount · Invoice incl GST;
   Vendor GST and Vendor PAN have filters with an `N/A` choice for an empty cell; Nirmaan Billing GST's filter has no
   empty choice (never empty: Bengaluru is the fallback); an old invoice with no typed

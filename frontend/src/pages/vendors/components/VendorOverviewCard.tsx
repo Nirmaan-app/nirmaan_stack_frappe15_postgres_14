@@ -97,13 +97,15 @@ export const VendorOverviewCard: React.FC<VendorOverviewCardProps> = ({
                     <InfoItem label="Alternate Contact Number" value={vendor?.vendor_alt_mobile || "--"} className="lg:text-end" />
 
                     <InfoItem label="GST Number" value={vendor?.vendor_gst} />
-                    <InfoItem label="PAN Number" value={vendor?.vendor_pan} className="lg:text-end" />
+                    {/* Read from the GSTIN on every save (services/vendor_code.py); "--" with no GSTIN. */}
+                    <InfoItem label="Vendor Code" value={vendor?.vendor_code || "--"} className="lg:text-end" />
 
+                    <InfoItem label="PAN Number" value={vendor?.vendor_pan} />
                     {/* `!= null` (not a truthiness test) so a deliberate 0% shows as 0, not as "--". */}
-                    <InfoItem label="TDS Deduction %" value={vendor?.tds_deduction_percentage != null ? `${vendor.tds_deduction_percentage}%` : "--"} />
-                    <InfoItem label="Pincode" value={vendorAddress?.pincode} className="lg:text-end" />
+                    <InfoItem label="TDS Deduction %" value={vendor?.tds_deduction_percentage != null ? `${vendor.tds_deduction_percentage}%` : "--"} className="lg:text-end" />
 
                     <MsmeItem vendor={vendor} />
+                    <InfoItem label="Pincode" value={vendorAddress?.pincode} className="lg:text-end" />
                 </div>
               </CardContent>
             </Card>
