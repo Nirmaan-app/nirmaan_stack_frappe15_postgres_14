@@ -61,6 +61,10 @@ _SPINE_MAX_OPEN = 40            # never list more than this many open preambles
 # Assignable classification targets (mirror review_screen._ASSIGNABLE_CLASSIFICATIONS):
 # subtotal_marker / header_repeat are parser-only detections, never AI targets.
 _ASSIGNABLE_CLASSIFICATIONS = frozenset({"line_item", "preamble", "note", "spacer"})
+# Rows that hold no children: a parent answer naming one is dropped (drop_known_wrong_answers).
+_NEVER_PARENT = frozenset({"subtotal_marker", "spacer", "header_repeat"})
+# A total the parser found is never retyped into one of these on Claude's word (drop_known_wrong_answers).
+_NOT_FROM_TOTAL = frozenset({"preamble", "note"})
 _CONFIDENCE_VALUES = frozenset({"High", "Medium", "Low"})
 
 # The sentinel the model uses to say "parent is correct, don't change it".
@@ -929,21 +933,68 @@ def run_ai_pass(
     Token logging (decision 7): per-chunk usage at .debug; ONE aggregated info line
     per pass (replacing the former per-call _log_usage line).
     """
-    rowidx_to_excel, idx_map = _build_excel_maps(review_rows)
-    payloads = [_build_row_payload(row, rowidx_to_excel) for row in review_rows]
-    chunks = chunk_rows(payloads)
+    idx_map, plan = plan_chunks(review_rows)
 
     # max_retries=0: the client's OWN hidden retries are off, so request_timeout_seconds is the
     # real limit of one request and the retry loop in _classify_chunk is the only one (S2).
     client = anthropic.Anthropic(api_key=api_key, max_retries=0)
 
     all_suggestions: list = []
-    spine: dict = {"open_sections": [], "last_sl_no": None}
     total_in = 0
     total_out = 0
-    n_chunks = len(chunks)
-    single_call = n_chunks <= 1  # one chunk -> NO forward-ref guard (every parent is in-scope)
+    n_chunks = len(plan)
     _report(progress, "start", chunks_total=n_chunks)
+    for i, (chunk, context, allowed_parent_excels) in enumerate(plan):
+        suggestions, tin, tout = _classify_chunk(
+            client, sheet_name, chunk, context, idx_map, allowed_parent_excels,
+            settings, i + 1, n_chunks, guidance, progress,
+        )
+        all_suggestions.extend(suggestions)
+        total_in += tin
+        total_out += tout
+        _report(progress, "chunk", chunks_done=i + 1, input_tokens=total_in,
+                output_tokens=total_out)
+
+    _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
+    return drop_known_wrong_answers(all_suggestions, review_rows)
+
+
+def drop_known_wrong_answers(suggestions: list, review_rows: list) -> list:
+    """Drop the answers that are wrong as a rule, so they never become a flag. Measured on the 100
+    production-checked train sheets (ai_check_eval), three runs:
+      - a parent naming a total, blank or repeated-header row (those rows hold no children):
+        about 30 wrong "Check parent" flags a run, none right;
+      - a type answer turning a row the parser read as a total into a heading or a note: wrong every
+        time on train; on production answers since 2026-10-15, 4 such answers, all kept as totals. An
+        answer turning a total into a line item or a blank stays: reviewers made 135 and 13 such fixes;
+      - a type answer retyping a line_item as a note: 43 wrong, almost none right (production since
+        2026-10-15: 46 such answers, all kept as line items).
+    The other half of an answer (the parent when the type is dropped, and back) is kept."""
+    kind = {_get(r, "row_index"): _effective_classification(r) for r in review_rows}
+    out = []
+    for s in suggestions:
+        p = s.get("ai_suggested_parent")
+        if p is not None and p >= 0 and kind.get(p) in _NEVER_PARENT:
+            s = {**s, "ai_suggested_parent": None, "ai_parent_confidence": None}
+        own = kind.get(s.get("row_index"))
+        new_type = s.get("ai_suggested_classification")
+        if (own == "subtotal_marker" and new_type in _NOT_FROM_TOTAL) or (own == "line_item" and new_type == "note"):
+            s = {**s, "ai_suggested_classification": None, "ai_classification_confidence": None}
+        out.append(s)
+    return out
+
+
+def plan_chunks(review_rows: list) -> tuple[dict, list]:
+    """(idx_map, [(chunk, context, allowed_parent_excels), ...]) for one sheet: the chunks in order,
+    each with its carried {CONTEXT} and the parents its answer may name. None of it depends on the
+    model's answers, so an offline evaluation can render every prompt up front with
+    _render_chunk_prompt and send them as one batch."""
+    rowidx_to_excel, idx_map = _build_excel_maps(review_rows)
+    payloads = [_build_row_payload(row, rowidx_to_excel) for row in review_rows]
+    chunks = chunk_rows(payloads)
+    single_call = len(chunks) <= 1  # one chunk -> NO forward-ref guard (every parent is in-scope)
+    spine: dict = {"open_sections": [], "last_sl_no": None}
+    plan = []
     for i, chunk in enumerate(chunks):
         context = render_context(spine, is_first_chunk=(i == 0))
         # Allowed parents = this chunk's rows + the carried open sections. None for the
@@ -955,17 +1006,7 @@ def run_ai_pass(
             allowed_parent_excels.update(
                 s.get("excel_row") for s in (spine.get("open_sections") or [])
             )
-        suggestions, tin, tout = _classify_chunk(
-            client, sheet_name, chunk, context, idx_map, allowed_parent_excels,
-            settings, i + 1, n_chunks, guidance, progress,
-        )
-        all_suggestions.extend(suggestions)
-        total_in += tin
-        total_out += tout
-        _report(progress, "chunk", chunks_done=i + 1, input_tokens=total_in,
-                output_tokens=total_out)
+        plan.append((chunk, context, allowed_parent_excels))
         # Advance the spine over this chunk for the NEXT chunk's {CONTEXT}.
         spine = update_spine(spine, chunk)
-
-    _log_pass_usage(settings, sheet_name, n_chunks, total_in, total_out)
-    return all_suggestions
+    return idx_map, plan

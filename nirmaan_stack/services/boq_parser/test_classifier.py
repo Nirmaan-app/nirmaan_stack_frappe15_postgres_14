@@ -2484,7 +2484,23 @@ class TestBug10CrossRowSum(unittest.TestCase):
         """=sum(K20:L20) -- lowercase SUM token -- case-insensitive parse -- False."""
         self.assertFalse(_is_cross_row_sum("=sum(K20:L20)", 20))
 
+    def test_same_row_product_inside_sum(self):
+        """=SUM(H150*I150) on row 150 -- qty times rate wrapped in SUM -- False."""
+        self.assertFalse(_is_cross_row_sum("=SUM(H150*I150)", 150))
+
+    def test_same_row_arithmetic_with_constant(self):
+        """=SUM($D78*E78*1.18) on row 78 -- same-row cells and a constant -- False."""
+        self.assertFalse(_is_cross_row_sum("=SUM($D78*E78*1.18)", 78))
+
     # -- cross-row cases (expect True) --
+
+    def test_other_row_product_inside_sum(self):
+        """=SUM(H25*18%) on row 26 -- a tax line computed from the row above -- True."""
+        self.assertTrue(_is_cross_row_sum("=SUM(H25*18%)", 26))
+
+    def test_other_rows_added_inside_sum(self):
+        """=SUM(H170+H159+H130) on row 171 -- section totals added up -- True."""
+        self.assertTrue(_is_cross_row_sum("=SUM(H170+H159+H130)", 171))
 
     def test_cross_row_range(self):
         """=SUM(B5:B49) on row 50 -- range spans rows 5-49, not row 50 -- True."""
@@ -2507,6 +2523,14 @@ class TestBug10CrossRowSum(unittest.TestCase):
     def test_cross_sheet_conservative(self):
         """=SUM(Sheet1!A1:A10) -- sheet qualifier -- conservative True."""
         self.assertTrue(_is_cross_row_sum("=SUM(Sheet1!A1:A10)", 20))
+
+    def test_named_range_ending_in_digits_conservative(self):
+        """=SUM(TOTAL20*E20) on row 20 -- TOTAL20 is a name, not a cell -- conservative True."""
+        self.assertTrue(_is_cross_row_sum("=SUM(TOTAL20*E20)", 20))
+
+    def test_function_inside_sum_conservative(self):
+        """=SUM(ROUND(D20*E20,2)) on row 20 -- a nested function is not read -- conservative True."""
+        self.assertTrue(_is_cross_row_sum("=SUM(ROUND(D20*E20,2))", 20))
 
     def test_empty_sum(self):
         """=SUM() -- empty inside -- conservative True."""
@@ -2569,6 +2593,23 @@ class TestBug10ClassifyRowGating(unittest.TestCase):
             result.classification, RowClassification.LINE_ITEM,
             "Row with qty=1.0 and same-row SUM must be LINE_ITEM",
         )
+
+    def test_qty_times_rate_inside_sum_is_a_line_item(self):
+        """
+        Row 150 whose amount is =SUM(D150*E150): the row's own qty times its own rate.
+        It is a LINE_ITEM, and must not reset the hierarchy as a SUBTOTAL_MARKER would.
+        """
+        config = self._config_with_amount_total()
+        row = _make_row(150, {
+            "A": {"value": "2.8"},
+            "B": {"value": "Supply and fixing of 6A modular switch"},
+            "C": {"value": "Nos"},
+            "D": {"value": 20.0},
+            "E": {"value": 85.0},
+            "G": {"value": 1700.0, "formula": "=SUM(D150*E150)", "is_formula": True},
+        })
+        result = classify_row(row, config, _GS)
+        self.assertEqual(result.classification, RowClassification.LINE_ITEM)
 
     def test_cross_row_sum_in_amount_col_is_still_subtotal(self):
         """

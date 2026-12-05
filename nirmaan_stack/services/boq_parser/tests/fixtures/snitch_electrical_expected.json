@@ -17,9 +17,9 @@
     "6. Electrical": {
       "total_resolved_row_count": 521,
       "count_by_classification": {
-        "LINE_ITEM": 175,
+        "LINE_ITEM": 177,
         "NOTE": 97,
-        "PREAMBLE": 44,
+        "PREAMBLE": 42,
         "SPACER": 196,
         "SUBTOTAL_MARKER": 9
       },

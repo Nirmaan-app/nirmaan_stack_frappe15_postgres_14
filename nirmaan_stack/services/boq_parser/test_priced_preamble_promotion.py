@@ -1,51 +1,35 @@
 """
-Tests for Bug 19 (sec 9 #106) priced-preamble promotion and
+Tests for the removed Bug 19 (sec 9 #106) priced-preamble promotion and
 Bug 19-ext (sec 9 #107) PREAMBLE reparenting.
 
-Bug 19: _apply_priced_preamble_promotion promotes LINE_ITEM rows whose
-sl_no extends a consecutive PREAMBLE section sequence by exactly one step.
-Fires when: (a) ≥2 PREAMBLE anchors share the same pattern_signature in
-the backward window, (b) their first_numeric_token values form a gap-free
-consecutive sequence, and (c) the target's fnt == max(preamble_fnts) + 1.
+Bug 19 promoted a LINE_ITEM to a PREAMBLE when its Sl No continued a run of
+PREAMBLE Sl Nos (safron 8.00, 9.00, 10.00 after 3.0 to 7.0). Replayed on 455
+committed production BoQs, reviewers retyped about 82% of those rows back to
+line items, so the pass was removed. These rows now stay line items with their
+quantity.
 
 Bug 19-ext: resolve_hierarchy reparents PREAMBLE rows by scanning resolved
 rows backwards for a PREAMBLE with matching pattern_signature AND matching
 first_numeric_token at level-1, overriding the stack-top parent when the
 correct parent was evicted from the stack.
 
-12 tests across 3 groups:
-  TestBug19Unit           (5) -- synthetic unit tests for _apply_priced_preamble_promotion
-  TestBug19Integration    (3) -- safron Low Side Works R2 real-fixture (canonical T1, T6)
-  TestBug19ExtIntegration (4) -- Inovalon BOQ real-fixture (canonical T4, T5)
+Groups:
+  TestBug19Removed        -- safron Low Side Works R2 through parse_boq: 8.00, 9.00, 10.00 stay line items
+  TestBug19ExtIntegration -- Inovalon BOQ real-fixture (canonical T4, T5)
 """
 from __future__ import annotations
 
 import unittest
 from pathlib import Path
 
-import nirmaan_stack.services.boq_parser.classifier as classifier_mod
-import nirmaan_stack.services.boq_parser.hierarchy as hierarchy_mod
-from nirmaan_stack.services.boq_parser.classifier import (
-    ClassifiedRow,
-    RowClassification,
-    _apply_priced_preamble_promotion,
-    _apply_section_header_note_promotion_post_pass,
-    _apply_unit_based_demotion_post_pass,
-    classify_row,
-    populate_preamble_candidate_scores,
-)
+from nirmaan_stack.services.boq_parser.classifier import RowClassification
 from nirmaan_stack.services.boq_parser.config import (
     ColumnRole,
-    GlobalSettings,
     MappingConfig,
     MasterBoqMetadata,
     SheetConfig,
 )
-from nirmaan_stack.services.boq_parser.hierarchy import (
-    resolve_hierarchy,
-)
-from nirmaan_stack.services.boq_parser.orchestrator import TEXT_ROLE_ROLES, parse_boq
-from nirmaan_stack.services.boq_parser.reader import BoqReader, RawRow
+from nirmaan_stack.services.boq_parser.orchestrator import parse_boq
 
 _FIXTURES = Path(__file__).parent / "tests" / "fixtures"
 _SAFRON_FIXTURE = _FIXTURES / "safron_hvac_2026-04-11.xlsx"
@@ -53,20 +37,24 @@ _SAFRON_SHEET = "Low Side Works R2 11.4.26"
 _SAFRON_HEADER_ROW = 3
 _INOVALON_FIXTURE = _FIXTURES / "Inovalon HVAC Unpriced BOQ-21.01.2026.xlsx"
 
-_GS = GlobalSettings()
-
-_SAFRON_CONFIG = SheetConfig(
-    sheet_name=_SAFRON_SHEET,
-    header_row=_SAFRON_HEADER_ROW,
-    column_role_map={
-        "A": ColumnRole(role="sl_no"),
-        "B": ColumnRole(role="description"),
-        "C": ColumnRole(role="unit"),
-        "D": ColumnRole(role="qty"),
-        "E": ColumnRole(role="rate_supply"),
-        "F": ColumnRole(role="rate_install"),
-        "G": ColumnRole(role="amount_supply"),
-    },
+_SAFRON_CONFIG = MappingConfig(
+    project="safron_test",
+    master_boq=MasterBoqMetadata(boq_name="Safron HVAC BOQ"),
+    sheets=[
+        SheetConfig(
+            sheet_name=_SAFRON_SHEET,
+            header_row=_SAFRON_HEADER_ROW,
+            column_role_map={
+                "A": ColumnRole(role="sl_no"),
+                "B": ColumnRole(role="description"),
+                "C": ColumnRole(role="unit"),
+                "D": ColumnRole(role="qty"),
+                "E": ColumnRole(role="rate_supply"),
+                "F": ColumnRole(role="rate_install"),
+                "G": ColumnRole(role="amount_supply"),
+            },
+        ),
+    ],
 )
 
 _INOVALON_CONFIG = MappingConfig(
@@ -93,185 +81,59 @@ _INOVALON_CONFIG = MappingConfig(
 )
 
 
-# ------------------------------------------------------------------
-# Synthetic helpers
-# ------------------------------------------------------------------
-
-def _preamble(row_num: int, sl_no: str) -> ClassifiedRow:
-    return ClassifiedRow(
-        raw_row=RawRow(row_number=row_num),
-        classification=RowClassification.PREAMBLE,
-        sl_no_value=sl_no,
-    )
-
-
-def _line_item(row_num: int, sl_no: str, unit: str = "Nos") -> ClassifiedRow:
-    return ClassifiedRow(
-        raw_row=RawRow(row_number=row_num),
-        classification=RowClassification.LINE_ITEM,
-        sl_no_value=sl_no,
-        unit=unit,
-        qty=1.0,
-    )
-
-
-def _spacer(row_num: int) -> ClassifiedRow:
-    return ClassifiedRow(
-        raw_row=RawRow(row_number=row_num),
-        classification=RowClassification.SPACER,
-    )
-
-
-# ------------------------------------------------------------------
-# Safron pipeline helper
-# ------------------------------------------------------------------
-
-def _run_safron_pipeline():
-    """Full pipeline for safron Low Side Works sheet, including Bug 19."""
-    reader = BoqReader(str(_SAFRON_FIXTURE))
-    text_cols = {c for c, cr in _SAFRON_CONFIG.column_role_map.items() if cr.role in TEXT_ROLE_ROLES}
-    raw_rows = [
-        rr for rr in reader.iter_rows(_SAFRON_SHEET, text_role_columns=text_cols)
-        if rr.row_number != _SAFRON_HEADER_ROW and rr.row_number >= _SAFRON_HEADER_ROW
-    ]
-    classified = [classify_row(rr, _SAFRON_CONFIG, _GS) for rr in raw_rows]
-    _apply_unit_based_demotion_post_pass(classified)
-    populate_preamble_candidate_scores(classified, _SAFRON_CONFIG)
-    _apply_section_header_note_promotion_post_pass(classified)
-    _apply_priced_preamble_promotion(classified)
-    return classified
-
-
-def _find_by_row(classified, xlsx_row: int):
-    return next((r for r in classified if r.raw_row.row_number == xlsx_row), None)
-
-
 def _find_resolved_by_row(resolved_rows, xlsx_row: int):
     return next((r for r in resolved_rows if r.classified_row.raw_row.row_number == xlsx_row), None)
 
 
 # ==================================================================
-# Group 1: Unit tests for _apply_priced_preamble_promotion
+# Group 1: Safron real fixture through parse_boq (Bug 19 removed)
 # ==================================================================
 
-class TestBug19Unit(unittest.TestCase):
+class TestBug19Removed(unittest.TestCase):
     """
-    Synthetic unit tests for the promotion post-pass.
-    All tests operate on hand-built ClassifiedRow lists.
-    """
+    Safron Low Side Works R2, parsed by the real parse_boq.
 
-    def test_promotes_one_step_beyond_contiguous_sequence(self):
-        """PREAMBLEs {3,4,5,6,7} + LINE_ITEM sl=8.0 → promoted to PREAMBLE."""
-        rows = [
-            _preamble(10, "3.0"), _spacer(11),
-            _preamble(12, "4.0"), _spacer(13),
-            _preamble(14, "5.0"), _spacer(15),
-            _preamble(16, "6.0"), _spacer(17),
-            _preamble(18, "7.0"), _spacer(19),
-            _line_item(20, "8.0"),
-        ]
-        _apply_priced_preamble_promotion(rows)
-        target = rows[-1]
-        self.assertEqual(target.classification, RowClassification.PREAMBLE)
-        self.assertTrue(target.promoted_from_line_item)
-
-    def test_sequential_promotions_chain(self):
-        """8.0 promoted → 9.0 and 10.0 see 8.0 as anchor, chain promotes."""
-        rows = [
-            _preamble(1, "3.0"), _preamble(2, "4.0"), _preamble(3, "5.0"),
-            _preamble(4, "6.0"), _preamble(5, "7.0"),
-            _line_item(6, "8.0"), _line_item(7, "9.0"), _line_item(8, "10.0"),
-        ]
-        _apply_priced_preamble_promotion(rows)
-        for i in [5, 6, 7]:
-            self.assertEqual(rows[i].classification, RowClassification.PREAMBLE, f"idx={i}")
-
-    def test_no_promotion_single_preamble_anchor(self):
-        """Only 1 PREAMBLE anchor — len<2 blocks promotion (snitch-style)."""
-        rows = [
-            _preamble(1, "2.0"),
-            _line_item(2, "3.0"),
-        ]
-        _apply_priced_preamble_promotion(rows)
-        self.assertEqual(rows[1].classification, RowClassification.LINE_ITEM)
-        self.assertFalse(rows[1].promoted_from_line_item)
-
-    def test_no_promotion_gap_in_preamble_sequence(self):
-        """PREAMBLEs {1,3} — non-contiguous sequence blocks promotion."""
-        rows = [
-            _preamble(1, "1.0"), _preamble(2, "3.0"),
-            _line_item(3, "4.0"),
-        ]
-        _apply_priced_preamble_promotion(rows)
-        self.assertEqual(rows[2].classification, RowClassification.LINE_ITEM)
-
-    def test_no_promotion_fnt_not_adjacent(self):
-        """PREAMBLEs {1,2}, target fnt=5 — not adjacent (fnt != max+1)."""
-        rows = [
-            _preamble(1, "1.0"), _preamble(2, "2.0"),
-            _line_item(3, "5.0"),
-        ]
-        _apply_priced_preamble_promotion(rows)
-        self.assertEqual(rows[2].classification, RowClassification.LINE_ITEM)
-
-
-# ==================================================================
-# Group 2: Safron real-fixture integration (Bug 19 canonical T1 + T6)
-# ==================================================================
-
-class TestBug19Integration(unittest.TestCase):
-    """
-    Bug 19 (sec 9 #106) — safron Low Side Works R2 real-fixture.
-
-    Canonical T1: r34 (8.00), r35 (9.00), r37 (10.00) must be promoted
-    from LINE_ITEM to PREAMBLE by the priced-preamble promotion pass.
-    They carry unit+qty as priced section headers.
-
-    T6 (safety): sg_hvac r25 (sl=1.04) must stay LINE_ITEM.
+    r34 (8.00), r35 (9.00) and r37 (10.00) follow PREAMBLEs 3.0 to 7.0 and carry
+    a unit and a quantity. Bug 19 made them PREAMBLEs; they are line items and
+    keep their quantity.
     """
 
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        cls.rows = None
         if not _SAFRON_FIXTURE.exists():
-            cls.classified = None
             return
-        cls.classified = _run_safron_pipeline()
+        result = parse_boq(str(_SAFRON_FIXTURE), _SAFRON_CONFIG)
+        sheet = next(s for s in result.sheets if s.sheet_name == _SAFRON_SHEET)
+        cls.rows = sheet.resolved_rows
 
     def setUp(self):
         if not _SAFRON_FIXTURE.exists():
             self.skipTest(f"safron fixture missing: {_SAFRON_FIXTURE}")
 
-    def test_fixture_exists(self):
-        self.assertTrue(_SAFRON_FIXTURE.exists(), f"Fixture missing: {_SAFRON_FIXTURE}")
+    def _assert_line_item_with_qty(self, xlsx_row: int, sl_no: str):
+        r = _find_resolved_by_row(self.rows, xlsx_row)
+        self.assertIsNotNone(r, f"r{xlsx_row} not found")
+        cr = r.classified_row
+        self.assertEqual(cr.sl_no_value, sl_no)
+        self.assertEqual(cr.classification, RowClassification.LINE_ITEM)
+        self.assertEqual(cr.unit, "Nos")
+        self.assertGreater(cr.qty or 0, 0)
+        self.assertFalse(cr.is_rate_only)
 
-    def test_r34_8_00_promoted_to_preamble(self):
-        """r34 sl='8.00' promoted from LINE_ITEM to PREAMBLE (Bug 19 canonical)."""
-        r = _find_by_row(self.classified, 34)
-        self.assertIsNotNone(r, "r34 not found")
-        self.assertEqual(r.sl_no_value, "8.00")
-        self.assertEqual(r.classification, RowClassification.PREAMBLE)
-        self.assertTrue(r.promoted_from_line_item)
+    def test_r34_8_00_stays_line_item(self):
+        self._assert_line_item_with_qty(34, "8.00")
 
-    def test_r35_9_00_promoted_to_preamble(self):
-        """r35 sl='9.00' promoted from LINE_ITEM to PREAMBLE (Bug 19 canonical)."""
-        r = _find_by_row(self.classified, 35)
-        self.assertIsNotNone(r, "r35 not found")
-        self.assertEqual(r.sl_no_value, "9.00")
-        self.assertEqual(r.classification, RowClassification.PREAMBLE)
-        self.assertTrue(r.promoted_from_line_item)
+    def test_r35_9_00_stays_line_item(self):
+        self._assert_line_item_with_qty(35, "9.00")
 
-    def test_r37_10_00_promoted_to_preamble(self):
-        """r37 sl='10.00' promoted from LINE_ITEM to PREAMBLE (Bug 19 canonical)."""
-        r = _find_by_row(self.classified, 37)
-        self.assertIsNotNone(r, "r37 not found")
-        self.assertEqual(r.sl_no_value, "10.00")
-        self.assertEqual(r.classification, RowClassification.PREAMBLE)
-        self.assertTrue(r.promoted_from_line_item)
+    def test_r37_10_00_stays_line_item(self):
+        self._assert_line_item_with_qty(37, "10.00")
 
 
 # ==================================================================
-# Group 3: Inovalon real-fixture integration (Bug 19-ext canonical T4 + T5)
+# Group 2: Inovalon real-fixture integration (Bug 19-ext canonical T4 + T5)
 # ==================================================================
 
 class TestBug19ExtIntegration(unittest.TestCase):

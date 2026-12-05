@@ -348,6 +348,43 @@ class TestRunAIPass(unittest.TestCase):
         self.assertEqual(out[0]["ai_suggested_parent"], 0)
         self.assertEqual(out[0]["ai_explanation"], "should nest under 5")
 
+    def test_run_ai_pass_drops_the_known_wrong_answers_before_returning(self):
+        """run_ai_pass itself applies drop_known_wrong_answers: a parent naming a total row and a
+        type answer retyping a line_item as a note never come back, while an ordinary answer does."""
+        rows = _rows() + [
+            {"row_index": 2, "source_row_number": 7,
+             "classification": "subtotal_marker", "effective_classification": "subtotal_marker",
+             "level": None, "parent_index": 0, "effective_parent_index": 0,
+             "sl_no_value": None, "description": "Total of LT CABLES", "unit": None},
+            {"row_index": 3, "source_row_number": 8,
+             "classification": "line_item", "effective_classification": "line_item",
+             "level": None, "parent_index": 0, "effective_parent_index": 0,
+             "sl_no_value": "1.2", "description": "3.5C x 300 sqmm cable", "unit": "m"},
+        ]
+        payload = [
+            # Line item (excel 6) retyped as a note -> the type answer is dropped.
+            {"excel_row": 6, "suggested_classification": "note", "classification_confidence": "High",
+             "suggested_parent": "NO_CHANGE", "parent_confidence": None, "explanation": "looks like a note"},
+            # Line item (excel 8) parented on the total row (excel 7) -> the parent answer is dropped.
+            {"excel_row": 8, "suggested_classification": None, "classification_confidence": None,
+             "suggested_parent": 7, "parent_confidence": "High", "explanation": "under the total"},
+            # Control: the total row (excel 7) moved under the preamble (excel 5) -> kept.
+            {"excel_row": 7, "suggested_classification": None, "classification_confidence": None,
+             "suggested_parent": 5, "parent_confidence": "Medium", "explanation": "under the section"},
+        ]
+        with mock.patch("anthropic.Anthropic") as MockAnthropic:
+            MockAnthropic.return_value.messages.create.return_value = _fake_response(payload)
+            out = run_ai_pass("Electrical", rows, _SETTINGS, "fake-key")
+
+        by_row = {s["row_index"]: s for s in out}
+        self.assertEqual(set(by_row), {1, 2, 3}, "each answer still comes back, only its wrong half is blanked")
+        self.assertIsNone(by_row[1]["ai_suggested_classification"], "line_item -> note answer must be dropped")
+        self.assertIsNone(by_row[1]["ai_classification_confidence"])
+        self.assertIsNone(by_row[3]["ai_suggested_parent"], "a parent naming a total row must be dropped")
+        self.assertIsNone(by_row[3]["ai_parent_confidence"])
+        self.assertEqual(by_row[2]["ai_suggested_parent"], 0, "an ordinary parent answer is kept")
+        self.assertEqual(by_row[2]["ai_parent_confidence"], "Medium")
+
     def test_run_ai_pass_retries_on_transient_then_succeeds(self):
         payload = []  # empty array = no suggestions (valid)
         good = _fake_response(payload)
@@ -869,3 +906,51 @@ class TestProgressAndRetries(unittest.TestCase):
                 run_ai_pass("Electrical", _rows(), _SETTINGS, "fake-key")
         self.assertNotIn(shaped, log.call_args.kwargs["message"])
         self.assertIn("[key removed]", log.call_args.kwargs["message"])
+
+
+class TestDropKnownWrongAnswers(unittest.TestCase):
+    def test_a_parent_answer_naming_a_total_blank_or_header_row_is_dropped_and_the_type_kept(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
+                {"row_index": 2, "classification": "spacer"}, {"row_index": 3, "classification": "header_repeat"},
+                {"row_index": 4, "classification": "line_item"}]
+        sug = [{"row_index": 4, "ai_suggested_parent": p, "ai_parent_confidence": "High",
+                "ai_suggested_classification": "preamble"} for p in (0, 1, 2, 3)]
+        out = drop_known_wrong_answers(sug, rows)
+        self.assertEqual([s["ai_suggested_parent"] for s in out], [0, None, None, None])
+        self.assertEqual([s["ai_parent_confidence"] for s in out], ["High", None, None, None])
+        self.assertEqual({s["ai_suggested_classification"] for s in out}, {"preamble"})
+
+    def test_a_root_answer_and_no_parent_answer_pass_through(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        sug = [{"row_index": 0, "ai_suggested_parent": -1, "ai_suggested_is_root": True},
+               {"row_index": 0, "ai_suggested_parent": None}]
+        self.assertEqual(drop_known_wrong_answers(sug, [{"row_index": 0, "classification": "spacer"}]), sug)
+
+    def test_a_total_made_a_heading_or_note_or_an_item_retyped_as_a_note_is_dropped_and_the_parent_kept(self):
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        rows = [{"row_index": 0, "classification": "preamble"}, {"row_index": 1, "classification": "subtotal_marker"},
+                {"row_index": 2, "classification": "line_item"}, {"row_index": 3, "classification": "note"}]
+        sug = [{"row_index": 1, "ai_suggested_classification": "preamble", "ai_classification_confidence": "High",
+                "ai_suggested_parent": 0},
+               {"row_index": 2, "ai_suggested_classification": "note", "ai_classification_confidence": "Medium"},
+               {"row_index": 2, "ai_suggested_classification": "preamble", "ai_classification_confidence": "High"},
+               {"row_index": 3, "ai_suggested_classification": "line_item", "ai_classification_confidence": "High"},
+               {"row_index": 1, "ai_suggested_classification": "note", "ai_classification_confidence": "Low"}]
+        out = drop_known_wrong_answers(sug, rows)
+        self.assertEqual([s["ai_suggested_classification"] for s in out], [None, None, "preamble", "line_item", None])
+        self.assertEqual(out[0]["ai_suggested_parent"], 0)
+        self.assertIsNone(out[1]["ai_classification_confidence"])
+
+    def test_a_total_retyped_as_a_line_item_or_a_blank_is_kept(self):
+        """Production since 2026-10-15: reviewers turned 135 totals into line items and 13 into blanks, as
+        Claude had said; those answers must still become flags."""
+        from nirmaan_stack.services.boq_ai_assist import drop_known_wrong_answers
+
+        rows = [{"row_index": 1, "classification": "subtotal_marker"}]
+        sug = [{"row_index": 1, "ai_suggested_classification": t, "ai_classification_confidence": "High"}
+               for t in ("line_item", "spacer")]
+        self.assertEqual(drop_known_wrong_answers(sug, rows), sug)
