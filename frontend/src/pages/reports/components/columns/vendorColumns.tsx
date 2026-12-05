@@ -56,6 +56,17 @@ export const getVendorColumns = (): ColumnDef<VendorReportRow>[] => {
       size: 250,
     },
     {
+      accessorKey: "vendor_code",
+      header: ({ column }) => (
+        <HeaderWithInfo tooltip="Read from the vendor's GSTIN (6th, 1st-2nd, 8th-11th and 13th characters). Blank when the vendor has no GSTIN.">
+          <DataTableColumnHeader column={column} title="Vendor Code" />
+        </HeaderWithInfo>
+      ),
+      cell: ({ row }) => <span className="whitespace-nowrap">{row.original.vendor_code || "--"}</span>,
+      enableGlobalFilter: false,
+      size: 140,
+    },
+    {
       accessorKey: "vendor_type",
       header: ({ column }) => (
         <HeaderWithInfo tooltip="Vendor category: Material, Service, or Material & Service.">

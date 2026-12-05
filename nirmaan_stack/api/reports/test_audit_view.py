@@ -61,6 +61,7 @@ class AuditViewFixture(FrappeTestCase):
         # What the real project and vendor the plain fixtures use read in the new invoice columns.
         gst, pan = frappe.db.get_value("Vendors", cls.vendor, ["vendor_gst", "vendor_pan"])
         cls.vendor_tax = ((gst or "").strip() or None, (pan or "").strip() or None)
+        cls.vendor_code = (frappe.db.get_value("Vendors", cls.vendor, "vendor_code") or "").strip() or None
         cls.default_billing = _gst_name(DEFAULT_BILLING_GSTIN)
         cls.project_billing = _gst_name(
             (frappe.db.get_value("Projects", cls.project, "project_gst") or "").strip() or DEFAULT_BILLING_GSTIN
@@ -219,7 +220,7 @@ class AuditViewFixture(FrappeTestCase):
         c.project_gst = c._insert("Projects", project_name="TEST AV GST project", project_gst=c.gst_row)
         c.project_no_gst = c._insert("Projects", project_name="TEST AV no-GST project")
         c.vendor_ids = c._insert("Vendors", vendor_name="TEST AV tax vendor", vendor_gst=" 29TESTV1234A1Z5 ",
-                                 vendor_pan="TESTV1234A")
+                                 vendor_pan="TESTV1234A", vendor_code=" V-29-1234-1 ")
         c.vendor_no_ids = c._insert("Vendors", vendor_name="TEST AV vendor without ids", vendor_gst="  ")
         c.po_own_gst = c._po(project=c.project_no_gst, project_gst=c.gst_row)
         c.po_no_gst = c._po(project=c.project_gst)
@@ -262,7 +263,8 @@ class Orders(AuditViewFixture):
         row = self._by("id", "orders")[self.po_live]
         self.assertEqual(row, {
             "against": "PO", "id": self.po_live, "project": self.project, "project_name": "TEST AV project label",
-            "vendor": self.vendor, "vendor_name": "TEST AV vendor label", "date": IN, "excl_gst": 1000.0,
+            "vendor": self.vendor, "vendor_name": "TEST AV vendor label", "vendor_code": self.vendor_code, "date": IN,
+            "excl_gst": 1000.0,
             "gst": 180.0, "incl_gst": 1180.0, "total_invoiced": 590.0,
         })
 
@@ -342,7 +344,7 @@ class Invoices(AuditViewFixture):
             "report_type": "Project data", "against": "PO", "id": self.po_live, "invoice_no": self.vi_approved,
             "project": self.project,
             "project_name": self.project_name, "vendor": self.vendor, "vendor_name": self.vendor_name,
-            "vendor_gst": self.vendor_tax[0], "vendor_pan": self.vendor_tax[1], "billing_gst": self.project_billing,
+            "vendor_code": self.vendor_code, "vendor_gst": self.vendor_tax[0], "vendor_pan": self.vendor_tax[1], "billing_gst": self.project_billing,
             "expense_type": None, "description": None, "date": IN, "created_on": IN, "invoice_excl_gst": 999.0,
             "invoice_gst": 111.0, "invoice_amount": 1180.0, "order_date": IN, "invoice_url": None,
         })
@@ -365,7 +367,7 @@ class Invoices(AuditViewFixture):
             "report_type": "Project data", "against": "Project Expense", "id": self.pe_ok, "invoice_no": "PE-INV-1",
             "project": self.project,
             "project_name": self.project_name, "vendor": self.vendor, "vendor_name": self.vendor_name,
-            "vendor_gst": self.vendor_tax[0], "vendor_pan": self.vendor_tax[1], "billing_gst": self.project_billing,
+            "vendor_code": self.vendor_code, "vendor_gst": self.vendor_tax[0], "vendor_pan": self.vendor_tax[1], "billing_gst": self.project_billing,
             "expense_type": self.project_type, "description": "Porter delivery to Block B\nBank: XXXX1234",
             "date": IN, "created_on": IN, "invoice_excl_gst": None, "invoice_gst": None, "invoice_amount": 750.0,
             "order_date": None, "invoice_url": None,
@@ -379,7 +381,8 @@ class Invoices(AuditViewFixture):
         self.assertEqual(rows[self.npe_ok], {
             "report_type": "Non Project data", "against": "Non-Project Expense", "id": self.npe_ok,
             "invoice_no": "NPE-INV-1", "project": None,
-            "project_name": None, "vendor": None, "vendor_name": None, "vendor_gst": None, "vendor_pan": None,
+            "project_name": None, "vendor": None, "vendor_name": None, "vendor_code": None, "vendor_gst": None,
+            "vendor_pan": None,
             "billing_gst": self.default_billing, "expense_type": self.non_project_type,
             "description": "Office rent, November", "date": IN, "created_on": IN, "invoice_excl_gst": None,
             "invoice_gst": None, "invoice_amount": 850.0, "order_date": None, "invoice_url": None,
@@ -451,6 +454,20 @@ class InvoiceColumns(AuditViewFixture):
         expense = self._by("id", "invoices")
         self.assertEqual(expense[self.pe_no_gst_project]["created_on"], "2031-01-16")
 
+    def test_vendor_code_comes_from_the_vendor_record_on_every_tab_trimmed_and_blank_reads_none(self):
+        invoices = self._by("invoice_no", "invoices")
+        self.assertEqual((invoices[self.vi_own_gst]["vendor_code"], invoices[self.vi_project_gst]["vendor_code"]),
+                         ("V-29-1234-1", None))
+        expenses = self._by("id", "invoices")
+        self.assertEqual(
+            (expenses[self.pe_gst_project]["vendor_code"], expenses[self.npe_ok]["vendor_code"]), ("V-29-1234-1", None)
+        )
+        for tab in ("orders", "payments"):
+            with self.subTest(tab):
+                rows = get_audit_view_rows(tab, FROM, TO)
+                self.assertTrue(rows and all("vendor_code" in r for r in rows))
+                self.assertEqual({r["vendor_code"] for r in rows if r["vendor"] == self.vendor}, {self.vendor_code})
+
     def test_payments_carry_none_of_the_invoice_columns(self):
         row = next(iter(self._by("utr", "payments").values()))
         self.assertFalse({"vendor_gst", "billing_gst", "created_on", "invoice_excl_gst"} & set(row))
@@ -492,7 +509,8 @@ class Payments(AuditViewFixture):
         self.assertEqual(rows[self.pp_tds], {
             "report_type": "Project data", "against": "PO", "id": self.po_live, "project": self.project,
             "project_name": self.project_name,
-            "vendor": self.vendor, "vendor_name": self.vendor_name, "expense_type": None, "description": None,
+            "vendor": self.vendor, "vendor_name": self.vendor_name, "vendor_code": self.vendor_code,
+            "expense_type": None, "description": None,
             "date": IN, "utr": self.pp_tds, "amount_paid": 9500.0, "tds": 500.0, "net_paid": 10000.0,
             "is_gst_payment": False, "order_date": IN,
         })
@@ -526,6 +544,7 @@ class Payments(AuditViewFixture):
         self.assertEqual(rows[self.pe_ok], {
             "report_type": "Project data", "against": "Project Expense", "id": self.pe_ok, "project": self.project,
             "project_name": self.project_name, "vendor": self.vendor, "vendor_name": self.vendor_name,
+            "vendor_code": self.vendor_code,
             "expense_type": self.project_type, "description": "Porter delivery to Block B\nBank: XXXX1234",
             "date": IN, "utr": f"{PREFIX}-REF-750", "amount_paid": 750.0,
             "tds": None, "net_paid": 750.0, "is_gst_payment": False, "order_date": None,

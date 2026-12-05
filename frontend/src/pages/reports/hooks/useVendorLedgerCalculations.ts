@@ -89,7 +89,7 @@ export const useVendorLedgerCalculations = (params: VendorLedgerParams = {}): Us
 
     // 3. Fetch all underlying data (one-time fetches, no date filters here)
      const { data: vendors, isLoading: isLoadingVendors, error: errorVendors } = useFrappeGetDocList<Vendors>('Vendors', {
-        fields: ['name', 'vendor_name', 'vendor_type', 'invoice_balance', 'payment_balance'],
+        fields: ['name', 'vendor_name', 'vendor_code', 'vendor_type', 'invoice_balance', 'payment_balance'],
         limit: 0
     }, 'all-vendors-with-opening-balances');
 

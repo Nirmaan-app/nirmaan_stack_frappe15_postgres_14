@@ -6,19 +6,22 @@
     nirmaan_stack.api.reports.audit_view.get_audit_view_rows                        (GET)
         tab="orders" | "invoices" | "payments",
         from_date="2026-04-01" | None, to_date="2027-03-31" | None   (each bound optional, inclusive)
-        -> orders:   [{against: "PO"|"WO", id, project, project_name, vendor, vendor_name, date,
+        -> orders:   [{against: "PO"|"WO", id, project, project_name, vendor, vendor_name, vendor_code, date,
                        excl_gst, gst, incl_gst, total_invoiced}, ...]           (project data only)
         -> invoices: [{report_type, against: "PO"|"WO"|"Project Expense"|"Non-Project Expense", id, invoice_no,
-                       project, project_name, vendor, vendor_name, vendor_gst, vendor_pan, billing_gst,
+                       project, project_name, vendor, vendor_name, vendor_code, vendor_gst, vendor_pan, billing_gst,
                        expense_type, description, date, created_on, invoice_excl_gst, invoice_gst,
                        invoice_amount, order_date, invoice_url}, ...]
-        -> payments: [{report_type, against, id, project, project_name, vendor, vendor_name, expense_type, description,
+        -> payments: [{report_type, against, id, project, project_name, vendor, vendor_name, vendor_code, expense_type,
+                       description,
                        date, utr, amount_paid, tds, net_paid, is_gst_payment, order_date}, ...]
         `report_type` is "Project data" (PO, WO, Project Expense) or "Non Project data" (Non-Project Expense): the
         table's first column, which replaced the old Report Type select (owner 2026-12-02).
         `description` is an expense's own description (None on a PO / WO row): the table's Against column
         shows it in place of the expense's record name, as the Payments page does. `expense_type` of a
         non-project expense made from a reimbursement claim (no type of its own) reads "Reimbursement".
+        `vendor_code` is the vendor record's Vendor Code (`services/vendor_code.py`), on every tab; None with no
+        vendor or a vendor with no GSTIN (owner 2026-12-05).
         sorted by date (blank last), then id. Every row carries every key of its tab, None where it does
         not apply; money is float, dates are "YYYY-MM-DD".
 
@@ -85,12 +88,13 @@ CHILD_BATCH = 2000
 #: The Bengaluru Project GST (its GSTIN is the record name): the billing GST when nothing else names one.
 DEFAULT_BILLING_GSTIN = "29ABFCS9095N1Z9"
 
-ORDER_KEYS = ("against", "id", "project", "project_name", "vendor", "vendor_name", "date",
+ORDER_KEYS = ("against", "id", "project", "project_name", "vendor", "vendor_name", "vendor_code", "date",
               "excl_gst", "gst", "incl_gst", "total_invoiced")
 INVOICE_KEYS = ("report_type", "against", "id", "invoice_no", "project", "project_name", "vendor", "vendor_name",
-                "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "description", "date", "created_on",
-                "invoice_excl_gst", "invoice_gst", "invoice_amount", "order_date", "invoice_url")
-PAYMENT_KEYS = ("report_type", "against", "id", "project", "project_name", "vendor", "vendor_name", "expense_type",
+                "vendor_code", "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "description", "date",
+                "created_on", "invoice_excl_gst", "invoice_gst", "invoice_amount", "order_date", "invoice_url")
+PAYMENT_KEYS = ("report_type", "against", "id", "project", "project_name", "vendor", "vendor_name", "vendor_code",
+                "expense_type",
                 "description", "date", "utr", "amount_paid", "tds", "net_paid", "is_gst_payment", "order_date")
 
 
@@ -133,6 +137,7 @@ def _rows(tab, start, end):
         for row in rows:
             row["report_type"] = report_type(row["against"])
     _fill_names(rows)
+    _fill_vendor_codes(rows)
     if tab == "invoices":
         _fill_invoice_parties(rows)
     rows.sort(key=lambda r: (r["date"] is None, r["date"] or "", r["id"] or ""))
@@ -363,6 +368,14 @@ def _fill_names(rows):
     for row in rows:
         row["project_name"] = row["project_name"] or projects.get(row["project"])
         row["vendor_name"] = row["vendor_name"] or vendors.get(row["vendor"])
+
+
+def _fill_vendor_codes(rows):
+    """Each row's Vendor Code, read from its Vendors record (set there from the GSTIN on every save); None with no
+    vendor or a blank code."""
+    codes = _names("Vendors", "vendor_code", {r["vendor"] for r in rows if r["vendor"]})
+    for row in rows:
+        row["vendor_code"] = _text(codes.get(row["vendor"]))
 
 
 def _names(doctype: str, field: str, names: set) -> dict:

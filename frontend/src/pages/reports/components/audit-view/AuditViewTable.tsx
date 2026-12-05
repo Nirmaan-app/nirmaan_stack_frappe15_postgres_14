@@ -10,7 +10,7 @@ import { getAuditViewColumns } from "../columns/auditViewColumns";
 import { AUDIT_BLANK_FACETS, AUDIT_TAB_META, AuditTab, AuditTableRow, auditFacetOptions, auditFilterBadges, auditIdMatches, auditKeepPickedOptions } from "../../utils/auditView";
 
 const SEARCH_FIELDS: SearchFieldOption[] = [
-  { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor...", default: true },
+  { value: "id", label: "ID", placeholder: "Search by ID, invoice no., project, vendor, vendor code...", default: true },
 ];
 
 /** The shared search over every column, plus the row's record name: Against shows an expense's description, so its
@@ -33,7 +33,8 @@ interface AuditViewTableProps {
 
 /** Each filtered column's name on its badge above the cards (the same titles as the filters themselves). */
 const FILTER_TITLES: Record<string, string> = {
-  report_type: "Report Type", against: "Type", project: "Project", vendor: "Vendor", vendor_gst: "Vendor GST",
+  report_type: "Report Type", against: "Type", project: "Project", vendor_code: "Vendor Code", vendor: "Vendor",
+  vendor_gst: "Vendor GST",
   vendor_pan: "Vendor PAN", billing_gst: "Nirmaan Billing GST",
 };
 
@@ -117,6 +118,7 @@ export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableP
   const reportTypeRows = facetRows("report_type");
   const typeRows = facetRows("against");
   const projectRows = facetRows("project");
+  const vendorCodeRows = facetRows("vendor_code");
   const vendorRows = facetRows("vendor");
   const vendorGstRows = facetRows("vendor_gst");
   const vendorPanRows = facetRows("vendor_pan");
@@ -136,6 +138,8 @@ export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableP
     // Type: PO / WO / Project Expense / Non-Project Expense.
     facets.against = { title: "Type", options: options("against", typeRows, (r) => r.against) };
     facets.project = { title: "Project", options: options("project", projectRows, (r) => anyRow(r).project_name || anyRow(r).project) };
+    // Vendor Code, every tab, with an "N/A" choice for an empty cell (AUDIT_BLANK_FACETS).
+    facets.vendor_code = { title: "Vendor Code", options: options("vendor_code", vendorCodeRows, (r) => anyRow(r).vendor_code) };
     facets.vendor = { title: "Vendor", options: options("vendor", vendorRows, (r) => anyRow(r).vendor_name || anyRow(r).vendor) };
     // Invoices: the vendor's GST / PAN, each with an "N/A" choice for an empty cell, and Nirmaan's billing GST, which is
     // never empty (Bengaluru fallback) and so has no empty choice (AUDIT_BLANK_FACETS).
@@ -145,7 +149,7 @@ export function AuditViewTable({ tab, rows, onShownRowsChange }: AuditViewTableP
       facets.billing_gst = { title: "Nirmaan Billing GST", options: options("billing_gst", billingGstRows, (r) => anyRow(r).billing_gst) };
     }
     return facets;
-  }, [tab, columnFilters, reportTypeRows, typeRows, projectRows, vendorRows, vendorGstRows, vendorPanRows, billingGstRows]);
+  }, [tab, columnFilters, reportTypeRows, typeRows, projectRows, vendorCodeRows, vendorRows, vendorGstRows, vendorPanRows, billingGstRows]);
 
   return (
     <DataTable<AuditTableRow>

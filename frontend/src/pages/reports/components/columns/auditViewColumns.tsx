@@ -78,6 +78,7 @@ const WIDTH: Record<AuditColumnKey, number> = {
   // Wide enough that a whole name shows (owner 2026-12-02): on localhost 99% of project names are <= 42 characters
   // and vendor names <= 48, about two lines here. Longer ones wrap onto a third line rather than being cut off.
   project: 250,
+  vendor_code: 140,
   vendor: 270,
   vendor_gst: 170,
   vendor_pan: 150,
@@ -98,7 +99,7 @@ const WIDTH: Record<AuditColumnKey, number> = {
   net_paid: 115,
 };
 const TEXT_KEYS: ReadonlySet<AuditColumnKey> = new Set([
-  "report_type", "against", "id", "invoice_no", "project", "vendor", "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "date",
+  "report_type", "against", "id", "invoice_no", "project", "vendor_code", "vendor", "vendor_gst", "vendor_pan", "billing_gst", "expense_type", "date",
   "created_on", "utr",
 ]);
 const isMoneyKey = (key: AuditColumnKey) => !TEXT_KEYS.has(key);
@@ -248,10 +249,12 @@ const columnBody = (spec: AuditColumnSpec): ColumnDef<AuditTableRow> => {
         filterFn: facetedFilterFn,
         meta: { exportHeaderName: spec.label, exportValue: (row: AuditRow) => text(row, "expense_type") ?? "" },
       };
+    case "vendor_code":
     case "vendor_gst":
     case "vendor_pan":
     case "billing_gst": {
-      // Vendor GST / PAN (mono, like other ids) and Nirmaan Billing GST. An empty Vendor GST / PAN filters as "N/A", so
+      // Vendor Code / GST / PAN (mono, like other ids) and Nirmaan Billing GST. An empty Vendor Code / GST / PAN filters
+      // as "N/A", so
       // the accessor reads AUDIT_BLANK for an empty cell; the cell itself shows "—". Billing GST is never empty
       // (Bengaluru fallback) and its filter has no N/A choice; the same accessor keeps an unexpected empty one safe.
       const key = spec.key;

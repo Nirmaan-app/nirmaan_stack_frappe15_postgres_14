@@ -28,12 +28,13 @@ const VENDOR_REPORTS_SEARCHABLE_FIELDS: SearchFieldOption[] = [
     default: true,
   },
   { value: "name", label: "Vendor ID", placeholder: "Search by ID..." },
+  { value: "vendor_code", label: "Vendor Code", placeholder: "Search by Vendor Code..." },
   { value: "vendor_type", label: "Type", placeholder: "Search by Type..." },
 ];
 
 const URL_SYNC_KEY = "vendor_ledger_report"; // Use a specific key for URL state
 
-type VendorSearchField = "vendor_name" | "name" | "vendor_type";
+type VendorSearchField = "vendor_name" | "name" | "vendor_code" | "vendor_type";
 
 // Same separators the server data-table search splits on (api/data_table/token_search.py);
 // every token must appear in the field, case-insensitively.
@@ -162,6 +163,7 @@ export default function VendorReports() {
     // 1. Manually construct the data array for the CSV
     const dataToExport = allRows.map((vendor) => ({
       vendor_name: vendor.vendor_name || vendor.name,
+      vendor_code: vendor.vendor_code || "",
       vendor_type: vendor.vendor_type || "N/A",
       total_po: formatForReport(vendor.totalPO),
       total_sr: formatForReport(vendor.totalSR),
@@ -174,6 +176,7 @@ export default function VendorReports() {
     // 2. Define the columns for the CSV export
     const exportColumns: ColumnDef<any, any>[] = [
       { header: "Vendor Name", accessorKey: "vendor_name" },
+      { header: "Vendor Code", accessorKey: "vendor_code" },
       { header: "Type", accessorKey: "vendor_type" },
       { header: "Total PO Value (incl. GST)", accessorKey: "total_po" },
       { header: "Total WO Value (incl. GST)", accessorKey: "total_sr" },

@@ -31,38 +31,39 @@ const labels = (tab: "orders" | "invoices" | "payments") => auditColumnSpecs(tab
 
 const order = (over: Partial<AuditOrderRow> = {}): AuditOrderRow => ({
   against: "PO", id: "PO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
-  date: "2026-04-10", excl_gst: 1000, gst: 180, incl_gst: 1180, total_invoiced: 590, ...over,
+  vendor_code: null, date: "2026-04-10", excl_gst: 1000, gst: 180, incl_gst: 1180, total_invoiced: 590, ...over,
 });
 
 const invoice = (over: Partial<AuditInvoiceRow> = {}): AuditInvoiceRow => ({
   report_type: "Project data", against: "PO", id: "PO/001", invoice_no: "INV-1", project: "P1", project_name: "Alpha", vendor: "V1",
-  vendor_name: "Acme", vendor_gst: null, vendor_pan: null, billing_gst: "Bengaluru", expense_type: null,
+  vendor_name: "Acme", vendor_code: null, vendor_gst: null, vendor_pan: null, billing_gst: "Bengaluru", expense_type: null,
   description: null, date: "2026-04-12", created_on: "2026-04-13", invoice_excl_gst: null, invoice_gst: null, invoice_amount: 500, order_date: "2026-04-10", invoice_url: null, ...over,
 });
 
 const payment = (over: Partial<AuditPaymentRow> = {}): AuditPaymentRow => ({
   report_type: "Project data", against: "WO", id: "WO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
-  expense_type: null, description: null, date: "2026-04-15", utr: "UTR1", amount_paid: 900, tds: 100, net_paid: 1000,
+  vendor_code: null, expense_type: null, description: null, date: "2026-04-15", utr: "UTR1", amount_paid: 900, tds: 100, net_paid: 1000,
   is_gst_payment: false, order_date: "2026-03-01", ...over,
 });
 
 describe("column sets per tab (exact order and labels, no status column)", () => {
   it("Orders (project data only): no Report Type column", () => {
     expect(labels("orders")).toEqual([
-      "Type", "Against", "Project", "Vendor", "Created date", "Excl. GST", "GST", "Incl. GST", "Total Invoiced",
+      "Type", "Against", "Project", "Vendor Code", "Vendor", "Created date", "Excl. GST", "GST", "Incl. GST", "Total Invoiced",
     ]);
   });
 
   it("Invoices: Report Type first, then the invoice columns of 2026-12-02", () => {
     expect(labels("invoices")).toEqual([
-      "Report Type", "Type", "Against", "Invoice No.", "Project", "Vendor", "Vendor GST", "Vendor PAN",
+      "Report Type", "Type", "Against", "Invoice No.", "Project", "Vendor Code", "Vendor", "Vendor GST", "Vendor PAN",
       "Nirmaan Billing GST", "Invoice date", "Created On", "Invoiced excl GST", "GST Amount", "Invoice incl GST",
     ]);
   });
 
   it("Payments: Report Type first; the UTR column reads UTR / Ref for every row", () => {
     expect(labels("payments")).toEqual([
-      "Report Type", "Type", "Against", "Project", "Vendor", "Payment date", "UTR / Ref", "Amount Paid", "TDS", "Net Paid",
+      "Report Type", "Type", "Against", "Project", "Vendor Code", "Vendor", "Payment date", "UTR / Ref", "Amount Paid",
+      "TDS", "Net Paid",
     ]);
   });
 
@@ -251,7 +252,7 @@ describe("dates and facets", () => {
   });
 
   it("Vendor GST / PAN filters offer N/A; Nirmaan Billing GST never does (it falls back to Bengaluru)", () => {
-    expect([...AUDIT_BLANK_FACETS].sort()).toEqual(["vendor_gst", "vendor_pan"]);
+    expect([...AUDIT_BLANK_FACETS].sort()).toEqual(["vendor_code", "vendor_gst", "vendor_pan"]);
     const rows = [invoice({ billing_gst: "Nirmaan Bengaluru" }), invoice({ billing_gst: "" }), invoice({ billing_gst: null })];
     const billing = auditFacetOptions(rows, (r) => r.billing_gst, AUDIT_BLANK_FACETS.has("billing_gst"));
     expect(billing).toEqual([{ label: "Nirmaan Bengaluru (1)", value: "Nirmaan Bengaluru" }]);

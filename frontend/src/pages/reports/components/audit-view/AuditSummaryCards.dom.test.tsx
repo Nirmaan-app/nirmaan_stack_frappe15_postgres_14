@@ -26,17 +26,17 @@ afterEach(() => {
 let n = 0;
 const order = (over: Partial<AuditOrderRow>): AuditTableRow => ({
   name: `o${n++}`, against: "PO", id: "PO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
-  date: "2026-04-10", excl_gst: 1000, gst: 180, incl_gst: 1180, total_invoiced: 590, ...over,
+  vendor_code: null, date: "2026-04-10", excl_gst: 1000, gst: 180, incl_gst: 1180, total_invoiced: 590, ...over,
 });
 const invoice = (over: Partial<AuditInvoiceRow>): AuditTableRow => ({
   name: `i${n++}`, report_type: "Project data", against: "PO", id: "PO/001", invoice_no: "INV-1", project: "P1", project_name: "Alpha", vendor: "V1",
-  vendor_name: "Acme", vendor_gst: null, vendor_pan: null, billing_gst: "Bengaluru", expense_type: null,
+  vendor_name: "Acme", vendor_code: null, vendor_gst: null, vendor_pan: null, billing_gst: "Bengaluru", expense_type: null,
   description: null, date: "2026-04-12", created_on: "2026-04-13", invoice_excl_gst: null, invoice_gst: null, invoice_amount: 500, order_date: null,
   invoice_url: null, ...over,
 });
 const payment = (over: Partial<AuditPaymentRow>): AuditTableRow => ({
   name: `p${n++}`, report_type: "Project data", against: "WO", id: "WO/001", project: "P1", project_name: "Alpha", vendor: "V1", vendor_name: "Acme",
-  expense_type: null, description: null, date: "2026-04-15", utr: "UTR1", amount_paid: 900, tds: 100, net_paid: 1000,
+  vendor_code: null, expense_type: null, description: null, date: "2026-04-15", utr: "UTR1", amount_paid: 900, tds: 100, net_paid: 1000,
   is_gst_payment: false, order_date: null, ...over,
 });
 
