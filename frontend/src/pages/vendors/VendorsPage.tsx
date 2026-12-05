@@ -113,6 +113,24 @@ function AllVendorsList() {
         },
       },
       {
+        // Read from the GSTIN by the server on every save (services/vendor_code.py); blank with no GSTIN.
+        accessorKey: "vendor_code",
+        header: ({ column }) => (
+          <DataTableColumnHeader column={column} title="Vendor Code" />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium text-sm whitespace-nowrap">
+            {row.original.vendor_code || "--"}
+          </span>
+        ),
+        size: 140,
+        enableSorting: false,
+        meta: {
+          exportHeaderName: "Vendor Code",
+          exportValue: (row: VendorListRow) => row.vendor_code,
+        },
+      },
+      {
         accessorKey: "vendor_type",
         header: ({ column }) => (
           <DataTableColumnHeader column={column} title="Type" />

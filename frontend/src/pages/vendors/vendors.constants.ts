@@ -30,6 +30,7 @@ export const VENDOR_LIST_FIELDS_TO_FETCH: (keyof VendorsType | 'name' | 'vendor_
     'vendor_state',
     'vendor_category',// JSON field: { categories: string[] }
     'vendor_gst',
+    'vendor_code',
     'vendor_pan',
     'vendor_status',
     'credit_limit',
@@ -67,6 +68,7 @@ export const VENDOR_SEARCHABLE_FIELDS: SearchFieldOption[] = [
     { value: "name", label: "Vendor ID", placeholder: "Search by ID..." },
     { value: "vendor_email", label: "Email", placeholder: "Search by email..." },
     { value: "vendor_gst", label: "GST No.", placeholder: "Search by GST No...." },
+    { value: "vendor_code", label: "Vendor Code", placeholder: "Search by Vendor Code..." },
     { value: "vendor_pan", label: "PAN No.", placeholder: "Search by PAN No...." },
     // Note: Searching directly within vendor_category.categories requires backend support.
     // For now, if 'category' is a searchable field, it might refer to a primary category string field if one exists,
