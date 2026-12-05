@@ -43,7 +43,8 @@ import {
   type VendorsView,
   vendorsViewFromParam,
 } from "./utils/vendorListTabs";
-import { VendorsOverallSummaryCard } from "./components/VendorsOverallSummaryCard"; // Optional component
+import { VendorsOverallSummaryCard } from "./components/VendorsOverallSummaryCard";
+import { vendorKeys } from "./data/useVendorQueries";
 import { UnlinkedExpenseVendorsTable } from "./components/UnlinkedExpenseVendorsTable";
 import { canActionInvoiceApprovals } from "@/constants/roles";
 import { useUserData } from "@/hooks/useUserData";
@@ -57,7 +58,13 @@ const PO_WO_TYPE_FILTER = {
 };
 
 /** One of the Vendors page's two lists (`VENDOR_LIST_TABS`): the same table, scoped to its vendor types. */
-function VendorsList({ tab }: { tab: VendorListTab }) {
+function VendorsList({ tab, total, totalLoading, totalError }: {
+  tab: VendorListTab;
+  /** The tab's total (the same count its button shows), for the card above the table. */
+  total: number | undefined;
+  totalLoading: boolean;
+  totalError: unknown;
+}) {
   const tabConfig = VENDOR_LIST_TABS[tab];
   // --- Data fetching handled by hooks ---
   const { onHoldVendorIds } = useVendorHoldVendors();
@@ -603,7 +610,12 @@ function VendorsList({ tab }: { tab: VendorListTab }) {
           : ""
       )}
     >
-      <VendorsOverallSummaryCard />
+      <VendorsOverallSummaryCard
+        title={`Total ${tabConfig.label}`}
+        count={total}
+        isLoading={totalLoading}
+        error={totalError}
+      />
 
       <DataTable<VendorListRow>
         table={table}
@@ -658,7 +670,8 @@ export default function VendorsPage() {
     [setSearchParams]
   );
 
-  const { data: countsData } = useCounts(VENDOR_COUNT_SPECS);
+  // One count request for the tab buttons and the tab's card; Add Vendor refreshes it (`vendorKeys.listCounts`).
+  const { data: countsData, isLoading: countsLoading, error: countsError } = useCounts(VENDOR_COUNT_SPECS, vendorKeys.listCounts());
   const split = vendorCountSplit(countsData?.message);
   const tabCount: Partial<Record<VendorsView, number>> = split ? { po_wo: split.ordinary, expense: split.expense } : {};
 
@@ -693,7 +706,15 @@ export default function VendorsPage() {
         ))}
       </div>
       {/* `key`: each tab is its own table, with its own search, filters and page. */}
-      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : <VendorsList key={shown} tab={shown} />}
+      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : (
+        <VendorsList
+          key={shown}
+          tab={shown}
+          total={tabCount[shown]}
+          totalLoading={countsLoading}
+          totalError={countsError}
+        />
+      )}
     </div>
   );
 }
