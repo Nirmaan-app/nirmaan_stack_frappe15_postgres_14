@@ -54,7 +54,8 @@ Last walked (walk_vendor_gstin.py): 2026-12-03 UTC at 30bbff8d1, passed.
   the label, for every role; `Expense Vendors to clean up` for Admin and the Accountants only. PO/WO lists no Expense
   Vendor and its Type filter offers Material, Service and Material & Service only; Expense Vendors has no Type
   column. The open tab is kept in `?tab=` (`expense` / `cleanup`); rules in `utils/vendorListTabs.ts` (+ test). The
-  card above the table reads "Total PO/WO Vendors" / "Total Expense Vendors" with that tab's count.
+  card above the table reads "Total PO/WO Vendors" / "Total Expense Vendors" with that tab's count, and Export
+  headers are the column labels (Vendor ID, Vendor Name, Type, Status, Created On, …), never raw field names.
 - `cheque_header` Cheque Tracker and a vendor's Cheques tab: the `Cheque/Payment Date` header is 185 px wide on two
   lines (#1747; 160 before), its words and its sort arrow inside its cell, clear of Issue Date's filter.
 

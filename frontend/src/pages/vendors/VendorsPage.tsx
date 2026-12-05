@@ -104,7 +104,7 @@ function VendorsList({ tab, total, totalLoading, totalError }: {
           );
         },
         size: 120,
-        meta: { columnLabel: "Vendor ID" },
+        meta: { columnLabel: "Vendor ID", exportHeaderName: "Vendor ID" },
       },
       {
         accessorKey: "vendor_name",
@@ -120,7 +120,7 @@ function VendorsList({ tab, total, totalLoading, totalError }: {
           </Link>
         ),
         size: 250,
-        meta: { columnLabel: "Vendor Name" },
+        meta: { columnLabel: "Vendor Name", exportHeaderName: "Vendor Name" },
       },
       {
         accessorKey: "vendor_nickname",
@@ -174,7 +174,7 @@ function VendorsList({ tab, total, totalLoading, totalError }: {
         enableColumnFilter: true,
         // No self-fetching facet here: that query drops every filter on vendor_type, the PO/WO tab's own scope
         // among them, so it would offer Expense Vendor. The tab passes a fixed list instead (`typeFilterOptions`).
-        meta: { columnLabel: "Vendor Type" },
+        meta: { columnLabel: "Vendor Type", exportHeaderName: "Type" },
       },
       {
         accessorKey: "vendor_status",
@@ -202,6 +202,7 @@ function VendorsList({ tab, total, totalLoading, totalError }: {
         enableColumnFilter: true,
         meta: {
           columnLabel: "Status",
+          exportHeaderName: "Status",
           facet: {
             field: "vendor_status",
             title: "Status",
@@ -323,7 +324,7 @@ function VendorsList({ tab, total, totalLoading, totalError }: {
           </div>
         ),
         size: 120,
-        meta: { columnLabel: "Created On" },
+        meta: { columnLabel: "Created On", exportHeaderName: "Created On" },
       },
       {
         accessorKey: "owner",
