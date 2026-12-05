@@ -34,6 +34,7 @@
   "vendor_taxation_details_section",
   "invoice_balancing",
   "vendor_gst",
+  "vendor_code",
   "vendor_pan",
   "tds_deduction_percentage",
   "msme_id",
@@ -256,12 +257,18 @@
    "fieldtype": "Link",
    "label": "Payee",
    "options": "Payee"
+  },
+  {
+   "fieldname": "vendor_code",
+   "fieldtype": "Data",
+   "label": "Vendor Code",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 23:35:38.615375",
+ "modified": "2026-12-05 18:28:58.742449",
  "modified_by": "Administrator",
  "module": "Nirmaan Stack",
  "name": "Vendors",

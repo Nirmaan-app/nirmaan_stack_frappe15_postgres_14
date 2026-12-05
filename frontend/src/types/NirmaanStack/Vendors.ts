@@ -39,6 +39,8 @@ export interface Vendors{
 	vendor_gst?: string
 	/**	Vendor PAN : Data — for a GST vendor, always characters 3-12 of vendor_gst	*/
 	vendor_pan?: string
+	/**	Vendor Code : Data, read-only — set from vendor_gst on every save (services/vendor_code.py); blank with no GSTIN, not unique	*/
+	vendor_code?: string | null
 	/** Udyam Registration Number (pages/vendors/utils/msme.ts). */
 	msme_id?: string
 	msme_attachment?: string

@@ -10,6 +10,7 @@ from frappe.model.document import Document
 from frappe.model.naming import getseries
 
 from nirmaan_stack.services.outflow_import.concurrency import is_unique_refusal_by_index
+from nirmaan_stack.services.vendor_code import vendor_code_from_gstin
 from nirmaan_stack.services.vendor_gstin import normalize_gstin
 from nirmaan_stack.services.vendor_msme import UDYAM_EXAMPLE, is_valid_udyam, normalize_udyam
 from nirmaan_stack.services.vendor_tds import rate_to_store
@@ -129,6 +130,9 @@ class Vendors(Document):
 			self.tds_deduction_percentage = rate_to_store(self.vendor_pan, self.tds_deduction_percentage)
 		self._validate_msme()
 		self._validate_gstin_unique()
+		# Read from the GSTIN on every save, so it follows a GSTIN edit and blanks with it; whatever a
+		# form sends is overwritten (services/vendor_code.py).
+		self.vendor_code = vendor_code_from_gstin(self.vendor_gst) or None
 
 	def on_update(self):
 		self._attach_msme_file()
