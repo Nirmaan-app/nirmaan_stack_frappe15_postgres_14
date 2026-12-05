@@ -9,8 +9,8 @@ GLOSSARY *Expense Vendor*). Both in the data-table contract (`services/list_page
 * `get_unlinked_expense_vendors`: Vendors -> Expense Vendors to clean up (`services/expense_bills/unlinked_vendors`).
   Read only: the app deletes no Vendor; each row links its Vendor page.
 
-Gates: the tab, `VENDOR_EXPENSE_BILL_PROFILES` (who may list Expense bills on All Invoices, plus the HR Executive and
-every procurement profile, owner ruling 2026-12-04); the cleanup list, `INVOICE_APPROVAL_PROFILES` (Admin, Developer,
+Gates: the tab, `VENDOR_EXPENSE_BILL_PROFILES` (who may list Expense bills on All Invoices, plus HR Executive, HR Lead
+and every procurement profile, owner rulings 2026-12-04 and 2026-12-05); the cleanup list, `INVOICE_APPROVAL_PROFILES` (Admin, Developer,
 Accountant, Accountant Lead).
 """
 

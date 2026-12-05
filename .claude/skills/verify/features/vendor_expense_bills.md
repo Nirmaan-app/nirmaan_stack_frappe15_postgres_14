@@ -7,7 +7,8 @@ links has no such tab. The vendor ledger, balances, credit and Payments tab are 
 "Expense Vendors to clean up": the Expense Vendors that no Expense bill and no Porter Invoice links (left behind by a
 re-match), each linking its Vendor page for a person to check and remove; the app deletes none. The cleanup list is
 shown to whoever may list Expense bills on All Invoices (Admin, Accountant, Accountant Lead, the Software Developer
-profile); the Expense Bills tab also to the HR Executive and every procurement profile (owner ruling 2026-12-04), as
+profile); the Expense Bills tab also to HR Executive, HR Lead and every procurement profile (owner rulings 2026-12-04
+and 2026-12-05), as
 their endpoints (`api/expenses/vendor_expense_bills.py`) require.
 
 ## Sub-features

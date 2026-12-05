@@ -10,6 +10,7 @@ import {
   HR_EXECUTIVE_PROFILE,
   HR_LEAD_PROFILE,
   USER_ADMIN_PROFILES,
+  canListVendorExpenseBills,
   isHrProfile,
   isUserAdminProfile,
 } from "./roles";
@@ -63,6 +64,16 @@ describe("isHrProfile", () => {
     [null, false],
   ])("role %j -> %s", (role, expected) => {
     expect(isHrProfile(role)).toBe(expected);
+  });
+});
+
+describe("a Vendor's Expense Bills tab (the server's role_profiles.VENDOR_EXPENSE_BILL_PROFILES)", () => {
+  it.each<[string, boolean]>([
+    [HR_EXECUTIVE_PROFILE, true],
+    [HR_LEAD_PROFILE, true],
+    ["Nirmaan Project Lead Profile", false],
+  ])("role %j -> %s", (role, expected) => {
+    expect(canListVendorExpenseBills(role)).toBe(expected);
   });
 });
 

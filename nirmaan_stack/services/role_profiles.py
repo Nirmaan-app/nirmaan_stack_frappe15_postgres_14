@@ -198,11 +198,12 @@ PAID_INVOICE_PROFILES = PAYMENT_SETTLE_PROFILES + (HR_EXECUTIVE_PROFILE, HR_LEAD
 PAID_BILL_APPROVER_PROFILES = (ADMIN_PROFILE, DEVELOPER_PROFILE, ACCOUNTANT_LEAD_PROFILE)
 
 # See a Vendor's Expense bills: the Vendor page's Expense Bills tab (#1824, spec #1812 story 45). Whoever may list
-# Expense bills on All Invoices, plus the HR Executive and every procurement profile (owner ruling 2026-12-04).
+# Expense bills on All Invoices, plus HR Executive, HR Lead and every procurement profile (owner rulings 2026-12-04
+# and 2026-12-05).
 # ENFORCEMENT boundary of `api/expenses/vendor_expense_bills.get_vendor_expense_bills`; the cleanup list of
 # unlinked Expense Vendors stays with `INVOICE_APPROVAL_PROFILES`. Mirrored client-side by
 # `VENDOR_EXPENSE_BILL_PROFILES` in `frontend/src/constants/roles.ts` (pinned by `test_role_mirrors`).
-VENDOR_EXPENSE_BILL_PROFILES = INVOICE_APPROVAL_PROFILES + (HR_EXECUTIVE_PROFILE,) + PROCUREMENT_PROFILES
+VENDOR_EXPENSE_BILL_PROFILES = INVOICE_APPROVAL_PROFILES + (HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE) + PROCUREMENT_PROFILES
 
 # Set or change a person's `Nirmaan Users.department` (owner, 2026-10-12). Many roles have
 # write on Nirmaan Users (their own profile), so the doctype's role rows cannot say this;

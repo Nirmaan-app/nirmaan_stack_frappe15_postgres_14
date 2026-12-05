@@ -239,6 +239,15 @@ class TestAttachingInTheCashbookTab(CashbookInvoiceCase):
         self.assertEqual(readings_queued(self.jobs), [("long", name)])
         self.assertNotIn(self.pe, self._queue())
 
+    def test_two_files_joined_in_the_dialog_make_a_not_checked_bill_that_is_never_read(self):
+        """The dialog sends how many picked files it joined (owner, 2026-12-05), as the other one-door saves do."""
+        self._as(self.users.make(ACCOUNTANT), attach_cashbook_invoice, self.pe, PE, cloud_url("joined-wallet.pdf"),
+                 bill_count=2)
+
+        [bill] = bills_of(PE, self.pe)
+        self.assertEqual((bill.bill_check, bill.status), ("Not checked", "Pending"))
+        self.assertEqual(readings_queued(self.jobs), [])
+
     def test_a_matched_bill_fills_number_and_date_and_is_auto_approved(self):
         name = self._attach()
         line_amount = Decimal(str(frappe.db.get_value(BILL, name, "line_amount")))

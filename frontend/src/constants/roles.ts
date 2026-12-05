@@ -320,13 +320,14 @@ export const canActionInvoiceApprovals = (
 
 /**
  * May see a Vendor's Expense bills: the Vendor page's Expense Bills tab (#1824, spec #1812 story 45). The invoice
- * approvers plus the HR Executive and every procurement profile (owner ruling 2026-12-04). Mirrors
+ * approvers plus HR Executive, HR Lead and every procurement profile (owner rulings 2026-12-04 and 2026-12-05). Mirrors
  * `role_profiles.VENDOR_EXPENSE_BILL_PROFILES`, the tab's list endpoint's gate (pinned by `test_role_mirrors`). The
  * Vendors list's "Expense Vendors to clean up" view stays with `canActionInvoiceApprovals`.
  */
 export const VENDOR_EXPENSE_BILL_PROFILES: readonly string[] = [
   ...INVOICE_APPROVAL_PROFILES,
   HR_EXECUTIVE_PROFILE,
+  HR_LEAD_PROFILE,
   ...PROCUREMENT_PROFILES,
 ];
 

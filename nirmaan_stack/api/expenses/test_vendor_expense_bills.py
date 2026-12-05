@@ -20,7 +20,7 @@ from nirmaan_stack.api.expenses.vendor_expense_bills import get_unlinked_expense
 from nirmaan_stack.api.outflow_import.test_card_import import purge_records
 from nirmaan_stack.api.outflow_import.test_porter_invoice_vendor import _made_up_gstin
 from nirmaan_stack.api.outflow_import.test_skip_row import ACCOUNTANT, OUTSIDER
-from nirmaan_stack.services.role_profiles import HR_EXECUTIVE_PROFILE, PROCUREMENT_PROFILES
+from nirmaan_stack.services.role_profiles import HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE, PROCUREMENT_PROFILES
 from nirmaan_stack.services.vendor_types import EXPENSE_VENDOR
 
 PORTER_INVOICE = "Porter Invoice"
@@ -100,12 +100,13 @@ class TestTheVendorPageListsItsExpenseBills(VendorBillsCase):
 
         self.assertEqual((page["data"], page["total_count"]), ([], 0))
 
-    def test_the_hr_executive_and_every_procurement_profile_list_a_vendors_bills(self):
-        """Owner ruling 2026-12-04: the tab is theirs too, besides Admin, Developer and the Accountants."""
+    def test_the_hr_profiles_and_every_procurement_profile_list_a_vendors_bills(self):
+        """Owner rulings 2026-12-04 and 2026-12-05: the tab is theirs too, besides Admin, Developer and the
+        Accountants; HR Lead has everything HR Executive has."""
         vendor, gstin = self._vendor()
         bill = self._read_bill(gstin)
 
-        for profile in (HR_EXECUTIVE_PROFILE, *PROCUREMENT_PROFILES):
+        for profile in (HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE, *PROCUREMENT_PROFILES):
             with self.subTest(profile=profile):
                 page = self._as(self.users.make(profile), _bills, vendor)
                 self.assertEqual([row["name"] for row in page["data"]], [bill])
@@ -150,7 +151,7 @@ class TestUnlinkedExpenseVendorsAreListedForCleanup(VendorBillsCase):
         self.assertTrue(frappe.db.exists("Vendors", unlinked))
 
     def test_someone_outside_admin_and_the_accountant_profiles_cannot_list(self):
-        for profile in (OUTSIDER, HR_EXECUTIVE_PROFILE, *PROCUREMENT_PROFILES):
+        for profile in (OUTSIDER, HR_EXECUTIVE_PROFILE, HR_LEAD_PROFILE, *PROCUREMENT_PROFILES):
             with self.subTest(profile=profile), self.assertRaises(frappe.PermissionError):
                 self._as(self.users.make(profile), _cleanup_list)
 

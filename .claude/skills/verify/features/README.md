@@ -192,6 +192,8 @@ footer's row total, a downloaded PDF shown as an image, and a `finish` that stam
 - [Ordinary expense bills](./ordinary_expense_bills.md): every invoice put on a Project or Non Project Expense
   becomes an Expense bill (#1818, spec #1812), compared with the Expense's own amount; All Invoices and Pending
   Invoice Approvals list them under Other expenses. Walked by `BIN/walk_ordinary_expense_bills.py`.
+  Two or more files joined into one Not checked bill, on both edit dialogs and Payment Done:
+  `BIN/walk_joined_invoice_bills.py`.
 - [BoQ merged rows](./boq_merged_rows.md): on the BoQ review screen, a row below a merge over Unit, Qty, Rate or Amount
   shows `Merged into row N` and a blank quantity (#1774); in the pricing editor its rate is locked (lock, tint, pill,
   blank figures, no rate box even under Price any row, a refused paste) (#1775); its Category cell is never amber

@@ -286,25 +286,26 @@ export const EditNonProjectExpense: React.FC<EditNonProjectExpenseProps> = ({ ex
         // The payment date, ref and proof are never written from here: Mark as Paid records them, and
         // once Paid the server locks them for everyone (`expense_decision.PAID_EDITABLE_FIELDS`).
 
-        // Handle Invoice Details
-        if (recordInvoiceDetails) {
-            dataToUpdate.invoice_date = formState.invoice_date;
-            dataToUpdate.invoice_ref = formState.invoice_ref.trim() || null;
-            if (invoiceAttachmentAction === "replace" && newInvoiceAttachmentFiles.length > 0) {
-                dataToUpdate.invoice_attachment = await uploadInvoiceFiles(
-                    newInvoiceAttachmentFiles,
-                    { doctype: "Non Project Expenses", docname: expenseToEdit.name, fieldname: "invoice_attachment" },
-                );
-            } else if (invoiceAttachmentAction === "remove") {
+        try {
+            // Handle Invoice Details. The upload is inside the try: the server's refusal to join the picked files
+            // (too large, unreadable, missing) is shown like any other, and nothing is saved.
+            if (recordInvoiceDetails) {
+                dataToUpdate.invoice_date = formState.invoice_date;
+                dataToUpdate.invoice_ref = formState.invoice_ref.trim() || null;
+                if (invoiceAttachmentAction === "replace" && newInvoiceAttachmentFiles.length > 0) {
+                    dataToUpdate.invoice_attachment = await uploadInvoiceFiles(
+                        newInvoiceAttachmentFiles,
+                        { doctype: "Non Project Expenses", docname: expenseToEdit.name, fieldname: "invoice_attachment" },
+                    );
+                } else if (invoiceAttachmentAction === "remove") {
+                    dataToUpdate.invoice_attachment = null;
+                }
+            } else { // If section is unchecked, clear related fields
+                dataToUpdate.invoice_date = null;
+                dataToUpdate.invoice_ref = null;
                 dataToUpdate.invoice_attachment = null;
             }
-        } else { // If section is unchecked, clear related fields
-            dataToUpdate.invoice_date = null;
-            dataToUpdate.invoice_ref = null;
-            dataToUpdate.invoice_attachment = null;
-        }
 
-        try {
             // Only what the server lets this caller change.
             const allowed = Object.fromEntries(Object.entries(dataToUpdate).filter(([field]) => mayEdit(field)));
             await saveEdit(expenseToEdit.name, allowed, newInvoiceAttachmentFiles.length);

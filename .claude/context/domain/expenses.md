@@ -187,6 +187,11 @@ Both share one approval lifecycle and are entered/managed together in a single u
   ⚠️ Every write is raw with `modified` untouched, so a caller holding the Expense can still save it; the Project
   Expense `validate` keeps a bill-set vendor a stale copy never saw (`keep_bill_vendor`). A caller that sets a bill's
   Vendor locks the Expense before the bill. Non Project Expenses hold no vendor.
+- **An invoice a person's dialog joined from 2 or more picked files is Not checked** (owner, 2026-12-05), on any
+  expense. Every dialog that takes an invoice takes up to 20 PDFs and photos (`components/common/InvoiceFilesPicker`);
+  two or more are joined into one PDF on the server (`api/expenses/invoice_files.join_invoice_files`), and the save
+  sends how many as `bill_count`. `expense_bills.receive.receive_bill` makes such a bill Not checked at once and never
+  reads it, as a Cashbook bill merged from several bill links is; it still goes through Expense bill approval.
 
 ---
 

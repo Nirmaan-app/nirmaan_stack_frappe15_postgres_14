@@ -19,10 +19,10 @@ from frappe.utils import add_days, nowdate
 
 from nirmaan_stack.api.approvals.expense_actions import decide_expenses
 from nirmaan_stack.api.expenses.all_expense_bills import get_all_expense_bills
+from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice
 from nirmaan_stack.api.expenses.expense_bill_approval import get_pending_expense_bills
 from nirmaan_stack.api.expenses.expense_edit import save_expense_edit
 from nirmaan_stack.api.expenses.paid_invoice import set_paid_expense_invoice
-from nirmaan_stack.api.expenses.card_invoices import attach_card_invoice
 from nirmaan_stack.api.expenses.test_card_invoices import NPE, PROCUREMENT, CardInvoiceCase
 from nirmaan_stack.api.expenses.test_expense_bills import (
     APPROVER_FIGURES,
@@ -112,7 +112,6 @@ class TestTheEditDialogs(OrdinaryExpenseCase):
         self.assertEqual(bills_of(NPE, expense), [])
 
 
-
 class TestAJoinedInvoice(OrdinaryExpenseCase):
     """Two or more files picked in an expense dialog are joined into one PDF, and the save sends how many (owner,
     2026-12-05): its Expense bill is Not checked at once, against the expense's own amount, and never read, as a
@@ -160,6 +159,7 @@ class TestAJoinedInvoice(OrdinaryExpenseCase):
         [bill] = bills_of(NPE, spend)
         self.assertEqual(bill.bill_check, "Not checked")
         self.assertEqual(readings_queued(self.jobs), [])
+
 
 class TestMarkAsPaid(OrdinaryExpenseCase):
     def test_the_invoice_given_with_mark_as_paid_becomes_a_pending_bill_compared_with_the_expense_amount(self):
