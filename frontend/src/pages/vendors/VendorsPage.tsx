@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { ColumnDef, Row } from "@tanstack/react-table";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { cn } from "@/lib/utils";
-import { isExpenseVendor } from "@/utils/vendorTypes";
+import { isExpenseVendor, VENDOR_COUNT_SPECS, vendorCountSplit } from "@/utils/vendorTypes";
+import { useCounts } from "@/hooks/useCounts";
 
 import { DataTable } from "@/components/data-table/new-data-table";
 import { DataTableColumnHeader } from "@/components/data-table/data-table-column-header";
@@ -34,12 +35,30 @@ import {
   VENDOR_DATE_COLUMNS,
   VENDOR_HIDDEN_COLUMNS,
 } from "./vendors.constants";
+import {
+  PO_WO_TYPE_OPTIONS,
+  VENDOR_LIST_TABS,
+  VIEW_PARAM,
+  type VendorListTab,
+  type VendorsView,
+  vendorsViewFromParam,
+} from "./utils/vendorListTabs";
 import { VendorsOverallSummaryCard } from "./components/VendorsOverallSummaryCard"; // Optional component
 import { UnlinkedExpenseVendorsTable } from "./components/UnlinkedExpenseVendorsTable";
 import { canActionInvoiceApprovals } from "@/constants/roles";
 import { useUserData } from "@/hooks/useUserData";
 
-function AllVendorsList() {
+/** The PO/WO tab's Type filter: a fixed list of the order vendor types (no counts), never Expense Vendor. */
+const PO_WO_TYPE_FILTER = {
+  vendor_type: {
+    title: "Vendor Type",
+    options: PO_WO_TYPE_OPTIONS,
+  },
+};
+
+/** One of the Vendors page's two lists (`VENDOR_LIST_TABS`): the same table, scoped to its vendor types. */
+function VendorsList({ tab }: { tab: VendorListTab }) {
+  const tabConfig = VENDOR_LIST_TABS[tab];
   // --- Data fetching handled by hooks ---
   const { onHoldVendorIds } = useVendorHoldVendors();
   const { data: userList } = useUsersList();
@@ -49,7 +68,7 @@ function AllVendorsList() {
     return undefined;
   }, [onHoldVendorIds]);
 
-  const columns = useMemo<ColumnDef<VendorListRow>[]>(
+  const allColumns = useMemo<ColumnDef<VendorListRow>[]>(
     () => [
       {
         accessorKey: "name",
@@ -146,13 +165,9 @@ function AllVendorsList() {
         },
         size: 180,
         enableColumnFilter: true,
-        meta: {
-          columnLabel: "Vendor Type",
-          facet: {
-            field: "vendor_type",
-            title: "Vendor Type",
-          } satisfies FacetDeclaration,
-        },
+        // No self-fetching facet here: that query drops every filter on vendor_type, the PO/WO tab's own scope
+        // among them, so it would offer Expense Vendor. The tab passes a fixed list instead (`typeFilterOptions`).
+        meta: { columnLabel: "Vendor Type" },
       },
       {
         accessorKey: "vendor_status",
@@ -476,6 +491,27 @@ function AllVendorsList() {
     [userList]
   );
 
+  // Every Expense Vendor has the same Type, so its tab drops the column (and its facet).
+  const columns = useMemo(
+    () =>
+      tab === "expense"
+        ? allColumns.filter((col) => (col as { accessorKey?: string }).accessorKey !== "vendor_type")
+        : allColumns,
+    [allColumns, tab]
+  );
+
+  // The facet counts see only this tab's vendors, like the rows.
+  const facetOverrides = useMemo(
+    () =>
+      Object.fromEntries(
+        ["vendor_status", "vendor_category", "vendor_state", "owner"].map((id) => [
+          id,
+          { additionalFilters: tabConfig.filters },
+        ])
+      ),
+    [tabConfig]
+  );
+
   const {
     table,
     totalCount,
@@ -495,14 +531,15 @@ function AllVendorsList() {
     fetchFields: VENDOR_LIST_FIELDS_TO_FETCH as string[],
     searchableFields: VENDOR_SEARCHABLE_FIELDS,
     defaultSort: "creation desc",
-    urlSyncKey: `vendors_list`,
+    additionalFilters: tabConfig.filters,
+    urlSyncKey: tabConfig.urlSyncKey,
     enableRowSelection: false,
     // No server cache: it keeps a page for 5 minutes and nothing clears it, so a vendor just
     // created (or a Payee just changed) was missing from the list until it expired (#1420 walk C8).
     initialState: { columnVisibility: VENDOR_HIDDEN_COLUMNS },
   });
 
-  const exportFileName = "vendors_list";
+  const exportFileName = tabConfig.exportFileName;
 
   // Export mirrors the "Toggle columns" menu: only the columns visible right now
   // land in the CSV. The shared default export handler ignores visibility, so this
@@ -580,6 +617,8 @@ function AllVendorsList() {
         searchTerm={searchTerm}
         onSearchTermChange={setSearchTerm}
         facetDoctype={VENDOR_DOCTYPE}
+        facetOverrides={facetOverrides}
+        facetFilterOptions={tab === "po_wo" ? PO_WO_TYPE_FILTER : undefined}
         dateFilterColumns={VENDOR_DATE_COLUMNS}
         showExportButton={true}
         onExport={handleExport}
@@ -592,42 +631,69 @@ function AllVendorsList() {
   );
 }
 
-type VendorsView = "all" | "cleanup";
-
 /**
- * The Vendors list. Whoever may list Expense bills (Admin, Accountants) also gets "Expense Vendors to clean up"
+ * The Vendors page: "PO/WO Vendors" and "Expense Vendors" for everyone who opens it (owner, 2026-12-05).
+ * Whoever may list Expense bills (Admin, Accountants) also gets "Expense Vendors to clean up"
  * (#1824, spec #1812 story 39): the Expense Vendors no bill or Porter Invoice links, for a person to remove.
+ * The open tab is kept in `?tab=`, so a refresh or Back stays on it.
  */
 export default function VendorsPage() {
   const { role, user_id } = useUserData();
   const canSeeCleanup = role !== "Loading" && canActionInvoiceApprovals(role, user_id);
-  const [view, setView] = useState<VendorsView>("all");
-  const shown: VendorsView = canSeeCleanup ? view : "all";
+  const [searchParams, setSearchParams] = useSearchParams();
+  const shown = vendorsViewFromParam(searchParams.get("tab"), canSeeCleanup);
+
+  const setView = useCallback(
+    (view: VendorsView) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (view === "po_wo") next.delete("tab");
+          else next.set("tab", VIEW_PARAM[view]);
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  const { data: countsData } = useCounts(VENDOR_COUNT_SPECS);
+  const split = vendorCountSplit(countsData?.message);
+  const tabCount: Partial<Record<VendorsView, number>> = split ? { po_wo: split.ordinary, expense: split.expense } : {};
+
+  const options: { value: VendorsView; label: string }[] = [
+    { value: "po_wo", label: VENDOR_LIST_TABS.po_wo.label },
+    { value: "expense", label: VENDOR_LIST_TABS.expense.label },
+    ...(canSeeCleanup ? [{ value: "cleanup" as const, label: "Expense Vendors to clean up" }] : []),
+  ];
 
   return (
     <div className="flex flex-col gap-2">
-      {canSeeCleanup && (
-        <div className="flex gap-1.5" role="group" aria-label="Vendors view">
-          {([
-            { value: "all", label: "All Vendors" },
-            { value: "cleanup", label: "Expense Vendors to clean up" },
-          ] as const).map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={shown === option.value}
-              onClick={() => setView(option.value)}
-              className={cn(
-                "px-3 py-1.5 text-sm rounded transition-colors whitespace-nowrap",
-                shown === option.value ? "bg-sky-500 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      )}
-      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : <AllVendorsList />}
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label="Vendors view">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={shown === option.value}
+            onClick={() => setView(option.value)}
+            className={cn(
+              "px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs sm:text-sm rounded transition-colors flex items-center gap-1.5 whitespace-nowrap",
+              shown === option.value ? "bg-sky-500 text-white" : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+            )}
+          >
+            {option.label}
+            {/* The count beside the label, as on the Work Orders tabs (ServiceRequestsTabs). */}
+            {typeof tabCount[option.value] === "number" && (
+              <span className={cn("text-xs font-bold", shown === option.value ? "opacity-90" : "opacity-70")}>
+                {tabCount[option.value]}
+              </span>
+            )}
+          </button>
+        ))}
+      </div>
+      {/* `key`: each tab is its own table, with its own search, filters and page. */}
+      {shown === "cleanup" ? <UnlinkedExpenseVendorsTable /> : <VendorsList key={shown} tab={shown} />}
     </div>
   );
 }

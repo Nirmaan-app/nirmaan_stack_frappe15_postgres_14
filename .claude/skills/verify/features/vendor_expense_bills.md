@@ -21,9 +21,9 @@ their endpoints (`api/expenses/vendor_expense_bills.py`) require.
 
 ## How to get to it (user POV)
 
-Sidebar Vendors -> the "Expense Vendors to clean up" button above the list (beside "All Vendors") -> search -> a
-row's link opens the Vendor page. Sidebar Vendors -> All Vendors -> a Vendor's row -> its Vendor page -> the Expense
-Bills tab. Role: an Accountant.
+Sidebar Vendors -> the "Expense Vendors to clean up" button above the list (beside "PO/WO Vendors" and "Expense
+Vendors") -> search -> a row's link opens the Vendor page. Sidebar Vendors -> Expense Vendors -> a Vendor's row -> its
+Vendor page -> the Expense Bills tab. Role: an Accountant.
 
 ## Driving it with drive.py
 
@@ -42,7 +42,10 @@ list membership with `vendor_expense_bills_db.py`.
 
 - Each run leaves two Expense Vendors in the env DB (the walk's own made-up GSTINs); nothing removes them, and the
   unlinked one stays on the cleanup list.
-- The view buttons are plain `button`s named "All Vendors" and "Expense Vendors to clean up"; the choice is not in
-  the URL, so opening Vendors from the sidebar again shows All Vendors.
+- The view buttons are plain `button`s: "PO/WO Vendors", "Expense Vendors" (each with its count in a span beside the
+  label once the count call answers) and "Expense Vendors to clean up". Match the Expense Vendors tab with
+  `^Expense Vendors\s*(?:\d|$)`, or a plain substring also finds the clean-up button. The choice is kept in `?tab=`;
+  the sidebar's Vendors link carries none, so it opens PO/WO Vendors. An Expense Vendor is listed only under
+  Expense Vendors.
 - The Vendor page's tab strip shows Expense Bills only once the count call answers: wait for the page's network to
   settle before reading the tabs.

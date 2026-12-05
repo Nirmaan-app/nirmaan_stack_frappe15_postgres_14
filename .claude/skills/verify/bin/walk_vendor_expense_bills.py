@@ -14,7 +14,7 @@ nothing links.
 2. Sidebar Vendors -> "Expense Vendors to clean up", searched by UNLINKED's name: its row is there, linking its page.
    Searched by LINKED's name: no row.
 3. UNLINKED's row -> its Vendor page: no Expense Bills tab.
-4. Sidebar Vendors (All Vendors), searched by LINKED's name -> its row -> its Vendor page -> the Expense Bills tab:
+4. Sidebar Vendors -> "Expense Vendors" tab, searched by LINKED's name -> its row -> its Vendor page -> the Expense Bills tab:
    one row per bill, each with its Expense, total, base, GST, status and a View link to its file.
 5. DB: both Vendors still exist (the app deletes none).
 
@@ -132,7 +132,10 @@ with session(a.task, a.accountant, a.password) as (page, out):
 
     # 4. The linked Expense Vendor's page: the Expense Bills tab lists its bills.
     sidebar(page, "Vendors")
-    page.get_by_role("button", name="All Vendors").wait_for(timeout=60_000)
+    # "Expense Vendors 14", not "Expense Vendors to clean up": the tab carries its count beside the label.
+    expense_tab = page.get_by_role("button", name=re.compile(r"^Expense Vendors\s*(?:\d|$)"))
+    expense_tab.wait_for(timeout=60_000)
+    expense_tab.click()
     search(page, linked["vendor_name"])
     page.locator("tbody tr").filter(has_text=linked["vendor_name"]).first.get_by_role("link").first.click()
     labels = tab_labels(page)
