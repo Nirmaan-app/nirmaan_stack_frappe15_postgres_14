@@ -40,6 +40,7 @@ import {
 } from "./forms/TemplateForms";
 import { MaintenanceForm } from "./forms/MaintenanceForm";
 import { SourcesView } from "./forms/SourcesView";
+import { ZoneLocationField } from "./forms/ZoneLocationField";
 import { useSystemLibrary } from "./hodApi";
 import {
   asObjectList,
@@ -50,9 +51,12 @@ import {
   compactTextMap,
 } from "./hodRules";
 import {
+  LOCATED_DOCUMENTS,
   matchingZone,
   readZones,
+  shownLocation,
   withNewZones,
+  withTidyLocation,
   withZoneForm,
   withZoneMoved,
   writeZones,
@@ -80,9 +84,11 @@ const LIST_LABELS: Record<string, [string, string]> = {
 function finalize(
   key: string,
   draft: Record<string, unknown>,
-  ctx: { warrantyDate: string; included?: string[] },
+  ctx: { warrantyDate: string; included?: string[]; projectLocation: string },
 ): Record<string, unknown> {
-  const out = { ...draft };
+  const out = LOCATED_DOCUMENTS.has(key)
+    ? withTidyLocation(draft, ctx.projectLocation)
+    : { ...draft };
   // A library document shows its parts already ticked, from the library's own default -- so someone who
   // agrees with it changes NOTHING and the draft never gains an `included` key, and the save stored an
   // empty form. Writing the EFFECTIVE list records the decision that was on screen. The binder is
@@ -136,6 +142,8 @@ export interface DocumentDialogProps {
   onOpenChange: (open: boolean) => void;
   projectId: string;
   customerName: string;
+  /** The project's address as the sheet prints it (`project_info.location`): the Location box's default. */
+  projectLocation: string;
   hodSystem: string;
   displayName: string;
   row: HodRow;
@@ -154,6 +162,7 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
   onOpenChange,
   projectId,
   customerName,
+  projectLocation,
   hodSystem,
   displayName,
   row,
@@ -227,6 +236,7 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
             form: finalize(meta.key, z.form, {
               warrantyDate: warrantyDateFor(z.label),
               included: effectiveIncluded,
+              projectLocation,
             }),
           })),
         ),
@@ -411,21 +421,33 @@ export const DocumentDialog: React.FC<DocumentDialogProps> = ({
 
         {zoneStrip}
 
-        {DATED.has(meta.key) && (
-          <div className="max-w-xs space-y-1">
-            <Label className="text-xs text-gray-600">
-              Date on the document
-            </Label>
-            <Input
-              type="date"
-              className="h-9"
-              value={asString(draft.date)}
-              disabled={!editable}
-              onChange={(e) => setDraft({ ...draft, date: e.target.value })}
-            />
-            <p className="text-[11px] text-gray-500">
-              Left empty, the date stays blank on the PDF.
-            </p>
+        {(DATED.has(meta.key) || LOCATED_DOCUMENTS.has(meta.key)) && (
+          <div className="flex flex-wrap items-start gap-4">
+            {DATED.has(meta.key) && (
+              <div className="w-full max-w-xs space-y-1">
+                <Label className="text-xs text-gray-600">
+                  Date on the document
+                </Label>
+                <Input
+                  type="date"
+                  className="h-9"
+                  value={asString(draft.date)}
+                  disabled={!editable}
+                  onChange={(e) => setDraft({ ...draft, date: e.target.value })}
+                />
+                <p className="text-[11px] text-gray-500">
+                  Left empty, the date stays blank on the PDF.
+                </p>
+              </div>
+            )}
+            {LOCATED_DOCUMENTS.has(meta.key) && (
+              <ZoneLocationField
+                value={shownLocation(draft, projectLocation)}
+                zoneLabel={zones.length > 1 ? zone.label : undefined}
+                readOnly={!editable}
+                onChange={(location) => setDraft({ ...draft, location })}
+              />
+            )}
           </div>
         )}
 
